@@ -67,6 +67,8 @@ final class RailwayGameTests {
         new Case("creative_bore", RailwayGameTests::creativeBore),
         new Case("turnout_redstone", RailwayGameTests::turnoutRedstone),
         new Case("fuel_and_legacy_stock", RailwayAdditionsGameTest::fuelAndLegacyStock),
+        new Case("railcar_identity", RailwayAdditionsGameTest::railcarIdentity),
+        new Case("railroad_roster", RailwayAdditionsGameTest::railroadRoster),
         new Case("track_manufacturing", RailwayAdditionsGameTest::trackManufacturing),
         new Case("steam_tender_controls", RailwayAdditionsGameTest::steamTenderControls),
         new Case("touching_tender", RailwayAdditionsGameTest::touchingTender),

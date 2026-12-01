@@ -2,8 +2,11 @@ package org.ja4.trainmod;
 
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Optional;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.syncher.EntityDataSerializer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -17,9 +20,11 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
@@ -38,10 +43,18 @@ public final class Trainmod {
         DeferredRegister.create(Registries.SOUND_EVENT, ID);
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
     private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, ID);
+    private static final DeferredRegister.DataComponents DATA_COMPONENTS =
+        DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, ID);
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<RailcarIdentity>> RAILCAR_IDENTITY =
+        DATA_COMPONENTS.registerComponentType("railcar_identity",
+            builder -> builder.persistent(RailcarIdentity.CODEC).networkSynchronized(RailcarIdentity.STREAM_CODEC));
     private static final DeferredRegister<EntityDataSerializer<?>> ENTITY_DATA =
         DeferredRegister.create(NeoForgeRegistries.Keys.ENTITY_DATA_SERIALIZERS, ID);
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<FreightLoad>> FREIGHT_DATA =
         ENTITY_DATA.register("freight", () -> EntityDataSerializer.forValueType(FreightLoad.STREAM_CODEC));
+    static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<Optional<RailcarIdentity>>> RAILCAR_IDENTITY_DATA =
+        ENTITY_DATA.register("railcar_identity",
+            () -> EntityDataSerializer.forValueType(ByteBufCodecs.optional(RailcarIdentity.STREAM_CODEC)));
 
     static final Map<TrackGeometry.Kind, DeferredBlock<TrackBlock>> TRACK = new EnumMap<>(TrackGeometry.Kind.class);
     static final Map<TrackGeometry.Kind, DeferredItem<TrackItem>> TRACK_ITEMS = new EnumMap<>(TrackGeometry.Kind.class);
@@ -81,6 +94,8 @@ public final class Trainmod {
         MENUS.register("rail_extruder", () -> new MenuType<>(RailExtruderMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BallastRegulatorMenu>> BALLAST_REGULATOR_MENU =
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<RosterMenu>> ROSTER_MENU =
+        MENUS.register("roster", () -> new MenuType<>(RosterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<FuelGenerator> FUEL_GENERATOR = BLOCKS.registerBlock("fuel_generator", FuelGenerator::new,
         p -> p.strength(3.5f).sound(SoundType.METAL));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FuelGenerator.Machine>> FUEL_GENERATOR_ENTITY =
@@ -159,6 +174,8 @@ public final class Trainmod {
 
     static final DeferredItem<TrackBuilder> BUILDER =
         ITEMS.registerItem("track_builder", TrackBuilder::new, p -> p.stacksTo(1));
+    static final DeferredItem<Item> RAILROAD_WATCH = ITEMS.registerSimpleItem("railroad_watch");
+    static final DeferredItem<RosterItem> ROSTER = ITEMS.registerItem("roster", RosterItem::new, p -> p.stacksTo(1));
     static final DeferredItem<Item> COUPLER = ITEMS.registerItem("coupler", properties -> new Item(properties) {
         @Override
         public void appendHoverText(ItemStack stack, TooltipContext context,
@@ -222,6 +239,10 @@ public final class Trainmod {
     public Trainmod(IEventBus bus, ModContainer mod) {
         mod.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
         mod.registerConfig(ModConfig.Type.SYNCED, ServerConfig.SPEC);
+        bus.addListener(RailroadPreferences::register);
+        bus.addListener(RosterMenu::register);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, RosterData::vehicleJoined);
+        NeoForge.EVENT_BUS.addListener(RosterImport::importWorld);
         bus.addListener(TrainControls::register);
         bus.addListener(BoreTickets::register);
         bus.addListener(RailExtruder::registerCapabilities);
@@ -236,6 +257,7 @@ public final class Trainmod {
         ENTITIES.register(bus);
         BLOCK_ENTITIES.register(bus);
         MENUS.register(bus);
+        DATA_COMPONENTS.register(bus);
         ENTITY_DATA.register(bus);
         var recipes = DeferredRegister.create(Registries.RECIPE_SERIALIZER, ID);
         recipes.register("diesel", () -> DieselRecipe.SERIALIZER);

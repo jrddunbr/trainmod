@@ -35,6 +35,7 @@ public final class TrainAssets {
         assets.vehicles();
         assets.festive();
         assets.tools();
+        assets.rosterItems();
         assets.recipes();
     }
 
@@ -764,13 +765,81 @@ public final class TrainAssets {
     }
 
     private void generatedItem(String id, BufferedImage image) throws IOException {
-        saveImage("item/" + id, image);
-        write("assets/trainmod/models/item/" + id + ".json",
-            Map.of("parent", "minecraft:item/generated", "textures", Map.of("layer0", "trainmod:item/" + id)));
+        generatedItemModel(id, image);
         item(id, "item/" + id);
     }
 
+    private void generatedItemModel(String id, BufferedImage image) throws IOException {
+        saveImage("item/" + id, image);
+        write("assets/trainmod/models/item/" + id + ".json",
+            Map.of("parent", "minecraft:item/generated", "textures", Map.of("layer0", "trainmod:item/" + id)));
+    }
+
+    private void rosterItems() throws IOException {
+        var ledger = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var pen = ledger.createGraphics();
+        pen.setColor(new java.awt.Color(0x362820));
+        pen.fillRect(2, 1, 12, 14);
+        pen.setColor(new java.awt.Color(0x804724));
+        pen.fillRect(3, 2, 10, 12);
+        pen.setColor(new java.awt.Color(0xbd843e));
+        pen.fillRect(4, 2, 1, 12);
+        pen.setColor(new java.awt.Color(0xe9ce92));
+        pen.fillRect(6, 4, 6, 7);
+        pen.setColor(new java.awt.Color(0x775134));
+        for (int y = 5; y <= 9; y += 2) pen.fillRect(7, y, 4, 1);
+        pen.setColor(new java.awt.Color(0xffbb47));
+        pen.fillRect(12, 7, 2, 2);
+        pen.dispose();
+        generatedItem("roster", ledger);
+
+        var entries = new ArrayList<Map<String, Object>>();
+        for (int frame = 0; frame < 64; frame++) {
+            String id = String.format(Locale.ROOT, "railroad_watch_%02d", frame);
+            generatedItemModel(id, watchFrame(frame));
+            entries.add(Map.of("threshold", Math.max(0, frame - 0.5),
+                "model", Map.of("type", "minecraft:model", "model", "trainmod:item/" + id)));
+        }
+        var time = Map.of("type", "minecraft:range_dispatch", "property", "minecraft:time", "scale", 64, "entries", entries);
+        var daytime = new HashMap<String, Object>(time);
+        daytime.put("source", "daytime");
+        var random = new HashMap<String, Object>(time);
+        random.put("source", "random");
+        write("assets/trainmod/items/railroad_watch.json", Map.of("model", Map.of(
+            "type", "minecraft:select", "property", "minecraft:context_dimension",
+            "cases", List.of(Map.of("when", "minecraft:overworld", "model", daytime)), "fallback", random)));
+    }
+
+    private static BufferedImage watchFrame(int frame) {
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        double angle = frame * Math.TAU / 64;
+        int sunX = 8 + (int) Math.round(3.5 * Math.sin(angle));
+        int sunY = 9 - (int) Math.round(3.5 * Math.cos(angle));
+        int moonX = 16 - sunX;
+        int moonY = 18 - sunY;
+        for (int y = 3; y < 16; y++) {
+            for (int x = 2; x < 15; x++) {
+                int distance = (x - 8) * (x - 8) + (y - 9) * (y - 9);
+                if (distance > 41) continue;
+                int color = 0xff503019;
+                if (distance <= 35) color = x + y < 18 ? 0xffffd075 : 0xffaa672d;
+                if (distance <= 23) color = y < 9 ? (y < 7 ? 0xff286187 : 0xff5695ae) : 0xff17283d;
+                if (distance <= 23 && Math.abs(x - sunX) + Math.abs(y - sunY) <= 1) color = 0xffffdd64;
+                if (distance <= 23 && x == moonX && Math.abs(y - moonY) <= 1) color = 0xffdce5e8;
+                image.setRGB(x, y, color);
+            }
+        }
+        for (int x = 7; x <= 9; x++) {
+            image.setRGB(x, 1, 0xff503019);
+            image.setRGB(x, 2, 0xffd49249);
+            image.setRGB(x, 3, 0xffeab357);
+        }
+        return image;
+    }
+
     private void recipes() throws IOException {
+        recipe("railroad_watch", 1, List.of(" G ", "GRG", " G "), Map.of("R", "redstone", "G", "gold_nugget"));
+        shapeless("roster", 1, "minecraft:writable_book", "trainmod:railroad_watch");
         shapeless("ballast", 2, "minecraft:gravel");
         shapeless("present", 1, "minecraft:paper", "minecraft:red_wool", "minecraft:gold_nugget");
         shapeless("christmas_tree", 1, "minecraft:spruce_sapling", "minecraft:spruce_leaves", "minecraft:red_dye", "minecraft:gold_nugget");

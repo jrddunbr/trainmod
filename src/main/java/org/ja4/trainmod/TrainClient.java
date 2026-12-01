@@ -44,11 +44,16 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.config.ModConfigEvent;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 public final class TrainClient {
@@ -127,10 +132,26 @@ public final class TrainClient {
     }
 
     @SubscribeEvent
+    static void registerConfigScreen(FMLClientSetupEvent event) {
+        ModList.get().getModContainerById(Trainmod.ID).orElseThrow()
+            .registerExtensionPoint(IConfigScreenFactory.class, TrainConfigScreen::create);
+    }
+
+    @SubscribeEvent
     static void registerScreens(net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) {
         event.register(Trainmod.RAIL_EXTRUDER_MENU.get(), RailExtruderScreen::new);
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
+        event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
+    }
+
+    @SubscribeEvent
+    static void registerRosterPackets(RegisterClientPayloadHandlersEvent event) {
+        event.register(RosterMenu.Page.TYPE, (page, context) -> {
+            if (Minecraft.getInstance().gui.screen() instanceof RosterScreen screen && screen.getMenu().containerId == page.menuId()) {
+                screen.receive(page);
+            }
+        });
     }
 
     @SubscribeEvent
@@ -186,10 +207,25 @@ public final class TrainClient {
     }
 
     @SubscribeEvent
-    static void reloadTieConfig(ModConfigEvent.Reloading event) {
+    static void reloadClientConfig(ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() != ClientConfig.SPEC) return;
         Minecraft client = Minecraft.getInstance();
-        client.execute(client.levelExtractor::allChanged);
+        client.execute(() -> {
+            client.levelExtractor.allChanged();
+            sendRailroadPreferences(client);
+        });
+    }
+
+    @SubscribeEvent
+    static void sendRailroadPreferences(ClientPlayerNetworkEvent.LoggingIn event) {
+        sendRailroadPreferences(Minecraft.getInstance());
+    }
+
+    private static void sendRailroadPreferences(Minecraft client) {
+        var connection = client.getConnection();
+        if (connection != null && connection.hasChannel(RailroadPreferences.TYPE)) {
+            connection.send(ClientConfig.railroadPreferences());
+        }
     }
 
     private static final net.minecraft.client.KeyMapping.Category CONTROLS = new net.minecraft.client.KeyMapping.Category(

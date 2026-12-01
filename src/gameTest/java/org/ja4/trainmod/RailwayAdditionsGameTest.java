@@ -1,9 +1,17 @@
 package org.ja4.trainmod;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -26,6 +34,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.chunk.storage.RegionFile;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
@@ -108,6 +119,130 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(level.getBlockState(cell.west()) == retired && !retired.isSignalSource()
             && level.getSignal(cell.west(), Direction.EAST) == 0, "The saved signal state remains inert");
         test.succeed();
+    }
+
+    static void railcarIdentity(GameTestHelper test) {
+        var level = test.getLevel();
+        var cell = test.absolutePos(new BlockPos(0, 42, 0));
+        for (int offset = -2; offset <= 2; offset++) RailwayGameTests.straight(level, cell.south(offset), 0);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        player.setPos(TrackGeometry.origin(cell).add(1, 0, 0));
+        player.setYRot(0);
+        var kind = TrainVehicle.Kind.FLATCAR;
+        var item = Trainmod.VEHICLE_ITEMS.get(kind).get();
+        var component = Trainmod.RAILCAR_IDENTITY.get();
+        var kit = new ItemStack(item);
+        var secondKit = new ItemStack(item);
+        item.inventoryTick(kit, level, player, null);
+        item.inventoryTick(secondKit, level, player, null);
+        var identity = kit.get(component);
+        var defaults = ServerConfig.railroad();
+        test.assertTrue(identity != null && identity.railroadName().equals(defaults.name())
+            && identity.reportingMark().equals(defaults.reportingMark())
+            && identity.carNumber().length() == defaults.numberDigits() && !identity.equals(secondKit.get(component)),
+            "Unnumbered inventory cars receive distinct identities with the configured reporting mark and width");
+
+        var savedKit = output(level);
+        savedKit.store("Car", ItemStack.CODEC, kit);
+        var loadedKit = input(level, savedKit).read("Car", ItemStack.CODEC).orElseThrow();
+        player.setItemInHand(InteractionHand.MAIN_HAND, loadedKit);
+        var use = new UseOnContext(player, InteractionHand.MAIN_HAND,
+            new BlockHitResult(TrackGeometry.origin(cell), Direction.UP, cell, false));
+        test.assertTrue(loadedKit.useOn(use).consumesAction() && loadedKit.isEmpty(), "The saved car item places on the track");
+        var bounds = new AABB(cell).inflate(3);
+        var car = level.getEntitiesOfClass(TrainVehicle.class, bounds, candidate -> candidate.kind == kind).getFirst();
+        var restoredCar = new TrainVehicle(Trainmod.VEHICLES.get(kind).get(), level, kind);
+        restoredCar.readAdditionalSaveData(vehicleData(level, car));
+        test.assertTrue(restoredCar.railcarIdentity().orElseThrow().equals(identity),
+            "The item identity survives placement and entity save data");
+
+        car.destroy(level, item);
+        var drop = level.getEntitiesOfClass(ItemEntity.class, bounds, entity -> entity.getItem().is(item)).getFirst();
+        test.assertTrue(identity.equals(drop.getItem().get(component)), "Breaking the car drops a kit with the same identity");
+
+        var legacy = RailwayGameTests.vehicle(level, kind, cell);
+        test.assertTrue(legacy.railcarIdentity().filter(number -> !number.equals(identity)).isPresent(),
+            "An unnumbered entity entering the world receives its own identity");
+        legacy.discard();
+        test.succeed();
+    }
+
+    static void railroadRoster(GameTestHelper test) {
+        var level = test.getLevel();
+        var recipes = level.getServer().getRecipeManager();
+        var nugget = new ItemStack(Items.GOLD_NUGGET);
+        var watchInput = CraftingInput.of(3, 3, List.of(ItemStack.EMPTY, nugget, ItemStack.EMPTY,
+            nugget, new ItemStack(Items.REDSTONE), nugget, ItemStack.EMPTY, nugget, ItemStack.EMPTY));
+        var watch = recipes.getRecipeFor(RecipeType.CRAFTING, watchInput, level).orElseThrow().value().assemble(watchInput);
+        test.assertTrue(watch.is(Trainmod.RAILROAD_WATCH.get()), "Four gold nuggets around redstone craft a railroad watch");
+        var rosterInput = CraftingInput.of(2, 1, List.of(new ItemStack(Items.WRITABLE_BOOK), watch));
+        var roster = recipes.getRecipeFor(RecipeType.CRAFTING, rosterInput, level).orElseThrow().value().assemble(rosterInput);
+        test.assertTrue(roster.is(Trainmod.ROSTER.get()), "A book and quill with the watch craft a roster");
+
+        var data = RosterData.get(level.getServer());
+        test.assertTrue(data.imported(), "The world roster initializes on server startup");
+        test.assertTrue(data.saveRailroad("", "zlt", "Zephyr Loop Transit")
+            && "Zephyr Loop Transit".equals(data.railroadName("ZLT"))
+            && !data.saveRailroad("", "ZLT", "Duplicate"), "The directory normalizes marks and rejects duplicates");
+        test.assertTrue(data.saveRailroad("ZLT", "ALR", "Amber Lake Railway") && data.railroadName("ZLT") == null,
+            "Editing a railroad replaces its old directory entry");
+
+        var cell = test.absolutePos(new BlockPos(0, 42, 0));
+        RailwayGameTests.straight(level, cell, 0);
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.FLATCAR, cell);
+        var id = car.getUUID();
+        var identity = new RailcarIdentity("Amber Lake Railway", "ALR", "00981");
+        car.setRailcarIdentity(identity);
+        test.assertTrue(identity.equals(data.car(id).identity()) && data.cars(false).contains(data.car(id)),
+            "Changing a placed car updates the world roster");
+        var saved = vehicleData(level, car);
+        car.remove(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+        test.assertTrue(identity.equals(data.car(id).identity()) && data.cars(true).contains(data.car(id)),
+            "A car remains in the roster after it unloads");
+        test.assertTrue(data.removeRailroad("ALR") && identity.equals(data.car(id).identity()),
+            "Removing a directory entry preserves the identity of its cars");
+
+        var loaded = new TrainVehicle(Trainmod.VEHICLES.get(car.kind).get(), level, car.kind);
+        loaded.setUUID(id);
+        loaded.readAdditionalSaveData(saved);
+        loaded.moveToRail(RailwayGameTests.at(level, cell));
+        test.assertTrue(level.addFreshEntity(loaded), "The car reloads with the same UUID");
+        loaded.discard();
+        test.assertTrue(data.car(id) == null, "Destroying a car removes it from the world roster");
+        verifyRosterImport(test, level, car, identity);
+        test.succeed();
+    }
+
+    private static void verifyRosterImport(GameTestHelper test, ServerLevel level, TrainVehicle car, RailcarIdentity identity) {
+        var directory = level.getServer().getWorldPath(LevelResource.ROOT).resolve("roster-import-test");
+        var info = new RegionStorageInfo("Roster fixture", level.dimension(), "entities");
+        var chunk = new ChunkPos(-33, 65);
+        var root = new CompoundTag();
+        var entities = new ListTag();
+        var tag = new CompoundTag();
+        tag.putString("id", "trainmod:" + car.kind.id());
+        tag.store("UUID", UUIDUtil.CODEC, car.getUUID());
+        tag.store("RailcarIdentity", RailcarIdentity.CODEC, identity);
+        entities.add(tag);
+        root.put("Entities", entities);
+        try {
+            Files.createDirectories(directory);
+            try (var region = new RegionFile(info, directory.resolve("r.-2.2.mca"), directory, false);
+                 var output = region.getChunkDataOutputStream(chunk)) {
+                NbtIo.write(root, output);
+            }
+            var imported = new ArrayList<RosterData.Car>();
+            RosterImport.readDirectory(directory, info, (entity, kind) -> {
+                if (entity.read("UUID", UUIDUtil.CODEC).filter(car.getUUID()::equals).isPresent()) {
+                    entity.read("RailcarIdentity", RailcarIdentity.CODEC)
+                        .ifPresent(saved -> imported.add(new RosterData.Car(kind, saved)));
+                }
+            });
+            test.assertTrue(imported.equals(List.of(new RosterData.Car(car.kind.id(), identity))),
+                "The importer reads stored cars directly from entity region files");
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
     }
 
     static void trackManufacturing(GameTestHelper test) {

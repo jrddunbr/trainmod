@@ -6,12 +6,16 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -36,6 +40,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -173,6 +178,8 @@ final class TrainVehicle extends VehicleEntity {
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> PANTOGRAPH_REAR =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Optional<RailcarIdentity>> RAILCAR_IDENTITY =
+        SynchedEntityData.defineId(TrainVehicle.class, Trainmod.RAILCAR_IDENTITY_DATA.get());
     private final float[] previousPantograph = {Pantographs.folded(0), Pantographs.folded(1)};
     private final float[] currentPantograph = previousPantograph.clone();
     private float pantographsRaised;
@@ -202,6 +209,7 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(AUDIO, (byte) 0);
         builder.define(PANTOGRAPH_FRONT, Pantographs.folded(0));
         builder.define(PANTOGRAPH_REAR, Pantographs.folded(1));
+        builder.define(RAILCAR_IDENTITY, Optional.empty());
     }
 
     float renderBank(float partial) {
@@ -292,6 +300,12 @@ final class TrainVehicle extends VehicleEntity {
 
     FreightLoad freightLoad() { return entityData.get(FREIGHT); }
 
+    Optional<RailcarIdentity> railcarIdentity() { return entityData.get(RAILCAR_IDENTITY); }
+
+    void setRailcarIdentity(RailcarIdentity identity) {
+        entityData.set(RAILCAR_IDENTITY, Optional.of(identity));
+    }
+
     boolean doorOpen(boolean left) { return (entityData.get(DOORS) & (left ? 1 : 2)) != 0; }
 
     boolean handbrakeApplied() { return entityData.get(HANDBRAKE); }
@@ -318,6 +332,8 @@ final class TrainVehicle extends VehicleEntity {
             handbrakeMotion = movePart(handbrakeMotion, handbrakeApplied() ? 90 : 0);
         } else if (key.equals(BORE_TIRES)) {
             boreTireMotion = movePart(boreTireMotion, entityData.get(BORE_TIRES));
+        } else if (key.equals(RAILCAR_IDENTITY) && level() instanceof ServerLevel server && server.getEntity(getUUID()) == this) {
+            RosterData.get(server.getServer()).record(this);
         }
     }
 
@@ -357,6 +373,17 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected Item getDropItem() { return Trainmod.VEHICLE_ITEMS.get(kind).get(); }
+
+    @Override
+    public void destroy(ServerLevel level, Item dropItem) {
+        kill(level);
+        if (level.getGameRules().get(GameRules.ENTITY_DROPS)) {
+            ItemStack stack = new ItemStack(dropItem);
+            stack.set(DataComponents.CUSTOM_NAME, getCustomName());
+            railcarIdentity().ifPresent(identity -> stack.set(Trainmod.RAILCAR_IDENTITY.get(), identity));
+            spawnAtLocation(level, stack);
+        }
+    }
 
     @Override
     public boolean isPickable() { return isAlive(); }
@@ -501,6 +528,10 @@ final class TrainVehicle extends VehicleEntity {
         if (!(level() instanceof ServerLevel level)) {
             return InteractionResult.SUCCESS;
         }
+        if (RosterItem.heldBy(player)) {
+            if (player instanceof ServerPlayer server) RosterMenu.open(server, this);
+            return InteractionResult.SUCCESS;
+        }
         ItemStack held = player.getItemInHand(hand);
         boolean secondary = player.isSecondaryUseActive();
         var frame = currentFrame(position());
@@ -544,7 +575,7 @@ final class TrainVehicle extends VehicleEntity {
                 toggleBallastWork(player);
             } else {
                 player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BallastRegulatorMenu(id, inv, cargo, this),
-                    getDisplayName()));
+                    railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName)));
             }
         } else if (kind == Kind.TENDER) {
             openStockMenu(player);
@@ -554,12 +585,12 @@ final class TrainVehicle extends VehicleEntity {
             message(player, "tender_board");
         } else if (kind == Kind.TUNNEL_BORE && held.is(Items.CHEST)) {
             player.openMenu(cargoMenu(secondary ? overflow : cargo,
-                Component.translatable(secondary ? "menu.trainmod.bore_2" : "menu.trainmod.bore_1")));
+                inventoryTitle(Component.translatable(secondary ? "menu.trainmod.bore_2" : "menu.trainmod.bore_1"))));
         } else if (kind == Kind.TUNNEL_BORE && (secondary || held.is(Items.HOPPER))) {
             player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies),
-                Component.translatable("menu.trainmod.supplies")));
+                inventoryTitle(Component.translatable("menu.trainmod.supplies"))));
         } else if (kind.freight()) {
-            player.openMenu(cargoMenu(cargo, getDisplayName()));
+            player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
         } else if (kind.powered) {
             if (player.startRiding(this)) {
                 message(player, kind == Kind.TUNNEL_BORE
@@ -593,7 +624,12 @@ final class TrainVehicle extends VehicleEntity {
 
     private void openStockMenu(Player player) {
         player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new StockMenu(id, inv, supplies, kind),
-            Component.translatable("menu.trainmod." + kind.id())));
+            inventoryTitle(Component.translatable("menu.trainmod." + kind.id()))));
+    }
+
+    private Component inventoryTitle(Component title) {
+        return railcarIdentity().<Component>map(identity ->
+            Component.translatable("menu.trainmod.identified_car", identity.label(), title)).orElse(title);
     }
 
     private static MenuProvider cargoMenu(SimpleContainer cargo, Component title) {
@@ -1701,9 +1737,10 @@ final class TrainVehicle extends VehicleEntity {
     @Override
     public void remove(RemovalReason reason) {
         if (reason.shouldDestroy() && level() instanceof ServerLevel level) {
+            RosterData.get(level.getServer()).remove(getUUID());
             unlink(level, 0);
             unlink(level, 1);
-            if (level.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.ENTITY_DROPS)) {
+            if (level.getGameRules().get(GameRules.ENTITY_DROPS)) {
                 for (SimpleContainer inventory : List.of(cargo, overflow, supplies)) {
                     for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
                         ItemStack stack = inventory.removeItemNoUpdate(slot);
@@ -1719,6 +1756,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void readAdditionalSaveData(ValueInput input) {
+        entityData.set(RAILCAR_IDENTITY, input.read("RailcarIdentity", RailcarIdentity.CODEC));
         railRoot = input.read("Rail", BlockPos.CODEC).orElse(null);
         railRoute = input.getIntOr("RailRoute", -1);
         links[0] = input.read("Front", UUIDUtil.CODEC).orElse(null);
@@ -1743,6 +1781,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
+        railcarIdentity().ifPresent(identity -> output.store("RailcarIdentity", RailcarIdentity.CODEC, identity));
         if (railRoot != null) {
             output.store("Rail", BlockPos.CODEC, railRoot);
             output.putInt("RailRoute", railRoute);

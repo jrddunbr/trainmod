@@ -9,6 +9,10 @@ repositories {
         url = 'https://maven.blamejared.com'
         content { includeGroup 'mezz.jei' }
     }
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeModule 'maven.modrinth', 'jade' }
+    }
 }
 
 def git = { String... arguments ->
@@ -101,18 +105,20 @@ neoForge {
 
 configurations {
     jeiApi
-    compileOnly.extendsFrom(jeiApi)
+    jadeApi
+    compileOnly.extendsFrom(jeiApi, jadeApi)
 }
 
 dependencies {
     jeiApi('mezz.jei:jei-26.3-common-api:31.17.0.113') { transitive = false }
+    jadeApi('maven.modrinth:jade:26.3.5+neoforge') { transitive = false }
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
 }
 tasks.named('test') { useJUnitPlatform() }
 
 sourceSets {
-    def minecraftClasspath = main.compileClasspath - configurations.jeiApi
+    def minecraftClasspath = main.compileClasspath - configurations.jeiApi - configurations.jadeApi
     test {
         compileClasspath += main.compileClasspath
         runtimeClasspath += minecraftClasspath
