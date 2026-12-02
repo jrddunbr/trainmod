@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -22,6 +23,16 @@ final class CatenaryTower extends HorizontalDirectionalBlock implements EntityBl
     static final int INSULATOR_COLOR = 0xe1d8b2;
     static final double GANTRY_CONTACT = 4 / 16.0;
     static final double GANTRY_BEAM = 8 / 16.0;
+    static final double ARM_ABOVE_WIRE = 4 / 16.0;
+    static final double MAST_ABOVE_ARM = 1 / 16.0;
+    static final float MAST_MODEL_HEIGHT = 41;
+
+    static List<VehicleModels.Box> mastModel() {
+        return List.of(
+            new VehicleModels.Box(STEEL_COLOR, -1.85f, 0, -1.55f, 3.7f, MAST_MODEL_HEIGHT, 0.55f),
+            new VehicleModels.Box(STEEL_COLOR, -1.85f, 0, 1, 3.7f, MAST_MODEL_HEIGHT, 0.55f),
+            new VehicleModels.Box(STEEL_COLOR, -0.42f, 0, -1, 0.84f, MAST_MODEL_HEIGHT, 2));
+    }
 
     enum Kind {
         SINGLE(3, 1), DOUBLE(3, 1, 4), GANTRY(4, 1);

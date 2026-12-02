@@ -17,6 +17,9 @@ final class VehicleModels {
     static final float COUPLER_TOP = COUPLER_BOTTOM + COUPLER_HEIGHT;
     static final float COUPLER_INNER_END = 18;
     static final float OPEN_DOOR_SHIFT = 11.9f;
+    private static final float TRUCK_CENTER = 9.5f;
+    private static final float TRUCK_AXLE_OFFSET = 3;
+    private static final float TRUCK_WHEEL_LENGTH = 5;
     private static final float DECK_TOP = 7;
     static final float DECK_HEIGHT = (DECK_TOP + 0.02f) / 16;
     static final double CRAFTING_TABLE_SIZE = 0.5;
@@ -192,6 +195,8 @@ final class VehicleModels {
     private static final int DARK_GREEN = 0x25382b;
     private static final int GOLD = 0xd4ac4c;
     private static final int WORK = 0xc78627;
+    private static final int CRANE_YELLOW = 0xd6ac38;
+    static final int CATENARY_GLOW = 0x70fa91;
 
     private final List<Box> boxes = new ArrayList<>();
     private final List<LetteringSurface> lettering = new ArrayList<>();
@@ -214,6 +219,10 @@ final class VehicleModels {
             posed.add(offset(part, (float) (16 * kind.brakeWheelOffset()), kind.brakeWheelHeight(), 0));
         }
         if (kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR) posed.addAll(treecuttersLantern(kind, false));
+        if (kind == TrainVehicle.Kind.CATENARY_CAR) {
+            posed.addAll(craneBoom(kind));
+            posed.addAll(craneLamp(kind, false));
+        }
         return posed;
     }
 
@@ -243,11 +252,11 @@ final class VehicleModels {
     private static VehicleModels body(TrainVehicle.Kind kind) {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
-                || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR,
+                || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
-            case FLATCAR -> model.flatDeck(FREIGHT_RED);
+            case FLATCAR, LONG_FLATCAR -> model.flatDeck(FREIGHT_RED);
             case GONDOLA -> model.gondola(FREIGHT_RED);
             case BOXCAR -> model.boxcar();
             case TUNNEL_BORE -> model.bore();
@@ -256,6 +265,7 @@ final class VehicleModels {
             case TENDER -> model.tender();
             case ELECTRIC_SHUNTER -> model.shunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
+            case CATENARY_CAR -> model.catenaryCar();
         }
         return model;
     }
@@ -264,13 +274,18 @@ final class VehicleModels {
         double axle = switch (kind) {
             case STEAM_LOCOMOTIVE -> -13;
             case TUNNEL_BORE -> -15;
-            default -> -10.5;
+            default -> -(TRUCK_CENTER + TRUCK_AXLE_OFFSET);
         };
         return axle * kind.length / 40;
     }
 
     static double frontAxle(TrainVehicle.Kind kind) {
-        return (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE ? 14 : 13.5) * kind.length / 40;
+        double axle = switch (kind) {
+            case STEAM_LOCOMOTIVE -> 14;
+            case TUNNEL_BORE -> 13.5;
+            default -> TRUCK_CENTER + TRUCK_AXLE_OFFSET;
+        };
+        return axle * kind.length / 40;
     }
 
     static double boreInnerRearAxle() {
@@ -319,12 +334,14 @@ final class VehicleModels {
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, COUPLER_INNER_END, 2 * COUPLER_HALF_WIDTH,
             COUPLER_HEIGHT, 20 - COUPLER_INNER_END);
         if (!standardWheels) return;
-        for (int z : new int[]{-12, 7}) {
-            box(STEEL, -10, 2, z, 20, lowDeck ? 2 : 4, 5);
-        }
-        for (int z : new int[]{-13, -7, 5, 11}) {
-            box(WHEEL, -12, 0, z, 4, lowDeck ? 4 : 6, 5);
-            box(WHEEL, 8, 0, z, 4, lowDeck ? 4 : 6, 5);
+        for (int end : new int[]{-1, 1}) {
+            float center = end * TRUCK_CENTER;
+            box(STEEL, -10, 2, center - 2.5f, 20, lowDeck ? 2 : 4, 5);
+            for (int axle : new int[]{-1, 1}) {
+                float z = center + axle * TRUCK_AXLE_OFFSET - TRUCK_WHEEL_LENGTH / 2;
+                box(WHEEL, -12, 0, z, 4, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
+                box(WHEEL, 8, 0, z, 4, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
+            }
         }
     }
 
@@ -509,6 +526,137 @@ final class VehicleModels {
         }
         box(0x2c3530, -15.5f, 37, -18, 31, 1.5f, 36);
         box(0x45544b, -12, 38.5f, -17, 24, 0.7f, 34);
+    }
+
+    private static final float CRANE_CENTER_X = 7;
+    private static final float CRANE_LEVER_X = CRANE_CENTER_X + 5.8f;
+    private static final float CRANE_LEVER_Y = 14.35f;
+    private static final float CRANE_LEVER_Z = 6.8f;
+
+    private void catenaryCar() {
+        flatDeck(CRANE_YELLOW);
+        box(STEEL, CRANE_CENTER_X - 8, 7, 3.5f, 16, 1, 6);
+        box(WHEEL, CRANE_CENTER_X - 6, 8, 4, 12, 2.5f, 6);
+        box(CRANE_YELLOW, CRANE_CENTER_X - 5, 10.5f, 4.5f, 10, 7.5f, 5.5f);
+        box(WORK, CRANE_CENTER_X - 5.5f, 12, 10, 11, 4.1f, 1.2f);
+        box(WHEEL, CRANE_CENTER_X - 5, 16.1f, 9.6f, 10, 0.85f, 2.0f);
+        for (int side : new int[]{-1, 1}) {
+            box(STEEL, CRANE_CENTER_X + side * 2.8f - 0.35f, 16.95f, 10.7f, 0.7f, 1.3f, 0.6f);
+            box(WHEEL, CRANE_CENTER_X + side * 2.8f - 0.67f, 18.25f, 10.42f, 1.34f, 0.65f, 1.16f);
+        }
+        box(WHEEL, CRANE_CENTER_X + 5, CRANE_LEVER_Y - 1.55f, CRANE_LEVER_Z - 1.6f, 1.4f, 3.1f, 3.2f);
+        box(STEEL, CRANE_LEVER_X - 0.4f, CRANE_LEVER_Y - 0.9f, CRANE_LEVER_Z - 0.85f, 1.1f, 1.8f, 1.7f);
+
+        for (int z : new int[]{-15, 13}) {
+            box(WHEEL, -14, 7, z, 15, 1, 2);
+            box(STEEL, -14, 8, z, 1, 6.8f, 2);
+            box(STEEL, 0, 8, z, 1, 6.8f, 2);
+        }
+        box(0x866243, 3, 7, -3.7f, 10, 0.8f, 6.6f);
+        box(0xab8157, 3, 7.8f, -3.7f, 1, 3.4f, 6.6f);
+        box(0xab8157, 12, 7.8f, -3.7f, 1, 3.4f, 6.6f);
+        box(0xa57a50, 4, 7.8f, -3.7f, 8, 3.4f, 0.8f);
+        box(0xa57a50, 4, 7.8f, 2.1f, 8, 3.4f, 0.8f);
+        for (int x : new int[]{2, 12}) {
+            box(0x604431, x, 8.4f, -3.1f, 1.2f, 0.9f, 5.4f);
+        }
+        concreteSupplies();
+    }
+
+    private void concreteSupplies() {
+        for (int x : new int[]{3, 12}) box(0x6e5035, x, 7, -17.1f, 1.4f, 0.65f, 5.7f);
+        for (int z : new int[]{-17, -15, -13}) box(0x9d7953, 2.5f, 7.65f, z, 11.1f, 0.55f, 1.65f);
+        for (int x : new int[]{3, 8}) {
+            box(0xb5a489, x, 8.2f, -16.7f, 4.7f, 1.25f, 2.35f);
+            box(0xccb99a, x + 0.35f, 9.45f, -16.5f, 4, 0.35f, 1.95f);
+            box(0xbaaa91, x + 0.35f, 8.2f, -14.1f, 4.65f, 1.35f, 2.35f);
+        }
+        box(0xc3af90, 5.15f, 9.8f, -16.2f, 5.5f, 1.3f, 3.3f);
+        box(0xd0bd9f, 5.55f, 11.1f, -15.95f, 4.7f, 0.4f, 2.8f);
+
+        int tank = 0x618795;
+        box(WHEEL, 2.8f, 7, -10.95f, 7, 0.65f, 6.6f);
+        box(tank, 2.7f, 8.4f, -10.6f, 7, 3.5f, 5.7f);
+        box(tank, 3.2f, 7.65f, -9.9f, 6, 5, 4.3f);
+        box(0x355863, 5.1f, 12.65f, -8.8f, 1.85f, 0.6f, 1.7f);
+        box(0xae894a, 7.35f, 8.95f, -4.9f, 0.7f, 0.65f, 0.65f);
+
+        // An open pail with a contrasting stripe and a shovel resting inside.
+        int pail = 0xcbd0cb, stripe = 0x41647a;
+        box(pail, 10.1f, 7, -8.25f, 4.6f, 2.4f, 1.5f);
+        box(stripe, 10, 8, -8.29f, 4.8f, 0.75f, 1.58f);
+        box(0x8a8880, 10.5f, 9.4f, -8.15f, 3.8f, 0.1f, 1.3f);
+        for (float x : new float[]{9.95f, 14.3f}) box(pail, x, 9.4f, -8.34f, 0.55f, 0.55f, 1.68f);
+        for (float z : new float[]{-8.34f, -6.85f}) box(pail, 10.5f, 9.4f, z, 3.8f, 0.55f, 0.19f);
+        box(STEEL, 11.2f, 9.15f, -7.65f, 1.6f, 2, 0.25f);
+        box(0x996944, 11.75f, 11.15f, -7.62f, 0.5f, 3.35f, 0.18f);
+        for (float x : new float[]{11.15f, 12.45f}) box(WHEEL, x, 14.5f, -7.66f, 0.4f, 1.05f, 0.26f);
+        box(WHEEL, 11.15f, 15.55f, -7.66f, 1.7f, 0.4f, 0.26f);
+    }
+
+    static Vec3 cranePivot(TrainVehicle.Kind kind) {
+        return new Vec3(CRANE_CENTER_X * kind.width / 32, 19 / 16.0, 8 * kind.length / 40);
+    }
+
+    static List<Box> craneBoom(TrainVehicle.Kind kind) {
+        var model = new VehicleModels();
+        model.box(WHEEL, CRANE_CENTER_X - 3.3f, 18, 4.3f, 6.6f, 2.2f, 7.4f);
+        model.box(CRANE_YELLOW, CRANE_CENTER_X - 2, 20.2f, -9, 4, 2.9f, 17);
+        model.box(WORK, CRANE_CENTER_X - 1.3f, 20.7f, -14, 2.6f, 1.8f, 5);
+        model.box(STEEL, CRANE_CENTER_X - 0.35f, 16.1f, -13.5f, 0.7f, 4.6f, 0.7f);
+        model.box(WHEEL, CRANE_CENTER_X - 1.1f, 15.3f, -14, 2.2f, 0.8f, 1.7f);
+        return model.scaled(kind);
+    }
+
+    static List<Box> craneLamp(TrainVehicle.Kind kind, boolean live) {
+        var model = new VehicleModels();
+        for (int side : new int[]{-1, 1}) {
+            float x = side < 0 ? -16.1f : 15.25f;
+            model.box(STEEL, x, 6.6f, 5, 0.85f, 2.3f, 2.35f);
+            model.box(live ? CATENARY_GLOW : 0x365247, side < 0 ? x - 0.31f : x + 0.85f,
+                6.95f, 5.33f, 0.31f, 1.6f, 1.69f);
+        }
+        return model.scaled(kind);
+    }
+
+    static Vec3 craneLeverPivot(TrainVehicle.Kind kind) {
+        return new Vec3(CRANE_LEVER_X * kind.width / 32, CRANE_LEVER_Y / 16.0, CRANE_LEVER_Z * kind.length / 40);
+    }
+
+    static float craneLeverAngle(boolean enabled) {
+        return enabled ? 45 : -45;
+    }
+
+    static Vec3 craneLeverPoint(TrainVehicle.Kind kind, boolean enabled, Vec3 point) {
+        return point.zRot((float) Math.toRadians(-craneLeverAngle(enabled))).add(craneLeverPivot(kind));
+    }
+
+    static List<Box> craneLeverHandle() {
+        return List.of(
+            new Box(0xb3b6ac, 0, -0.48f, -0.48f, 3.4f, 0.96f, 0.96f),
+            new Box(0xd05239, 3.4f, -0.79f, -0.83f, 1.45f, 1.58f, 1.66f));
+    }
+
+    static List<Box> craneCargo(TrainVehicle.Kind kind, int kits) {
+        var model = new VehicleModels();
+        var mast = CatenaryTower.mastModel();
+        float crossSection = 0.70f;
+        float depthToWidth = crossSection * 2 / kind.width;
+        float mastLength = (float) ((CatenaryTower.Kind.SINGLE.height + TrackGeometry.RAIL_HEIGHT
+            + CatenaryTower.ARM_ABOVE_WIRE + CatenaryTower.MAST_ABOVE_ARM) * 40 / kind.length);
+        for (int i = 0; i < kits; i++) {
+            float x = -8.62f + (i % 2) * 5.7f;
+            float y = 9.085f + (i / 2) * 2.32f;
+            for (var section : mast) {
+                model.box(section.color(), x + section.x() * depthToWidth, y + section.z() * crossSection,
+                    -mastLength / 2, section.width() * depthToWidth, section.length() * crossSection, mastLength);
+            }
+            model.box(CatenaryTower.INSULATOR_COLOR, 5 + i % 3 * 2.4f, 8.2f,
+                -2.55f + i / 3 * 2.55f, 1.6f, 3.5f, 1.6f);
+            model.box(0xf0ead2, 4.8f + i % 3 * 2.4f, 10.7f,
+                -2.75f + i / 3 * 2.55f, 2.0f, 0.45f, 2.0f);
+        }
+        return model.scaled(kind);
     }
 
     static List<Box> treecuttersLantern(TrainVehicle.Kind kind, boolean lit) {

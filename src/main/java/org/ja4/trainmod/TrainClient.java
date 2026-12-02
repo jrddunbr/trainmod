@@ -99,7 +99,7 @@ public final class TrainClient {
         return switch (component) {
             case FRONT_COUPLER, REAR_COUPLER -> 0xff56d5ff;
             case HANDBRAKE -> 0xffffb942;
-            case LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE -> 0xff68e580;
+            case LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE, CRANE_LEVER -> 0xff68e580;
         };
     }
 
@@ -288,6 +288,10 @@ public final class TrainClient {
         float boreTireExtension;
         int headlight;
         boolean treecuttersActive;
+        boolean craneEnabled;
+        boolean catenaryLive;
+        int craneKits;
+        float craneSwing;
         final Vec3[] couplerTips = new Vec3[2];
         final Vec3[] couplerVectors = new Vec3[2];
     }
@@ -354,6 +358,11 @@ public final class TrainClient {
         private final List<Map<Integer, ModelPart>> lights;
         private final List<Map<Integer, ModelPart>> treecuttersLantern;
         private final BlockModelRenderState craftingTable;
+        private final Vec3 cranePivot;
+        private final Map<Integer, ModelPart> craneBoom;
+        private final List<Map<Integer, ModelPart>> craneLamps;
+        private final Map<Integer, ModelPart> craneLever;
+        private final List<Map<Integer, ModelPart>> craneCargo;
 
         VehicleRenderer(EntityRendererProvider.Context context, List<VehicleModels.Box> boxes, TrainVehicle.Kind kind) {
             super(context);
@@ -365,7 +374,7 @@ public final class TrainClient {
                 .addBox(-1, -0.58f, -0.04f, 2, 1.16f, 16.08f), PartPose.ZERO);
             drawbar = metric(LayerDefinition.create(model, VehiclePaint.ATLAS_WIDTH, VehiclePaint.ATLAS_HEIGHT).bakeRoot().getChild("drawbar"));
             itemModels = context.getItemModelResolver();
-            flatcar = kind == TrainVehicle.Kind.FLATCAR;
+            flatcar = kind != null && kind.flatcar();
             leftDoor = kind == TrainVehicle.Kind.BOXCAR ? bakeVehicleCubes(VehicleModels.doors(kind, true)) : Map.of();
             rightDoor = kind == TrainVehicle.Kind.BOXCAR ? bakeVehicleCubes(VehicleModels.doors(kind, false)) : Map.of();
             brakeWheel = kind != null && !kind.powered ? bakeVehicleCubes(VehicleModels.brakeWheel(kind)) : Map.of();
@@ -393,6 +402,14 @@ public final class TrainClient {
             treecuttersLantern = kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR
                 ? List.of(bakeVehicleCubes(VehicleModels.treecuttersLantern(kind, false)),
                     bakeVehicleCubes(VehicleModels.treecuttersLantern(kind, true))) : List.of();
+            boolean crane = kind == TrainVehicle.Kind.CATENARY_CAR;
+            cranePivot = crane ? VehicleModels.cranePivot(kind) : Vec3.ZERO;
+            craneBoom = crane ? bakeVehicleCubes(VehicleModels.craneBoom(kind)) : Map.of();
+            craneLamps = crane ? List.of(bakeVehicleCubes(VehicleModels.craneLamp(kind, false)),
+                bakeVehicleCubes(VehicleModels.craneLamp(kind, true))) : List.of();
+            craneLever = crane ? bakeVehicleCubes(VehicleModels.craneLeverHandle()) : Map.of();
+            craneCargo = crane ? java.util.stream.IntStream.rangeClosed(0, 6)
+                .mapToObj(load -> bakeVehicleCubes(VehicleModels.craneCargo(kind, load))).toList() : List.of();
             craftingTable = treecuttersLantern.isEmpty() ? null : new BlockModelRenderState();
             if (craftingTable != null) {
                 context.getBlockModelResolver().update(craftingTable, Blocks.CRAFTING_TABLE.defaultBlockState(),
@@ -443,6 +460,12 @@ public final class TrainClient {
                 state.boreTireExtension = train.boreTireExtension(partial);
                 state.headlight = train.headlight();
                 state.treecuttersActive = train.treecuttersActive();
+                if (!craneBoom.isEmpty()) {
+                    state.craneEnabled = train.craneEnabled();
+                    state.catenaryLive = train.catenaryLive();
+                    state.craneKits = train.craneKits();
+                    state.craneSwing = train.craneSwing(partial);
+                }
             }
             for (int end = 0; end < 2; end++) {
                 state.couplerVectors[end] = null;
@@ -516,6 +539,7 @@ public final class TrainClient {
                 craftingTable.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
                 pose.popPose();
             }
+            if (!craneBoom.isEmpty()) submitCrane(state, pose, collector);
             submitFreight(state, pose, collector);
             float leftDoorSlide = state.leftDoorProgress * doorTravel;
             float rightDoorSlide = state.rightDoorProgress * doorTravel;
@@ -546,6 +570,28 @@ public final class TrainClient {
                 pose.popPose();
             }
             super.submit(state, pose, collector, camera);
+        }
+
+        private void submitCrane(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
+            int visibleKits = Math.min(6, state.craneKits == 0 ? 0 : 1 + (state.craneKits - 1) / 4);
+            submitParts(craneCargo.get(visibleKits), state, pose, collector);
+            Vec3 pivot = VehicleModels.craneLeverPivot(TrainVehicle.Kind.CATENARY_CAR);
+            pose.pushPose();
+            pose.translate(pivot.x, pivot.y, pivot.z);
+            pose.rotateDegrees(Axis.ZP, VehicleModels.craneLeverAngle(state.craneEnabled));
+            submitParts(craneLever, state, pose, collector);
+            pose.popPose();
+            craneLamps.get(state.catenaryLive ? 1 : 0).forEach((color, model) -> {
+                int light = color == VehicleModels.CATENARY_GLOW ? net.minecraft.util.LightCoordsUtil.FULL_BRIGHT : state.lightCoords;
+                collector.submitModelPart(model, pose, MATERIAL, light, OverlayTexture.NO_OVERLAY,
+                    null, 0xff000000 | color, state.outlineColor);
+            });
+            pose.pushPose();
+            pose.translate(cranePivot.x, cranePivot.y, cranePivot.z);
+            pose.rotateDegrees(Axis.YP, -78 * state.craneSwing);
+            pose.translate(-cranePivot.x, -cranePivot.y, -cranePivot.z);
+            submitParts(craneBoom, state, pose, collector);
+            pose.popPose();
         }
 
         private void submitSteamGear(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {

@@ -9,7 +9,8 @@ import org.jspecify.annotations.Nullable;
 
 final class VehicleHitboxes {
     enum Component {
-        FRONT_COUPLER, REAR_COUPLER, HANDBRAKE, LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE;
+        FRONT_COUPLER, REAR_COUPLER, HANDBRAKE, LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN,
+        CRAFTING_TABLE, CRANE_LEVER;
 
         int couplerEnd() { return this == FRONT_COUPLER ? 0 : this == REAR_COUPLER ? 1 : -1; }
     }
@@ -72,6 +73,12 @@ final class VehicleHitboxes {
                 double size = VehicleModels.CRAFTING_TABLE_SIZE;
                 controls.add(new Target(Component.CRAFTING_TABLE, new AABB(corner, corner.add(size, size, size)).inflate(0.035)));
             }
+            if (kind == TrainVehicle.Kind.CATENARY_CAR) {
+                AABB lever = craneLever(kind, false).minmax(craneLever(kind, true));
+                controls.add(new Target(Component.CRANE_LEVER, lever));
+                envelope = envelope.minmax(lever);
+                VehicleModels.craneBoom(kind).stream().map(VehicleHitboxes::bounds).forEach(body::add);
+            }
             SHAPES.put(kind, new Shape(List.copyOf(body), envelope, List.copyOf(controls)));
         }
     }
@@ -107,6 +114,14 @@ final class VehicleHitboxes {
     private static Target control(Component component, List<VehicleModels.Box> boxes) {
         AABB box = boxes.stream().map(VehicleHitboxes::bounds).reduce(AABB::minmax).orElseThrow().inflate(0.035);
         return new Target(component, box);
+    }
+
+    private static AABB craneLever(TrainVehicle.Kind kind, boolean enabled) {
+        var handle = VehicleModels.craneLeverHandle().stream().map(VehicleHitboxes::bounds)
+            .reduce(AABB::minmax).orElseThrow();
+        var center = VehicleModels.craneLeverPoint(kind, enabled, handle.getCenter());
+        double crossSection = (handle.getXsize() + handle.getYsize()) / Math.sqrt(2);
+        return AABB.ofSize(center, crossSection, crossSection, handle.getZsize()).inflate(0.035);
     }
 
     static AABB bounds(TrainVehicle car, Target target, float partial) {

@@ -596,6 +596,7 @@ public final class TrainAssets {
         for (TrainVehicle.Kind kind : TrainVehicle.Kind.values()) {
             List<Map<String, Object>> boxes = new ArrayList<>();
             Map<String, String> textures = new HashMap<>();
+            float scale = 0.43f;
             var model = new ArrayList<>(VehicleModels.forKind(kind));
             if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE) model.addAll(VehicleModels.posedSteamGear(kind));
             if (kind == TrainVehicle.Kind.LOCOMOTIVE) {
@@ -627,13 +628,28 @@ public final class TrainAssets {
                 }
                 textures.put(key, "trainmod:block/paint/" + key);
                 faceModel.put("texture", "#" + key);
-                float scale = 0.43f;
                 double x = box.x() * scale + 8;
                 double y = box.y() * scale;
                 double z = box.z() * scale + 8;
                 boxes.add(Map.of("from", List.of(x, y, z),
                     "to", List.of(x + box.width() * scale, y + box.height() * scale, z + box.length() * scale),
                     "faces", Map.of(face.direction().getName(), faceModel)));
+            }
+            if (kind == TrainVehicle.Kind.CATENARY_CAR) {
+                var pivot = VehicleModels.craneLeverPivot(kind).scale(16 * scale).add(8, 0, 8);
+                for (var part : VehicleModels.craneLeverHandle()) {
+                    String key = Integer.toHexString(part.color());
+                    if (paint.add(part.color())) texture("block/paint/" + key, part.color(), 16);
+                    textures.put(key, "trainmod:block/paint/" + key);
+                    double x = pivot.x + part.x() * scale;
+                    double y = pivot.y + part.y() * scale;
+                    double z = pivot.z + part.z() * scale;
+                    var handle = cube(x, y, z, x + part.width() * scale, y + part.height() * scale,
+                        z + part.length() * scale, key);
+                    handle.put("rotation", Map.of("origin", vector(pivot.x, pivot.y, pivot.z),
+                        "z", VehicleModels.craneLeverAngle(false)));
+                    boxes.add(handle);
+                }
             }
             textures.put("particle", textures.values().iterator().next());
             write("assets/trainmod/models/item/" + kind.id() + ".json",
@@ -891,6 +907,7 @@ public final class TrainAssets {
             Map.of("C", "copper_ingot", "I", "iron_ingot", "R", "redstone_block", "M", "minecart"));
         recipe("locomotive", 1, List.of(" F ", "IBI", "MMM"), Map.of("F", "furnace", "I", "iron_ingot", "B", "iron_block", "M", "minecart"));
         recipe("flatcar", 1, List.of("PPP", "IMI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "M", "minecart"));
+        recipe("long_flatcar", 1, List.of("PPP", "IFI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "F", "trainmod:flatcar"));
         recipe("gondola", 1, List.of("P P", "PFP"), Map.of("P", "spruce_planks", "F", "trainmod:flatcar"));
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
         recipe("tunnel_bore", 1, List.of("IBI", "PHP", "MLM"), Map.of("I", "iron_block", "B", "diamond_pickaxe",
@@ -898,6 +915,8 @@ public final class TrainAssets {
         recipe("ballast_car", 1, List.of(" H ", "PFP"), Map.of("H", "hopper", "P", "piston", "F", "trainmod:flatcar"));
         recipe("treecutters_passenger_car", 1, List.of("PPP", "F F", " C "),
             Map.of("P", "spruce_planks", "F", "spruce_fence", "C", "trainmod:flatcar"));
+        recipe("catenary_car", 1, List.of(" I ", "LPC", " F "), Map.of("I", "iron_block", "L", "lever",
+            "P", "piston", "C", "chest", "F", "trainmod:flatcar"));
     }
 
     private void trackRecipes() throws IOException {

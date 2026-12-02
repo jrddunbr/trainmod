@@ -76,6 +76,7 @@ final class RailwayGameTests {
         new Case("equal_locomotive_speeds", RailwayAdditionsGameTest::equalLocomotiveSpeeds),
         new Case("electric_reserve", RailwayAdditionsGameTest::electricReserve),
         new Case("catenary_routes", RailwayAdditionsGameTest::catenaryRoutes),
+        new Case("catenary_maintenance_car", CatenaryPowerGameTest::maintenanceCar),
         new Case("fuel_generator", CatenaryPowerGameTest::generator),
         new Case("transformer_bank", CatenaryPowerGameTest::bank),
         new Case("transmission_circuits", CatenaryPowerGameTest::transmission),
@@ -884,7 +885,8 @@ final class RailwayGameTests {
         piece(level, track, TrackGeometry.Kind.STRAIGHT_12, 0, true);
         var flatcar = vehicle(level, TrainVehicle.Kind.FLATCAR, track.south(2));
         var gondola = vehicle(level, TrainVehicle.Kind.GONDOLA, track.south(6));
-        for (var car : List.of(flatcar, gondola)) {
+        var longFlatcar = vehicle(level, TrainVehicle.Kind.LONG_FLATCAR, track.south(10));
+        for (var car : List.of(flatcar, gondola, longFlatcar)) {
             car.cargo.setItem(0, new ItemStack(Items.IRON_INGOT, 20));
             car.cargo.setItem(1, new ItemStack(Items.WHEAT_SEEDS, 32));
             car.cargo.setItem(2, new ItemStack(Items.IRON_INGOT, 20));
@@ -936,6 +938,19 @@ final class RailwayGameTests {
             "A fourth wood type switches the mixed load to crates");
         gondola.cargo.clearContent();
         test.assertTrue(gondola.freightLoad().equals(FreightLoad.EMPTY), "Unloading clears the synchronized freight display");
+
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(longFlatcar.position().add(1, 0, 0));
+            longFlatcar.cargo.setItem(35, new ItemStack(Items.IRON_INGOT, 5));
+            longFlatcar.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.4, 0));
+            test.assertTrue(player.containerMenu.getType() == net.minecraft.world.inventory.MenuType.GENERIC_9x4
+                && player.containerMenu.getSlot(35).getItem().getCount() == 5 && longFlatcar.freightLoad().crateCount() == 1,
+                "The long flatcar opens four rows and displays cargo from the last slot");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+            longFlatcar.discard();
+        }
         test.succeed();
     }
 

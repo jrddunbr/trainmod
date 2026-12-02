@@ -33,10 +33,7 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
     private final ModelPart foot = part(CONCRETE, -3.5f, 0, -3.5f, 7,
         (float) (16 * TrackGeometry.RAIL_HEIGHT), 7);
     private final MetricEntityModel wire = metric(part(WIRE, -0.27f, -0.27f, 0, 0.54f, 0.54f, 16));
-    private final MetricEntityModel post = metric(TrainClient.bakeColoredCubes(List.of(
-        new VehicleModels.Box(STEEL, -1.85f, 0, -1.55f, 3.7f, 41, 0.55f),
-        new VehicleModels.Box(STEEL, -1.85f, 0, 1, 3.7f, 41, 0.55f),
-        new VehicleModels.Box(STEEL, -0.42f, 0, -1, 0.84f, 41, 2))).get(STEEL));
+    private final MetricEntityModel post = metric(TrainClient.bakeColoredCubes(CatenaryTower.mastModel()).get(STEEL));
     private final MetricEntityModel arm = metric(TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(STEEL, -1.15f, -1, 0, 2.3f, 0.48f, 16),
         new VehicleModels.Box(STEEL, -1.15f, 0.52f, 0, 2.3f, 0.48f, 16),
@@ -145,7 +142,8 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
             double farthest = contacts.stream().mapToDouble(across::dot).max().orElse(1);
             double reach = doubleTrack ? Math.max(assembly.kind().maxReach(assembly.diagonal()) * stepLength, farthest + stepLength)
                 : Math.max(stepLength + 0.15, farthest + 0.15);
-            double beamHeight = contacts.stream().mapToDouble(contact -> contact.y + 0.25).max().orElse(assembly.kind().height + 0.5);
+            double beamHeight = contacts.stream().mapToDouble(contact -> contact.y).max()
+                .orElse(assembly.kind().height + TrackGeometry.RAIL_HEIGHT) + CatenaryTower.ARM_ABOVE_WIRE;
             submitPost(Vec3.ZERO, across, beamHeight, state, pose, collector);
             if (doubleTrack) submitPost(across.scale(reach), across, beamHeight, state, pose, collector);
             Vec3 head = new Vec3(0, beamHeight, 0);
@@ -169,7 +167,8 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
         pose.translate(location.x, location.y, location.z);
         pose.rotateDegrees(Axis.YP, (float) Math.toDegrees(Math.atan2(across.x, across.z)));
         submitPart(foot, CONCRETE, Vec3.ZERO, state, pose, collector);
-        submitPart(post.vertical((beamHeight + 1 / 16.0) / (41 / 16.0)), STEEL, Vec3.ZERO, state, pose, collector);
+        submitPart(post.vertical((beamHeight + CatenaryTower.MAST_ABOVE_ARM) / (CatenaryTower.MAST_MODEL_HEIGHT / 16.0)), STEEL,
+            Vec3.ZERO, state, pose, collector);
         pose.popPose();
     }
 

@@ -49,6 +49,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
+import org.jspecify.annotations.Nullable;
 
 final class TrainVehicle extends VehicleEntity {
     enum Kind {
@@ -61,7 +62,9 @@ final class TrainVehicle extends VehicleEntity {
         STEAM_LOCOMOTIVE(1.43f, 3.65f, 0.90f, true),
         TENDER(1.05f, 2.45f, 0.90f, false),
         ELECTRIC_SHUNTER(1.30f, 2.35f, 0.90f, true),
-        TREECUTTERS_PASSENGER_CAR(2.45f, 1.90f, 0.95f, false);
+        TREECUTTERS_PASSENGER_CAR(2.45f, 1.90f, 0.95f, false),
+        CATENARY_CAR(2.5f, 3.9f, 0.95f, false),
+        LONG_FLATCAR(0.5625f, 3.25f, 0.90f, false);
 
         final float height;
         final float length;
@@ -83,7 +86,7 @@ final class TrainVehicle extends VehicleEntity {
 
         float brakeWheelHeight() {
             return switch (this) {
-                case FLATCAR -> 7.5f;
+                case FLATCAR, LONG_FLATCAR, CATENARY_CAR -> 7.5f;
                 case GONDOLA -> 11.5f;
                 default -> 12;
             };
@@ -95,9 +98,20 @@ final class TrainVehicle extends VehicleEntity {
 
         boolean showsLoad() { return showsFreight() || this == BALLAST_CAR; }
 
-        boolean showsFreight() { return this == FLATCAR || this == GONDOLA; }
+        boolean flatcar() { return this == FLATCAR || this == LONG_FLATCAR; }
 
-        boolean freight() { return this == FLATCAR || this == GONDOLA || this == BOXCAR; }
+        boolean showsFreight() { return flatcar() || this == GONDOLA; }
+
+        boolean freight() { return showsFreight() || this == BOXCAR; }
+
+        int cargoSlots() {
+            return switch (this) {
+                case TUNNEL_BORE -> 54;
+                case LONG_FLATCAR -> 36;
+                case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR -> 27;
+                default -> 0;
+            };
+        }
     }
 
     enum BallastMode {
@@ -180,6 +194,16 @@ final class TrainVehicle extends VehicleEntity {
             net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Optional<RailcarIdentity>> RAILCAR_IDENTITY =
         SynchedEntityData.defineId(TrainVehicle.class, Trainmod.RAILCAR_IDENTITY_DATA.get());
+    private static final EntityDataAccessor<Integer> CRANE_KITS =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> CRANE_ENABLED =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> CATENARY_LIVE =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Long> CRANE_PLACEMENT =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.LONG);
+    private final @Nullable CatenaryWorkCar catenaryCrew;
+    private @Nullable UUID craneOwner;
     private final float[] previousPantograph = {Pantographs.folded(0), Pantographs.folded(1)};
     private final float[] currentPantograph = previousPantograph.clone();
     private float pantographsRaised;
@@ -210,6 +234,10 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(PANTOGRAPH_FRONT, Pantographs.folded(0));
         builder.define(PANTOGRAPH_REAR, Pantographs.folded(1));
         builder.define(RAILCAR_IDENTITY, Optional.empty());
+        builder.define(CRANE_KITS, 0);
+        builder.define(CRANE_ENABLED, false);
+        builder.define(CATENARY_LIVE, false);
+        builder.define(CRANE_PLACEMENT, 0L);
     }
 
     float renderBank(float partial) {
@@ -263,10 +291,11 @@ final class TrainVehicle extends VehicleEntity {
     TrainVehicle(EntityType<? extends TrainVehicle> type, Level level, Kind kind) {
         super(type, level);
         this.kind = kind;
-        cargo = inventory(kind == Kind.TUNNEL_BORE ? 54 : kind.freight() || kind == Kind.BALLAST_CAR ? 27 : 0);
+        cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
         supplies = inventory(kind == Kind.TUNNEL_BORE || kind == Kind.TENDER || kind == Kind.LOCOMOTIVE ? 9 : 0);
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
+        catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
         ballastLeafRequests = kind == Kind.BALLAST_CAR ? new LinkedHashSet<>() : null;
     }
@@ -278,6 +307,25 @@ final class TrainVehicle extends VehicleEntity {
     int headlight() { return entityData.get(HEADLIGHT); }
 
     boolean treecuttersActive() { return entityData.get(TREECUTTERS_LANTERN); }
+
+    int craneKits() { return entityData.get(CRANE_KITS); }
+
+    boolean craneEnabled() { return entityData.get(CRANE_ENABLED); }
+
+    boolean catenaryLive() { return entityData.get(CATENARY_LIVE); }
+
+    void cranePlaced(boolean right) {
+        long tick = level().getGameTime() + 1;
+        entityData.set(CRANE_PLACEMENT, right ? tick : -tick);
+    }
+
+    float craneSwing(float partial) {
+        long placement = entityData.get(CRANE_PLACEMENT);
+        if (placement == 0) return 0;
+        float age = level().getGameTime() + 1 - Math.abs(placement) + partial;
+        if (age < 0 || age >= 20) return 0;
+        return Math.copySign((float) Math.sin(Math.PI * age / 20), placement);
+    }
 
     private void setTreecuttersActive(boolean active) {
         entityData.set(TREECUTTERS_LANTERN, active);
@@ -351,6 +399,9 @@ final class TrainVehicle extends VehicleEntity {
             double gravel = cargo.getItems().stream().filter(TrainVehicle::ballastSupply)
                 .mapToDouble(stack -> stack.getCount() / (double) stack.getMaxStackSize()).sum();
             entityData.set(BALLAST_FILL, Math.min(100, (int) Math.ceil(gravel * 100 / cargo.getContainerSize())));
+        } else if (kind == Kind.CATENARY_CAR) {
+            entityData.set(CRANE_KITS, cargo.getItems().stream().filter(CatenaryWorkCar::isPoleKit)
+                .mapToInt(ItemStack::getCount).sum());
         }
     }
 
@@ -359,7 +410,7 @@ final class TrainVehicle extends VehicleEntity {
             @Override
             public void setChanged() {
                 super.setChanged();
-                if (this == cargo && kind.showsLoad() && !level().isClientSide()) syncCargo();
+                if (this == cargo && (kind.showsLoad() || kind == Kind.CATENARY_CAR) && !level().isClientSide()) syncCargo();
             }
 
             @Override
@@ -456,6 +507,9 @@ final class TrainVehicle extends VehicleEntity {
             case LOCOMOTIVE, ELECTRIC_SHUNTER -> new Vec3(0, 0.55, 0);
             case TENDER -> new Vec3(0, 1.0, 0).add(facing().scale(-0.24));
             case TREECUTTERS_PASSENGER_CAR -> new Vec3(0, 0.37, 0);
+            case CATENARY_CAR -> facing().scale(kind.length * 0.34)
+                .add(SwitchLayout.lateral(facing()).scale(VehicleModels.cranePivot(kind).x))
+                .add(0, VehicleModels.DECK_HEIGHT, 0);
             default -> facing().scale(-0.65).add(0, 0.68, 0);
         };
     }
@@ -557,6 +611,12 @@ final class TrainVehicle extends VehicleEntity {
             boolean active = !treecuttersActive();
             setTreecuttersActive(active);
             message(player, active ? "treecutters_on" : "treecutters_off");
+        } else if (control == VehicleHitboxes.Component.CRANE_LEVER && catenaryCrew != null) {
+            working = !craneEnabled();
+            entityData.set(CRANE_ENABLED, working);
+            if (working) craneOwner = player.getUUID();
+            else catenaryCrew.stop();
+            message(player, working ? "crane_on" : "crane_off");
         } else if (control == VehicleHitboxes.Component.CRAFTING_TABLE) {
             player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new CraftingMenu(id, inv,
                 ContainerLevelAccess.create(level, blockPosition())) {
@@ -589,7 +649,7 @@ final class TrainVehicle extends VehicleEntity {
         } else if (kind == Kind.TUNNEL_BORE && (secondary || held.is(Items.HOPPER))) {
             player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies),
                 inventoryTitle(Component.translatable("menu.trainmod.supplies"))));
-        } else if (kind.freight()) {
+        } else if (kind.freight() || kind == Kind.CATENARY_CAR) {
             player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
         } else if (kind.powered) {
             if (player.startRiding(this)) {
@@ -633,8 +693,14 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private static MenuProvider cargoMenu(SimpleContainer cargo, Component title) {
-        return new SimpleMenuProvider((id, playerInventory, player) -> cargo.getContainerSize() == 54
-            ? ChestMenu.sixRows(id, playerInventory, cargo) : ChestMenu.threeRows(id, playerInventory, cargo), title);
+        int rows = cargo.getContainerSize() / 9;
+        var menuType = switch (rows) {
+            case 3 -> MenuType.GENERIC_9x3;
+            case 4 -> MenuType.GENERIC_9x4;
+            case 6 -> MenuType.GENERIC_9x6;
+            default -> throw new IllegalArgumentException("Unsupported cargo rows: " + rows);
+        };
+        return new SimpleMenuProvider((id, playerInventory, player) -> new ChestMenu(menuType, id, playerInventory, cargo, rows), title);
     }
 
     @Override
@@ -679,6 +745,14 @@ final class TrainVehicle extends VehicleEntity {
                 roll(level);
             }
             if (treecuttersActive()) tickTreecutters(level);
+            if (catenaryCrew != null) {
+                var position = cursor();
+                if ((tickCount & 3) == 0) entityData.set(CATENARY_LIVE, CatenaryPower.liveAt(level, position));
+                if (craneEnabled()) {
+                    var actor = craneOwner == null ? null : level.getServer().getPlayerList().getPlayer(craneOwner);
+                    catenaryCrew.tick(level, this, position, actor == null ? FakePlayerFactory.getMinecraft(level) : actor);
+                }
+            }
             if (kind == Kind.BALLAST_CAR && working && ((tickCount + getId()) & 3) == 0) recheckBallast(level);
             if (sortsCargo() && Math.floorMod(level.getGameTime() + getId(), 20) == 0) sortTrainCargo(level);
         }
@@ -1736,6 +1810,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public void remove(RemovalReason reason) {
+        if (reason.shouldDestroy() && catenaryCrew != null) catenaryCrew.stop();
         if (reason.shouldDestroy() && level() instanceof ServerLevel level) {
             RosterData.get(level.getServer()).remove(getUUID());
             unlink(level, 0);
@@ -1763,6 +1838,10 @@ final class TrainVehicle extends VehicleEntity {
         links[1] = input.read("Rear", UUIDUtil.CODEC).orElse(null);
         working = input.getBooleanOr("Working", false);
         if (treecuttersCrew != null) setTreecuttersActive(working);
+        if (catenaryCrew != null) {
+            entityData.set(CRANE_ENABLED, working);
+            craneOwner = input.read("CraneOwner", UUIDUtil.CODEC).orElse(null);
+        }
         if (kind == Kind.BALLAST_CAR) {
             int legacyMode = input.getBooleanOr("WideBallast", false) ? BallastMode.WIDE.ordinal() : BallastMode.NARROW.ordinal();
             ballastMode = BallastMode.byId(input.getIntOr("BallastMode", legacyMode));
@@ -1793,6 +1872,7 @@ final class TrainVehicle extends VehicleEntity {
             output.store("Rear", UUIDUtil.CODEC, links[1]);
         }
         output.putBoolean("Working", treecuttersCrew != null ? treecuttersActive() : working);
+        if (craneOwner != null) output.store("CraneOwner", UUIDUtil.CODEC, craneOwner);
         if (kind == Kind.BALLAST_CAR) {
             output.putInt("BallastMode", ballastMode.ordinal());
             output.putInt("BallastRemainder", ballastRemainder);

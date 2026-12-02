@@ -36,6 +36,14 @@ final class Catenary {
                         Set<RouteEnd> visited) {}
     private record RouteEnd(BlockPos root, int route, boolean end) {}
 
+    static boolean supportWithin(Level level, RailNetwork.Rail rail, double distance, double spacing) {
+        for (int direction : new int[]{-1, 1}) {
+            if (follow(level, rail, distance, direction, CatenaryTower.Kind.SINGLE.height, null, false)
+                .stream().anyMatch(span -> span.length() < spacing)) return true;
+        }
+        return false;
+    }
+
     static boolean continuous(Level level, RailNetwork.Position position) {
         if (position == null) return false;
         Vec3 point = position.point();

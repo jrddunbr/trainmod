@@ -29,6 +29,103 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 final class CatenaryPowerGameTest {
+    static void maintenanceCar(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos root = site(test, 120).west(128).south(128);
+        var forced = new HashSet<ChunkPos>();
+        for (int x : new int[]{0, 16, 32}) {
+            for (int z : new int[]{-8, 0, 16}) force(level, forced, root.offset(x, 0, z));
+        }
+        BlockPos bankSite = root.south(5).west(TransformerBank.TRACK_OFFSET);
+        maintenanceBed(level, root, -6, 6, -4, 21);
+        straightLine(level, root, -2, 19);
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, root);
+        var steel = VehicleModels.craneCargo(car.kind, 6).stream()
+            .filter(box -> box.color() == CatenaryTower.STEEL_COLOR).toList();
+        double end = car.kind.length * 8;
+        test.assertTrue(steel.size() == 18 && steel.stream().allMatch(piece ->
+            Math.abs(piece.length() - 57) < 0.0001 && piece.z() >= -end && piece.z() + piece.length() <= end),
+            "The rack holds six full-length masts between the couplers");
+        var player = test.makeMockServerPlayerInLevel();
+        player.setPos(Vec3.atBottomCenterOf(root.east(4)));
+        var kit = Trainmod.CATENARY_SINGLE.asItem();
+        car.cargo.setItem(0, new ItemStack(kit, 4));
+        flipCraneLever(test, car, player);
+
+        BlockPos curve = root.east(15);
+        BlockPos turnout = curve.above(10);
+        maintenanceBed(level, curve, -5, 7, -5, 10);
+        maintenanceBed(level, turnout, -5, 7, -5, 10);
+        RailwayGameTests.piece(level, curve, TrackGeometry.Kind.CURVE_SMALL, 0, true);
+        RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        test.assertTrue(maintenanceSiteOn(level, curve, 0), "A curved route has an outside pole site with train clearance");
+        test.assertTrue(maintenanceSiteOn(level, turnout, 1), "The diverging turnout route has a safe pole site");
+
+        test.startSequence()
+            .thenWaitUntil(() -> test.assertTrue(car.craneEnabled() && car.getFirstPassenger() instanceof TreecuttersWorker
+                && car.craneKits() == 3, "The lever boards the operator and installs one pole from cargo"))
+            .thenExecute(() -> car.moveToRail(RailwayGameTests.at(level, root.south(7))))
+            .thenExecuteAfter(4, () -> {
+                test.assertTrue(car.craneKits() == 3 && !car.catenaryLive(), "The crane skips a close site and the lamp stays dark");
+                car.moveToRail(RailwayGameTests.at(level, root.south(8)));
+            })
+            .thenExecuteAfter(4, () -> {
+                test.assertTrue(car.craneKits() == 2 && Catenary.continuous(level, RailwayGameTests.at(level, root.south(4))),
+                    "Two installed poles eight blocks apart form a continuous span");
+                car.moveToRail(RailwayGameTests.at(level, root.south(4)));
+                var bank = installBank(level, bankSite, Direction.EAST);
+                bank.energy.set(200);
+            })
+            .thenExecuteAfter(8, () -> {
+                test.assertTrue(car.catenaryLive(), "The side lamp detects available power on the wire above the car");
+                ((TransformerBank.Bank) level.getBlockEntity(bankSite)).energy.set(0);
+            })
+            .thenExecuteAfter(5, () -> {
+                test.assertTrue(!car.catenaryLive(), "The side lamp goes dark when the wire's supply runs out");
+                for (BlockPos pos : BlockPos.betweenClosed(root.offset(-3, 2, 13), root.offset(3, 2, 19))) {
+                    level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+                }
+                car.moveToRail(RailwayGameTests.at(level, root.south(16)));
+            })
+            .thenExecuteAfter(5, () -> {
+                var position = RailwayGameTests.at(level, root.south(16));
+                test.assertTrue(CatenaryWorkCar.findSite(level, position, root.south(16)) == null && car.craneKits() == 2,
+                    "An obstructed site spends no pole kit");
+                flipCraneLever(test, car, player);
+                test.assertTrue(!car.craneEnabled() && car.getFirstPassenger() == null, "The lever parks the crew");
+                car.discard();
+                level.getServer().getPlayerList().remove(player);
+                unforce(level, forced);
+            })
+            .thenSucceed();
+    }
+
+    private static void flipCraneLever(GameTestHelper test, TrainVehicle car, ServerPlayer player) {
+        var grip = VehicleModels.craneLeverHandle().getLast();
+        var gripCenter = new Vec3(grip.x() + grip.width() / 2, grip.y() + grip.height() / 2,
+            grip.z() + grip.length() / 2).scale(1.0 / 16);
+        Vec3 knob = VehicleModels.craneLeverPoint(car.kind, car.craneEnabled(), gripCenter);
+        var target = VehicleHitboxes.pick(car, knob.add(2, 0, 0), knob);
+        test.assertTrue(target != null && target.component() == VehicleHitboxes.Component.CRANE_LEVER,
+            "The lever grip is selectable from outside the crane");
+        Vec3 hit = car.renderFrame(1).world(target.point());
+        car.interact(player, InteractionHand.MAIN_HAND, hit.subtract(car.position()));
+    }
+
+    private static void maintenanceBed(ServerLevel level, BlockPos root, int minX, int maxX, int minZ, int maxZ) {
+        for (BlockPos floor : BlockPos.betweenClosed(root.offset(minX, -1, minZ), root.offset(maxX, -1, maxZ))) {
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        }
+    }
+
+    private static boolean maintenanceSiteOn(ServerLevel level, BlockPos root, int route) {
+        return RailNetwork.physicalRailsAt(level, root).stream().filter(rail -> rail.route() == route)
+            .anyMatch(rail -> rail.cells().stream().anyMatch(cell -> {
+                var position = RailNetwork.onRail(rail, TrackGeometry.origin(cell), new Vec3(0, 0, 1));
+                return CatenaryWorkCar.findSite(level, position, cell) != null;
+            }));
+    }
+
     static void generator(GameTestHelper test) {
         var level = test.getLevel();
         BlockPos root = site(test, 50);

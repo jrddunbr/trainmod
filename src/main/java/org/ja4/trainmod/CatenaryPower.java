@@ -346,6 +346,11 @@ public final class CatenaryPower {
         return contacts;
     }
 
+    static boolean liveAt(ServerLevel level, RailNetwork.Position position) {
+        return position != null && contacts(level, position, position.point()).stream()
+            .anyMatch(contact -> contact.circuit() != null && contact.circuit().available(level) >= DRAW);
+    }
+
     static List<Contact> headContacts(ServerLevel level, RailNetwork.Rail route, VehicleHitboxes.Frame frame, double z) {
         Graph graph = graph(level);
         List<Contact> contacts = new ArrayList<>();

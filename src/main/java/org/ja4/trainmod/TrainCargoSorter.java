@@ -29,7 +29,7 @@ final class TrainCargoSorter {
         int priority(TrainVehicle car) {
             return switch (car.kind) {
                 case BALLAST_CAR -> this == BALLAST ? (car.ballastWorking() ? -1 : 0) : 6;
-                case FLATCAR -> this == TRACK ? 1 : 2;
+                case FLATCAR, LONG_FLATCAR -> this == TRACK ? 1 : 2;
                 case GONDOLA -> this == TRACK ? 2 : 1;
                 case BOXCAR -> 3;
                 default -> 4; // The bore's excavation buffers are overflow storage.

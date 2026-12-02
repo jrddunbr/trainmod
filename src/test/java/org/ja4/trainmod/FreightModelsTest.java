@@ -23,7 +23,7 @@ final class FreightModelsTest {
                 case STEAM_LOCOMOTIVE -> VehicleModels.Legend.CAB_IDENTITY;
                 case LOCOMOTIVE, TENDER, ELECTRIC_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
-                case FLATCAR, TREECUTTERS_PASSENGER_CAR -> VehicleModels.Legend.IDENTITY;
+                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR -> VehicleModels.Legend.IDENTITY;
             };
             assertEquals(steam ? 3 : 4, surfaces.size(), kind.id());
             for (var direction : List.of(Direction.EAST, Direction.WEST)) {
@@ -195,6 +195,25 @@ final class FreightModelsTest {
 
     private static boolean intersects(float[] a, float[] b) {
         return overlap(a, b, 0) > 0 && overlap(a, b, 1) > 0 && overlap(a, b, 2) > 0;
+    }
+
+    @Test
+    void standardWheelPairsCenterUnderMirroredTruckFrames() {
+        for (var kind : TrainVehicle.Kind.values()) {
+            if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE || kind == TrainVehicle.Kind.TUNNEL_BORE) continue;
+            var boxes = VehicleModels.bodyBoxes(kind);
+            var wheels = boxes.stream().filter(box -> box.y() == 0 && box.x() > 0)
+                .mapToDouble(box -> (box.z() + box.length() / 2) / 16).sorted().toArray();
+            var frames = boxes.stream().filter(box -> box.y() == 2 && box.x() < 0 && box.x() + box.width() > 0)
+                .mapToDouble(box -> (box.z() + box.length() / 2) / 16).sorted().toArray();
+            assertEquals(4, wheels.length, kind.id());
+            assertEquals(2, frames.length, kind.id());
+            assertEquals(-frames[0], frames[1], 0.00001, kind.id());
+            assertEquals(frames[0], (wheels[0] + wheels[1]) / 2, 0.00001, kind.id());
+            assertEquals(frames[1], (wheels[2] + wheels[3]) / 2, 0.00001, kind.id());
+            assertEquals(wheels[0], VehicleModels.rearAxle(kind), 0.00001, kind.id());
+            assertEquals(wheels[3], VehicleModels.frontAxle(kind), 0.00001, kind.id());
+        }
     }
 
     @Test
