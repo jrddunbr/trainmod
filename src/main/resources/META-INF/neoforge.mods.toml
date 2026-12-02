@@ -6,6 +6,8 @@ modId="trainmod"
 version="${modVersion}"
 displayName="jrddunbr's train mod"
 description="Coupled trains, railway engineering and maintenance equipment."
+iconFile="trainmod:textures/gui/mod_icon.png"
+logoFile="trainmod:textures/gui/mod_icon.png"
 [[mixins]]
 config="trainmod.mixins.json"
 [[dependencies.trainmod]]

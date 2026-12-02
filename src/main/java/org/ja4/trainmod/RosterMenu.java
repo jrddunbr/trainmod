@@ -135,7 +135,11 @@ final class RosterMenu extends AbstractContainerMenu {
             case SAVE_RAILROAD -> sendPage(player, View.DIRECTORY, 0,
                 data.saveRailroad(update.previousMark, update.mark, update.value) ? "railroad_saved" : "railroad_conflict");
             case REMOVE_RAILROAD -> sendPage(player, View.DIRECTORY, 0,
-                data.removeRailroad(update.mark) ? "railroad_removed" : "missing_railroad");
+                switch (data.removeRailroad(update.mark)) {
+                    case REMOVED -> "railroad_removed";
+                    case IN_USE -> "railroad_in_use";
+                    case MISSING -> "missing_railroad";
+                });
             case ASSIGN_CAR -> { }
         }
     }

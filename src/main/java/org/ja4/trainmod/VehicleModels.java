@@ -52,6 +52,21 @@ final class VehicleModels {
     }
     record Wheel(float y, float z, float radius, List<Box> boxes) {}
 
+    enum Legend {
+        RAILROAD, DOOR_RAILROAD, IDENTITY, STACKED_IDENTITY, CAB_IDENTITY, SIDE_NUMBER, NUMBER;
+
+        boolean isName() { return this == RAILROAD || this == DOOR_RAILROAD; }
+    }
+
+    record LetteringSurface(Direction outward, Vec3 center, float width, float height, Legend legend) {
+        LetteringSurface scaled(TrainVehicle.Kind kind) {
+            float widthScale = kind.width / 32;
+            float lengthScale = kind.length / 40;
+            return new LetteringSurface(outward, center.multiply(widthScale, 1.0 / 16, lengthScale),
+                width * (outward.getAxis() == Direction.Axis.X ? lengthScale : widthScale), height / 16, legend);
+        }
+    }
+
     private record Rectangle(float u0, float v0, float u1, float v1) {
         Rectangle join(Rectangle other) {
             if (close(v0, other.v0) && close(v1, other.v1) && (close(u1, other.u0) || close(other.u1, u0))) {
@@ -169,9 +184,9 @@ final class VehicleModels {
     private static final int STEEL = 0x292c32;
     private static final int WHEEL = 0x444950;
     private static final int FLOOR = 0x70513b;
-    private static final int PRR = 0x8e4436;
+    private static final int FREIGHT_RED = 0x8e4436;
     private static final int RIB = 0x693127;
-    private static final int PRR_LIGHT = 0xb3674c;
+    private static final int LIGHT_FREIGHT_RED = 0xb3674c;
     private static final int LETTERS = 0xead5a2;
     private static final int GREEN = 0x344d3b;
     private static final int DARK_GREEN = 0x25382b;
@@ -179,6 +194,7 @@ final class VehicleModels {
     private static final int WORK = 0xc78627;
 
     private final List<Box> boxes = new ArrayList<>();
+    private final List<LetteringSurface> lettering = new ArrayList<>();
 
     static List<Box> forKind(TrainVehicle.Kind kind) {
         var boxes = withBrakeMount(kind);
@@ -209,6 +225,10 @@ final class VehicleModels {
 
     static List<Box> bodyBoxes(TrainVehicle.Kind kind) { return body(kind).scaled(kind); }
 
+    static List<LetteringSurface> letteringSurfaces(TrainVehicle.Kind kind) {
+        return body(kind).lettering.stream().map(surface -> surface.scaled(kind)).toList();
+    }
+
     static List<Box> brakeWheel(TrainVehicle.Kind kind) {
         var model = new VehicleModels();
         model.box(GOLD, -2.7f, -1.5f, BRAKE_WHEEL_Z, 0.7f, 3, 0.6f);
@@ -227,8 +247,8 @@ final class VehicleModels {
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
-            case FLATCAR -> model.flatDeck(PRR);
-            case GONDOLA -> model.gondola(PRR);
+            case FLATCAR -> model.flatDeck(FREIGHT_RED);
+            case GONDOLA -> model.gondola(FREIGHT_RED);
             case BOXCAR -> model.boxcar();
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
@@ -267,9 +287,14 @@ final class VehicleModels {
     static List<Box> doors(TrainVehicle.Kind kind, boolean left) {
         var model = new VehicleModels();
         float x = left ? 15.03f : -15.83f;
-        model.panel(Panel.BOXCAR_DOOR, PRR, x - 0.065f, 6.95f, -5.95f, 0.93f, 9.45f, 11.9f);
+        model.boxes.add(boxcarDoorPanel(left));
         model.box(STEEL, x - 0.145f, 10.9f, -4.6f, 1.09f, 1.14f, 0.95f);
         return model.scaled(kind);
+    }
+
+    private static Box boxcarDoorPanel(boolean left) {
+        float x = left ? 15.03f : -15.83f;
+        return new Box(FREIGHT_RED, x - 0.065f, 6.95f, -5.95f, 0.93f, 9.45f, 11.9f, Panel.BOXCAR_DOOR);
     }
 
     static List<Box> buffer() {
@@ -306,9 +331,11 @@ final class VehicleModels {
     private void locomotive() {
         box(GOLD, -15, 7, -18, 30, 1.6f, 36);
         box(DARK_GREEN, -14, 8.6f, -17.5f, 28, 1, 35);
-        panel(Panel.DIESEL_VENTS, GREEN, -10.35f, 9.6f, 4, 20.7f, 8.4f, 13);
+        var longHood = panel(Panel.DIESEL_VENTS, GREEN, -10.35f, 9.6f, 4, 20.7f, 8.4f, 13);
         box(DARK_GREEN, -9, 18, 4, 18, 0.7f, 12.5f);
-        box(GREEN, -10, 9.6f, -17, 20, 7.1f, 12);
+        var shortHood = box(GREEN, -10, 9.6f, -17, 20, 7.1f, 12);
+        pairedLettering(Direction.EAST, shortHood, longHood);
+        pairedLettering(Direction.WEST, shortHood, longHood);
         box(DARK_GREEN, -9, 16.7f, -17, 18, 0.7f, 12);
         box(STEEL, -2, 18.7f, 7, 4, 0.7f, 2);
         box(STEEL, -4.7f, 9.6f, -3.5f, 9.4f, 1.6f, 5.2f);
@@ -347,7 +374,13 @@ final class VehicleModels {
         box(boiler, -5, 20.4f, -2, 10, 1.85f, 4);
         box(GOLD, -2.2f, 20.4f, -8, 4.4f, 1.35f, 1.4f);
         box(LETTERS, -2.9f, 15.25f, 14.4f, 5.8f, 2.2f, 0.85f);
-        box(0x552c2b, -14, 8, -17, 28, 5, 8);
+        var numberBoard = box(STEEL, -2.68f, 15.45f, 15.25f, 5.36f, 1.8f, 0.06f);
+        lettering.add(new LetteringSurface(Direction.SOUTH,
+            new Vec3(0, numberBoard.y() + numberBoard.height() / 2, numberBoard.z() + numberBoard.length()),
+            numberBoard.width(), numberBoard.height(), Legend.NUMBER));
+        var cab = box(0x552c2b, -14, 8, -17, 28, 5, 8);
+        panelLettering(Direction.EAST, cab, Legend.CAB_IDENTITY);
+        panelLettering(Direction.WEST, cab, Legend.CAB_IDENTITY);
         box(boiler, -15, 20.7f, -17.4f, 30, 1.25f, 9.1f);
         for (int side : new int[]{-1, 1}) {
             float x = side < 0 ? -14 : 11;
@@ -405,7 +438,8 @@ final class VehicleModels {
     }
 
     private void tender() {
-        panel(Panel.TENDER_SIDE, 0x4a3d3b, -15.4f, 6.8f, -17.7f, 30.8f, 7.7f, 35.4f);
+        var side = panel(Panel.TENDER_SIDE, 0x4a3d3b, -15.4f, 6.8f, -17.7f, 30.8f, 7.7f, 35.4f);
+        carLettering(side, side.z(), side.z() + side.length(), Legend.SIDE_NUMBER, true);
         box(0x252428, -13, 14.5f, 2, 26, 1.7f, 14.4f);
         panel(Panel.TENDER_COAL, 0x555354, -11, 16.2f, 3, 23, 0.45f, 11.1f);
         box(STEEL, -5.6f, 14.5f, -8, 11.2f, 1.85f, 6);
@@ -415,8 +449,10 @@ final class VehicleModels {
 
     private void shunter() {
         box(GOLD, -15.5f, 7.7f, -17.7f, 31, 1.3f, 35.4f);
-        box(0x435f73, -12, 9, -17, 24, 6.4f, 10);
-        box(0x435f73, -12, 9, 5, 24, 7.5f, 12);
+        var shortHood = box(0x435f73, -12, 9, -17, 24, 6.4f, 10);
+        var longHood = box(0x435f73, -12, 9, 5, 24, 7.5f, 12);
+        pairedLettering(Direction.EAST, shortHood, longHood);
+        pairedLettering(Direction.WEST, shortHood, longHood);
         box(0x2c4450, -10, 16.4f, 7, 20, 1.1f, 9);
         box(STEEL, -4, 9, -3, 8, 1.8f, 5);
         box(WHEEL, -8, 17.5f, 8, 16, 1.15f, 6.5f);
@@ -424,7 +460,8 @@ final class VehicleModels {
     }
 
     private void flatDeck(int paint) {
-        panel(Panel.FLAT_SILL, paint, -15.25f, 4.4f, -18, 30.5f, 1.7f, 36);
+        var sill = panel(Panel.FLAT_SILL, paint, -15.25f, 4.4f, -18, 30.5f, 1.7f, 36);
+        carLettering(sill, sill.z(), sill.z() + sill.length(), Legend.IDENTITY, false);
         panel(Panel.DECK, 0x815d42, -15.25f, 6.1f, -18, 30.5f, DECK_TOP - 6.1f, 36);
     }
 
@@ -433,7 +470,8 @@ final class VehicleModels {
         float halfWidth = GONDOLA_FLOOR_HALF_WIDTH, halfLength = GONDOLA_FLOOR_HALF_LENGTH;
         float thickness = 15.3f - halfWidth;
         panel(Panel.GONDOLA_WALL, paint, -15.3f, bottom, -18, thickness, height, 36);
-        panel(Panel.GONDOLA_WALL, paint, halfWidth, bottom, -18, thickness, height, 36);
+        var side = panel(Panel.GONDOLA_WALL, paint, halfWidth, bottom, -18, thickness, height, 36);
+        carLettering(side, side.z(), side.z() + side.length(), Legend.STACKED_IDENTITY, true);
         box(paint, -halfWidth, bottom, -18, 2 * halfWidth, height, 1);
         box(paint, -halfWidth, bottom, halfLength, 2 * halfWidth, height, 1);
         panel(Panel.DECK, 0x815d42, -halfWidth, bottom, -halfLength, 2 * halfWidth, DECK_TOP - bottom, 2 * halfLength);
@@ -441,17 +479,23 @@ final class VehicleModels {
 
     private void boxcar() {
         box(FLOOR, -15.45f, 4.6f, -18, 30.9f, 1.5f, 36);
-        box(PRR, -15.45f, 6.1f, -18, 30.9f, 11.4f, 1);
-        box(PRR, -15.45f, 6.1f, 17, 30.9f, 11.4f, 1);
+        box(FREIGHT_RED, -15.45f, 6.1f, -18, 30.9f, 11.4f, 1);
+        box(FREIGHT_RED, -15.45f, 6.1f, 17, 30.9f, 11.4f, 1);
         for (int x : new int[]{-15, 14}) {
             float side = x < 0 ? -15.45f : 14;
-            panel(Panel.BOXCAR_WALL, PRR, side, 6.1f, -17, 1.45f, 11.4f, 11);
-            panel(Panel.BOXCAR_WALL, PRR, side, 6.1f, 6, 1.45f, 11.4f, 11);
+            var rearPanel = panel(Panel.BOXCAR_WALL, FREIGHT_RED, side, 6.1f, -17, 1.45f, 11.4f, 11);
+            var frontPanel = panel(Panel.BOXCAR_WALL, FREIGHT_RED, side, 6.1f, 6, 1.45f, 11.4f, 11);
+            boolean east = x > 0;
+            Direction direction = east ? Direction.EAST : Direction.WEST;
+            var door = boxcarDoorPanel(east);
+            float doorFace = east ? door.x() + door.width() : door.x();
+            sideLettering(direction, doorFace, 14.1f, door.z(), door.z() + door.length(), 4.2f, Legend.DOOR_RAILROAD);
+            panelLettering(direction, east ? rearPanel : frontPanel, Legend.STACKED_IDENTITY);
             box(RIB, side, 16, -6, 1.45f, 1.5f, 12);
             box(RIB, side, 6.1f, -6, 1.45f, 0.85f, 12);
         }
         box(RIB, -15.5f, 17.5f, -18.5f, 31, 0.8f, 37);
-        box(PRR_LIGHT, -10, 18.3f, -18, 20, 0.7f, 36);
+        box(LIGHT_FREIGHT_RED, -10, 18.3f, -18, 20, 0.7f, 36);
     }
 
     private void treecuttersPassengerCar() {
@@ -495,7 +539,9 @@ final class VehicleModels {
         for (int side : new int[]{-1, 1}) {
             box(STEEL, side * 12.8f - 1.25f, 6, 12, 2.5f, 10, 3);
         }
-        box(WORK, -14, 8, -17, 28, 4, 34);
+        var sill = box(WORK, -14, 8, -17, 28, 4, 34);
+        // Keep the lettering between the running gear and uprights on either side.
+        carLettering(sill, -9, 9, Legend.STACKED_IDENTITY, false);
         box(WORK, -13, 12, -16, 26, 4, 14);
         box(STEEL, -12, 37, -16, 24, 3, 14);
         box(WHEEL, -3, 15, -13, 6, 3, 5);
@@ -530,11 +576,54 @@ final class VehicleModels {
         return model.scaled(TrainVehicle.Kind.TUNNEL_BORE);
     }
 
-    private void box(int color, float x, float y, float z, float width, float height, float length) {
-        boxes.add(new Box(color, x, y, z, width, height, length));
+    private void carLettering(Box surface, float rear, float front, Legend identity, boolean nameAbove) {
+        float x = surface.x() + surface.width();
+        float height = surface.height();
+        float y = surface.y() + height / 2;
+        float span = front - rear;
+        float middle = (rear + front) / 2;
+        // With the lettering inset, the name fills at most about a third of the side.
+        float nameHalfWidth = span * 0.20f;
+        float nameY = nameAbove ? y + height * 0.23f : y;
+        float identityY = nameAbove ? y - height * 0.21f : y;
+        float nameHeight = nameAbove ? height * 0.46f : height;
+        float identityHeight = nameAbove ? height * 0.56f : height;
+        float identityWidth = span * 0.29f;
+        sideLettering(Direction.EAST, x, nameY, middle - nameHalfWidth, middle + nameHalfWidth, nameHeight, Legend.RAILROAD);
+        sideLettering(Direction.WEST, -x, nameY, middle - nameHalfWidth, middle + nameHalfWidth, nameHeight, Legend.RAILROAD);
+        sideLettering(Direction.EAST, x, identityY, rear, rear + identityWidth, identityHeight, identity);
+        sideLettering(Direction.WEST, -x, identityY, front - identityWidth, front, identityHeight, identity);
     }
 
-    private void panel(Panel panel, int color, float x, float y, float z, float width, float height, float length) {
-        boxes.add(new Box(color, x, y, z, width, height, length, panel));
+    private void pairedLettering(Direction side, Box rearPanel, Box frontPanel) {
+        float bottom = Math.max(rearPanel.y(), frontPanel.y());
+        float top = Math.min(rearPanel.y() + rearPanel.height(), frontPanel.y() + frontPanel.height());
+        float y = (top + bottom) / 2;
+        boolean east = side == Direction.EAST;
+        sideLettering(side, east ? rearPanel.x() + rearPanel.width() : rearPanel.x(), y,
+            rearPanel.z(), rearPanel.z() + rearPanel.length(), top - bottom, east ? Legend.SIDE_NUMBER : Legend.RAILROAD);
+        sideLettering(side, east ? frontPanel.x() + frontPanel.width() : frontPanel.x(), y,
+            frontPanel.z(), frontPanel.z() + frontPanel.length(), top - bottom, east ? Legend.RAILROAD : Legend.SIDE_NUMBER);
+    }
+
+    private void panelLettering(Direction side, Box panel, Legend legend) {
+        float x = side == Direction.EAST ? panel.x() + panel.width() : panel.x();
+        sideLettering(side, x, panel.y() + panel.height() / 2, panel.z(), panel.z() + panel.length(), panel.height(), legend);
+    }
+
+    private void sideLettering(Direction side, float x, float y, float rear, float front, float height, Legend legend) {
+        lettering.add(new LetteringSurface(side, new Vec3(x, y, (rear + front) / 2), front - rear, height, legend));
+    }
+
+    private Box box(int color, float x, float y, float z, float width, float height, float length) {
+        var part = new Box(color, x, y, z, width, height, length);
+        boxes.add(part);
+        return part;
+    }
+
+    private Box panel(Panel panel, int color, float x, float y, float z, float width, float height, float length) {
+        var part = new Box(color, x, y, z, width, height, length, panel);
+        boxes.add(part);
+        return part;
     }
 }

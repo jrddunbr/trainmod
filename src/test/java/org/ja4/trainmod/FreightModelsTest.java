@@ -10,6 +10,65 @@ import org.junit.jupiter.api.Test;
 
 final class FreightModelsTest {
     @Test
+    void letteringSitsOnModelFacesAndReadsLeftToRightOnBothSides() {
+        for (var kind : TrainVehicle.Kind.values()) {
+            var surfaces = VehicleModels.letteringSurfaces(kind);
+            var faces = new ArrayList<>(VehicleModels.visibleFaces(VehicleModels.bodyBoxes(kind)));
+            if (kind == TrainVehicle.Kind.BOXCAR) {
+                faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(kind, true)));
+                faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(kind, false)));
+            }
+            boolean steam = kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE;
+            var expectedIdentity = switch (kind) {
+                case STEAM_LOCOMOTIVE -> VehicleModels.Legend.CAB_IDENTITY;
+                case LOCOMOTIVE, TENDER, ELECTRIC_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
+                case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
+                case FLATCAR, TREECUTTERS_PASSENGER_CAR -> VehicleModels.Legend.IDENTITY;
+            };
+            assertEquals(steam ? 3 : 4, surfaces.size(), kind.id());
+            for (var direction : List.of(Direction.EAST, Direction.WEST)) {
+                var side = surfaces.stream().filter(surface -> surface.outward() == direction).toList();
+                var identity = side.stream().filter(surface -> !surface.legend().isName()).findFirst().orElseThrow();
+                assertEquals(expectedIdentity, identity.legend(), kind.id());
+                if (steam) {
+                    assertEquals(1, side.size());
+                    continue;
+                }
+                var name = side.stream().filter(surface -> surface.legend().isName()).findFirst().orElseThrow();
+                assertTrue((name.center().z - identity.center().z) * direction.getStepX() > 0, kind.id());
+                if (kind != TrainVehicle.Kind.LOCOMOTIVE && kind != TrainVehicle.Kind.ELECTRIC_SHUNTER) {
+                    assertEquals(0, name.center().z, 0.00001, kind.id());
+                }
+            }
+            for (var surface : surfaces) {
+                var center = surface.center().scale(16);
+                assertTrue(faces.stream().filter(face -> face.direction() == surface.outward()).anyMatch(face -> {
+                    var box = face.bounds();
+                    boolean onSide = face.direction().getAxis() == Direction.Axis.X;
+                    double plane = onSide ? box.x() : box.z();
+                    double axis = onSide ? center.x : center.z;
+                    double start = onSide ? box.z() : box.x();
+                    double end = start + (onSide ? box.length() : box.width());
+                    double across = onSide ? center.z : center.x;
+                    return Math.abs(axis - plane) < 0.00001 && across >= start - 0.00001 && across <= end + 0.00001
+                        && center.y >= box.y() - 0.00001 && center.y <= box.y() + box.height() + 0.00001;
+                }), kind.id() + " " + surface);
+            }
+            if (steam) assertTrue(surfaces.stream().anyMatch(surface ->
+                surface.outward() == Direction.SOUTH && surface.legend() == VehicleModels.Legend.NUMBER));
+        }
+    }
+
+    @Test
+    void paintedNamesDropRailroadAndRailwayAsWholeWords() {
+        assertEquals("PENNSYLVANIA", VehicleLettering.paintedRailroadName("Pennsylvania Railroad"));
+        assertEquals("NORTH COAST", VehicleLettering.paintedRailroadName("North rAiLrOaD Coast"));
+        assertEquals("RAILROADERS", VehicleLettering.paintedRailroadName("Railroaders Railway"));
+        assertEquals("RAILWAYMEN", VehicleLettering.paintedRailroadName("Railwaymen Railroad"));
+        assertEquals("", VehicleLettering.paintedRailroadName("Railroad"));
+    }
+
+    @Test
     void adjacentPanelsWithTheSamePaintShareExteriorFaces() {
         var first = new VehicleModels.Box(0, 0, 0, 0, 1, 1, 1);
         var adjoining = new VehicleModels.Box(0, 1, 0, 0, 1, 1, 1);

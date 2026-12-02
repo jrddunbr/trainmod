@@ -68,7 +68,7 @@ final class TreecuttersCrew {
             findJobs(level);
         }
         if (job != null && !valid(level, job)) finishJob(now);
-        if (worker == null || !worker.isAlive() || outOfRange(car)) {
+        if (worker == null || !worker.isAlive() || job == null && outOfRange(car)) {
             discardWorker();
             worker = new TreecuttersWorker(Trainmod.TREECUTTERS_WORKER.get(), level);
             worker.setPos(car.position().add(0, 0.4, 0));
@@ -272,7 +272,7 @@ final class TreecuttersCrew {
         boolean vertical = verticalReach(level, pos);
         boolean longReach = job.ballastLeaf || now - walkStarted >= 20;
         if (!vertical && !canReach(level, worker.getEyePosition(), pos, longReach)) {
-            if (now - walkStarted < WALK_TICKS) {
+            if (now - walkStarted < WALK_TICKS && !outOfRange(car)) {
                 if ((now - walkStarted) % 10 == 0) {
                     walkToTree(level, pos, job.anchor.getBlockY());
                 }
@@ -355,20 +355,26 @@ final class TreecuttersCrew {
     }
 
     private boolean teleportBeside(ServerLevel level, BlockPos log) {
-        for (int dy : new int[]{-1, 0, 1}) {
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockPos pos = log.relative(side).offset(0, dy, 0);
-                Vec3 at = Vec3.atBottomCenterOf(pos);
-                if (level.isInWorldBounds(pos) && level.isLoaded(pos) && level.getFluidState(pos).isEmpty()
-                    && canReach(level, worker.getEyePosition().add(at.subtract(worker.position())), log, false)
-                    && level.noCollision(worker, worker.getBoundingBox().move(at.subtract(worker.position())))) {
-                    worker.teleportTo(at.x, at.y, at.z);
-                    worker.setDeltaMovement(Vec3.ZERO);
-                    return true;
-                }
+        BlockPos destination = null;
+        for (BlockPos pos : BlockPos.withinManhattan(log, 4)) {
+            if (pos.equals(log) || !level.isInWorldBounds(pos) || !level.isLoaded(pos) || !level.getFluidState(pos).isEmpty()) {
+                continue;
             }
+            Vec3 move = Vec3.atBottomCenterOf(pos).subtract(worker.position());
+            if (!canReach(level, worker.getEyePosition().add(move), log, false)
+                || !level.noCollision(worker, worker.getBoundingBox().move(move))) continue;
+            if (TrackBlock.supported(level, pos)) {
+                destination = pos.immutable();
+                break;
+            }
+            if (destination == null) destination = pos.immutable();
         }
-        return false;
+        if (destination == null) return false;
+        Vec3 at = Vec3.atBottomCenterOf(destination);
+        worker.getNavigation().stop();
+        worker.teleportTo(at.x, at.y, at.z);
+        worker.setDeltaMovement(Vec3.ZERO);
+        return true;
     }
 
     private static boolean fell(ServerLevel level, TrainVehicle car, ServerPlayer actor, BlockPos root, int railY, ItemStack axe) {

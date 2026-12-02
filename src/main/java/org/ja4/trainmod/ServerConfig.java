@@ -25,4 +25,6 @@ final class ServerConfig {
     static RailroadSettings railroad() {
         return SPEC.isLoaded() ? RAILROAD.get() : RailroadSettings.DEFAULT;
     }
+
+    static void setRailroad(RosterData.Railroad railroad) { RAILROAD.setRailroad(railroad); }
 }

@@ -54,6 +54,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import org.jspecify.annotations.Nullable;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 public final class TrainClient {
@@ -274,6 +275,7 @@ public final class TrainClient {
         float yaw;
         float pitch;
         float bank;
+        @Nullable RailcarIdentity identity;
         FreightLoad freight = FreightLoad.EMPTY;
         final ItemStackRenderState[] crateItems = {new ItemStackRenderState(), new ItemStackRenderState(), new ItemStackRenderState()};
         FreightLoad.Bulk bulk = FreightLoad.Bulk.NONE;
@@ -325,6 +327,7 @@ public final class TrainClient {
         private static final RenderType DIRT = RenderTypes.entityCutout(Identifier.withDefaultNamespace("textures/block/dirt.png"));
         private static final float BULK_HEIGHT = 5.38f;
         private final Map<Integer, ModelPart> groups;
+        private final @Nullable VehicleLettering lettering;
         private final ItemModelResolver itemModels;
         private final boolean flatcar;
         private final Map<FreightLoad, Map<Integer, ModelPart>> freightModels = new LinkedHashMap<>(16, 0.75f, true) {
@@ -356,6 +359,7 @@ public final class TrainClient {
             super(context);
             shadowRadius = 0.9f;
             groups = bakeVehicleCubes(boxes);
+            lettering = kind == null ? null : new VehicleLettering(kind, getFont());
             MeshDefinition model = new MeshDefinition();
             model.getRoot().addOrReplaceChild("drawbar", CubeListBuilder.create().texOffs(0, 0)
                 .addBox(-1, -0.58f, -0.04f, 2, 1.16f, 16.08f), PartPose.ZERO);
@@ -421,6 +425,7 @@ public final class TrainClient {
             state.pitch = Mth.lerp(partial, entity.xRotO, entity.getXRot());
             if (entity instanceof TrainVehicle train) {
                 state.bank = train.renderBank(partial);
+                state.identity = train.railcarIdentity().orElse(null);
                 state.freight = train.freightLoad();
                 for (int i = 0; i < state.freight.crateItems().size(); i++) {
                     var item = BuiltInRegistries.ITEM.getValue(state.freight.crateItems().get(i));
@@ -512,8 +517,14 @@ public final class TrainClient {
                 pose.popPose();
             }
             submitFreight(state, pose, collector);
-            submitDoor(leftDoor, state.leftDoorProgress, state, pose, collector);
-            submitDoor(rightDoor, state.rightDoorProgress, state, pose, collector);
+            float leftDoorSlide = state.leftDoorProgress * doorTravel;
+            float rightDoorSlide = state.rightDoorProgress * doorTravel;
+            submitDoor(leftDoor, leftDoorSlide, state, pose, collector);
+            submitDoor(rightDoor, rightDoorSlide, state, pose, collector);
+            if (lettering != null && state.identity != null) {
+                var frame = new VehicleHitboxes.Frame(new Vec3(state.x, state.y, state.z), state.yaw, state.pitch, state.bank);
+                lettering.submit(state.identity, frame.local(camera.pos), pose, collector, state.lightCoords, leftDoorSlide, rightDoorSlide);
+            }
             if (!brakeWheel.isEmpty()) {
                 pose.pushPose();
                 pose.translate(brakeX, brakeY, 0);
@@ -569,11 +580,11 @@ public final class TrainClient {
             }
         }
 
-        private void submitDoor(Map<Integer, ModelPart> parts, float progress, VehicleState state, PoseStack pose,
+        private void submitDoor(Map<Integer, ModelPart> parts, float slide, VehicleState state, PoseStack pose,
                                 SubmitNodeCollector collector) {
             if (parts.isEmpty()) return;
             pose.pushPose();
-            pose.translate(0, 0, progress * doorTravel);
+            pose.translate(0, 0, slide);
             submitParts(parts, state, pose, collector);
             pose.popPose();
         }

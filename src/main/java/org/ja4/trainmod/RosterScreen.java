@@ -112,7 +112,7 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
         });
         for (int index = 0; index < page.railroads().size(); index++) {
             var railroad = page.railroads().get(index);
-            button(railroadLabel(railroad), PAD, 65 + 17 * index, leftWidth, 16, () -> {
+            button(railroad.label(), PAD, 65 + 17 * index, leftWidth, 16, () -> {
                 directoryEntry = railroad;
                 directoryMark = railroad.mark();
                 directoryName = railroad.name();
@@ -154,8 +154,7 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
         int dropdownWidth = carColumnWidth();
         int numberX = PAD + dropdownWidth + 12;
         int numberWidth = sheetWidth - numberX - PAD;
-        Component selected = carRailroad != null ? railroadLabel(carRailroad) : label("choose_railroad");
-        button(Component.literal(dropdown ? "▴ " : "▾ ").append(selected), PAD, 68, dropdownWidth, 20, () -> {
+        button(railroadDropdownLabel(carRailroad, dropdown), PAD, 68, dropdownWidth, 20, () -> {
             dropdown = !dropdown;
             rebuildWidgets();
         }).active = page.total() > 0;
@@ -171,7 +170,7 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
         if (dropdown) {
             for (int index = 0; index < page.railroads().size(); index++) {
                 var railroad = page.railroads().get(index);
-                button(railroadLabel(railroad), PAD, 89 + 13 * index, dropdownWidth, 13, () -> {
+                button(railroad.label(), PAD, 89 + 13 * index, dropdownWidth, 13, () -> {
                     carRailroad = railroad;
                     dropdown = false;
                     rebuildWidgets();
@@ -318,7 +317,7 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
         return Component.translatable("entity.trainmod." + car.kind());
     }
 
-    private static Component railroadLabel(RosterData.Railroad railroad) {
-        return Component.literal(railroad.mark() + " · " + railroad.name());
+    static Component railroadDropdownLabel(RosterData.@Nullable Railroad railroad, boolean expanded) {
+        return Component.literal(expanded ? "▴ " : "▾ ").append(railroad != null ? railroad.label() : label("choose_railroad"));
     }
 }

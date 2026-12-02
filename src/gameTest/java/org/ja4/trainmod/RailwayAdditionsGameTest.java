@@ -195,12 +195,15 @@ final class RailwayAdditionsGameTest {
         car.setRailcarIdentity(identity);
         test.assertTrue(identity.equals(data.car(id).identity()) && data.cars(false).contains(data.car(id)),
             "Changing a placed car updates the world roster");
+        test.assertTrue(data.removeRailroad("ALR") == RosterData.RailroadRemoval.IN_USE
+            && !data.saveRailroad("ALR", "ZLT", "Renamed Railroad"),
+            "A placed car protects its reporting mark from removal or replacement");
         var saved = vehicleData(level, car);
         car.remove(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
         test.assertTrue(identity.equals(data.car(id).identity()) && data.cars(true).contains(data.car(id)),
             "A car remains in the roster after it unloads");
-        test.assertTrue(data.removeRailroad("ALR") && identity.equals(data.car(id).identity()),
-            "Removing a directory entry preserves the identity of its cars");
+        test.assertTrue(data.removeRailroad("ALR") == RosterData.RailroadRemoval.IN_USE,
+            "Unloaded cars still protect their railroad");
 
         var loaded = new TrainVehicle(Trainmod.VEHICLES.get(car.kind).get(), level, car.kind);
         loaded.setUUID(id);
@@ -209,6 +212,8 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(level.addFreshEntity(loaded), "The car reloads with the same UUID");
         loaded.discard();
         test.assertTrue(data.car(id) == null, "Destroying a car removes it from the world roster");
+        test.assertTrue(data.removeRailroad("ALR") == RosterData.RailroadRemoval.REMOVED,
+            "A railroad can be removed once its last placed car is gone");
         verifyRosterImport(test, level, car, identity);
         test.succeed();
     }
@@ -1419,10 +1424,19 @@ final class RailwayAdditionsGameTest {
         test.runAtTickTime(84, () -> {
             test.assertTrue(level.getBlockState(floating).is(Blocks.BIRCH_LOG) && workers.getLast().getY() < floating.getY() - 2,
                 "The worker tries reaching an overhead log on foot before teleporting");
+            var worker = workers.getLast();
+            Vec3 tooFar = passengerCar.position().add(0, 30, 0);
+            worker.teleportTo(tooFar.x, tooFar.y, tooFar.z);
+        });
+        test.runAtTickTime(88, () -> {
+            var worker = workers.getLast();
+            test.assertTrue(worker.isAlive() && worker.distanceToSqr(Vec3.atCenterOf(floating)) < 5 * 5
+                && level.getBlockState(floating).isAir(),
+                "An out-of-range worker on a job teleports to the log and cuts it");
         });
         test.runAtTickTime(130, () -> {
             test.assertTrue(level.getBlockState(floating).isAir() && gondola.cargo.countItem(Items.BIRCH_LOG) == 1,
-                "The worker still teleports after the walking timeout when the trunk has no ground underneath");
+                "The worker can harvest the trunk without ground underneath");
             test.assertTrue(level.getBlockState(coveredTrack).is(Blocks.BIRCH_LOG),
                 "The worker preserves logs above a nearby roof even when the car is outside");
             var worker = workers.getLast();

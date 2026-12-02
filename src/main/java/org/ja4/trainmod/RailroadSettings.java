@@ -10,6 +10,8 @@ record RailroadSettings(String name, String reportingMark, int numberDigits) {
     static final int MAX_NAME_LENGTH = 64;
     static final int MAX_MARK_LENGTH = 4;
     static final int MAX_NUMBER_DIGITS = 8;
+    static final String NAME_KEY = "railroadName";
+    static final String MARK_KEY = "reportingMark";
     private static final Pattern REPORTING_MARK = Pattern.compile("[A-Za-z]{1,4}");
     private static final List<String> DEFAULT_NAMES = List.of(
         "Baltimore Ohio Valley Railway", "Chesapeake Ohio Northern Railway", "Chicago Burlington Northern Railway",
@@ -41,6 +43,8 @@ record RailroadSettings(String name, String reportingMark, int numberDigits) {
         return digits >= 1 && digits <= MAX_NUMBER_DIGITS;
     }
 
+    RosterData.Railroad railroad() { return new RosterData.Railroad(reportingMark, name); }
+
     static final class Config {
         private final ModConfigSpec.ConfigValue<String> name;
         private final ModConfigSpec.ConfigValue<String> mark;
@@ -49,17 +53,22 @@ record RailroadSettings(String name, String reportingMark, int numberDigits) {
         Config(ModConfigSpec.Builder builder) {
             name = builder.comment("Railroad name assigned to new rolling stock.")
                 .translation("trainmod.configuration.railroadName")
-                .define("railroadName", DEFAULT.name, RailroadSettings::validName);
+                .define(NAME_KEY, DEFAULT.name, RailroadSettings::validName);
             mark = builder.comment("One to four letters used as the railroad's reporting mark.")
                 .translation("trainmod.configuration.reportingMark")
-                .define("reportingMark", DEFAULT.reportingMark, RailroadSettings::validMark);
+                .define(MARK_KEY, DEFAULT.reportingMark, RailroadSettings::validMark);
             digits = builder.comment("Number of digits in each automatically assigned car number.")
                 .translation("trainmod.configuration.carNumberDigits")
                 .defineInRange("carNumberDigits", DEFAULT.numberDigits, 1, MAX_NUMBER_DIGITS);
         }
 
-        RailroadSettings get() {
+        synchronized RailroadSettings get() {
             return new RailroadSettings(name.get(), mark.get(), digits.getAsInt());
+        }
+
+        synchronized void setRailroad(RosterData.Railroad railroad) {
+            name.set(railroad.name());
+            mark.set(railroad.mark());
         }
     }
 }

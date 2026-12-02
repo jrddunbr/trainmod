@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
@@ -34,7 +35,11 @@ final class RosterData extends SavedData {
         static final StreamCodec<ByteBuf, Railroad> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.stringUtf8(RailroadSettings.MAX_MARK_LENGTH), Railroad::mark,
             ByteBufCodecs.stringUtf8(RailroadSettings.MAX_NAME_LENGTH), Railroad::name, Railroad::new);
+
+        Component label() { return Component.literal(mark + " · " + name); }
     }
+
+    enum RailroadRemoval { REMOVED, IN_USE, MISSING }
 
     private static final SavedDataType<RosterData> TYPE = new SavedDataType<>(
         Identifier.fromNamespaceAndPath(Trainmod.ID, "roster"),
@@ -127,15 +132,22 @@ final class RosterData extends SavedData {
         String normalized = mark.toUpperCase(Locale.ROOT);
         if ((!original.isEmpty() && !railroads.containsKey(original))
             || (!normalized.equals(original) && railroads.containsKey(normalized))) return false;
+        if (!normalized.equals(original) && railroadInUse(original)) return false;
         if (!original.isEmpty()) railroads.remove(original);
         railroads.put(normalized, name.strip());
         setDirty();
         return true;
     }
 
-    boolean removeRailroad(String mark) {
-        if (railroads.remove(mark) == null) return false;
+    boolean railroadInUse(String mark) {
+        return !mark.isEmpty() && cars.values().stream().anyMatch(car -> car.identity().reportingMark().equals(mark));
+    }
+
+    RailroadRemoval removeRailroad(String mark) {
+        if (!railroads.containsKey(mark)) return RailroadRemoval.MISSING;
+        if (railroadInUse(mark)) return RailroadRemoval.IN_USE;
+        railroads.remove(mark);
         setDirty();
-        return true;
+        return RailroadRemoval.REMOVED;
     }
 }
