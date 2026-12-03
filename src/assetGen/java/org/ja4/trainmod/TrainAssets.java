@@ -721,8 +721,7 @@ public final class TrainAssets {
         int noise = paintNoise(x, y);
         int shade = switch (pattern.panel()) {
             case FLAT_SILL -> 241 + rib(u * 36, 1.0, 5, 15, 24, 33) - (v < 0.10 || v > 0.84 ? 16 : 0);
-            case GONDOLA_WALL -> v < 0.70 ? 239 + rib(u * 36, 0.48, 3.45, 8.45, 13.45, 18.45, 23.45, 28.45, 33.45)
-                : 221 + rib(u * 36, 1.0, 5, 15, 24, 33) - (v > 0.92 ? 16 : 0);
+            case GONDOLA_WALL -> 239 + rib(u * 36, 0.48, 3.45, 8.45, 13.45, 18.45, 23.45, 28.45, 33.45);
             case BOXCAR_WALL -> 232 + rib(u * 11, 0.38, 1.55, 6.25) - (v < 0.08 || v > 0.92 ? 16 : 0);
             case BOXCAR_DOOR -> 241 + rib(u * 11.9, 0.24, 1, 3, 5, 7, 9, 11) - (v < 0.08 || v > 0.91 ? 22 : 0);
             case DIESEL_VENTS -> v > 0.19 && v < 0.72 ? 238 + rib(u * 13, 0.34, 1.28, 3.28, 5.28, 7.28, 9.28) * 2 : 248;
