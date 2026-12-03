@@ -52,7 +52,9 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import org.jspecify.annotations.Nullable;
@@ -146,7 +148,13 @@ public final class TrainClient {
         event.register(Trainmod.RAIL_EXTRUDER_MENU.get(), RailExtruderScreen::new);
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
+        event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
         event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
+    }
+
+    @SubscribeEvent
+    static void registerFuelHud(RegisterGuiLayersEvent event) {
+        event.registerAbove(VanillaGuiLayers.HOTBAR, Identifier.fromNamespaceAndPath(Trainmod.ID, "fuel_gauges"), TrainFuelHud::extract);
     }
 
     @SubscribeEvent
@@ -785,25 +793,24 @@ public final class TrainClient {
         }
 
         private static void submitCrateItems(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
-            for (int i = 0; i < state.freight.crateItems().size(); i++) {
-                var item = state.crateItems[i];
+            if (state.freight.crateItems().isEmpty()) return;
+            for (int crate = 0; crate < state.freight.crateCount(); crate++) {
+                var item = state.crateItems[FreightModels.crateItemIndex(state.freight, crate)];
                 if (item.isEmpty()) continue;
                 AABB bounds = item.getModelBoundingBox();
                 Vec3 center = bounds.getCenter();
                 float size = (float) (0.15 / Math.max(0.01, Math.max(bounds.getXsize(), bounds.getYsize())));
                 float width = size * FreightModels.crateItemWidth(state.freight);
                 float depth = (float) Math.min(size, 0.036 / Math.max(0.01, bounds.getZsize()));
-                for (int crate = 0; crate < state.freight.crateCount(); crate++) {
-                    for (int side : new int[]{-1, 1}) {
-                        float z = FreightModels.crateItemZ(state.freight, crate, i, side);
-                        pose.pushPose();
-                        pose.translate(side * (FreightModels.CRATE_SIDE / 16 + 0.02), FreightModels.CRATE_ITEM_HEIGHT / 16, z / 16);
-                        pose.rotateDegrees(Axis.YP, side * 90);
-                        pose.scale(width, size, depth);
-                        pose.translate(-center.x, -center.y, -center.z);
-                        item.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
-                        pose.popPose();
-                    }
+                float z = FreightModels.crateItemZ(state.freight, crate);
+                for (int side : new int[]{-1, 1}) {
+                    pose.pushPose();
+                    pose.translate(side * (FreightModels.CRATE_SIDE / 16 + 0.02), FreightModels.CRATE_ITEM_HEIGHT / 16, z / 16);
+                    pose.rotateDegrees(Axis.YP, side * 90);
+                    pose.scale(width, size, depth);
+                    pose.translate(-center.x, -center.y, -center.z);
+                    item.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+                    pose.popPose();
                 }
             }
         }

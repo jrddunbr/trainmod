@@ -52,10 +52,15 @@ public final class Trainmod {
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BALLAST_BAG_PORTIONS =
         DATA_COMPONENTS.registerComponentType("ballast_bag_portions", builder -> builder
             .persistent(Codec.intRange(0, TrackWork.BALLAST_PORTIONS)).networkSynchronized(ByteBufCodecs.VAR_INT));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BATTERY_PACK_ENERGY =
+        DATA_COMPONENTS.registerComponentType("battery_pack_energy", builder -> builder
+            .persistent(Codec.intRange(0, BatteryPack.CAPACITY)).networkSynchronized(ByteBufCodecs.VAR_INT));
     private static final DeferredRegister<EntityDataSerializer<?>> ENTITY_DATA =
         DeferredRegister.create(NeoForgeRegistries.Keys.ENTITY_DATA_SERIALIZERS, ID);
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<FreightLoad>> FREIGHT_DATA =
         ENTITY_DATA.register("freight", () -> EntityDataSerializer.forValueType(FreightLoad.STREAM_CODEC));
+    static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<CargoSummary>> CARGO_SUMMARY_DATA =
+        ENTITY_DATA.register("cargo_summary", () -> EntityDataSerializer.forValueType(CargoSummary.STREAM_CODEC));
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<Optional<RailcarIdentity>>> RAILCAR_IDENTITY_DATA =
         ENTITY_DATA.register("railcar_identity",
             () -> EntityDataSerializer.forValueType(ByteBufCodecs.optional(RailcarIdentity.STREAM_CODEC)));
@@ -100,10 +105,14 @@ public final class Trainmod {
         MENUS.register("rail_extruder", () -> new MenuType<>(RailExtruderMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BallastRegulatorMenu>> BALLAST_REGULATOR_MENU =
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<BatteryShunterMenu>> BATTERY_SHUNTER_MENU =
+        MENUS.register("battery_shunter", () -> new MenuType<>(BatteryShunterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<RosterMenu>> ROSTER_MENU =
         MENUS.register("roster", () -> new MenuType<>(RosterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<FuelGenerator> FUEL_GENERATOR = BLOCKS.registerBlock("fuel_generator", FuelGenerator::new,
         p -> p.strength(3.5f).sound(SoundType.METAL));
+    static final DeferredItem<BatteryPack> BATTERY_PACK = ITEMS.registerItem("battery_pack", BatteryPack::new,
+        p -> p.stacksTo(1).component(BATTERY_PACK_ENERGY.get(), 0));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FuelGenerator.Machine>> FUEL_GENERATOR_ENTITY =
         BLOCK_ENTITIES.register("fuel_generator", () -> new BlockEntityType<>(FuelGenerator.Machine::new, FUEL_GENERATOR.get()));
     static final DeferredHolder<MenuType<?>, MenuType<FuelGeneratorMenu>> FUEL_GENERATOR_MENU =
@@ -278,6 +287,7 @@ public final class Trainmod {
         bus.addListener(BoreTickets::register);
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
+        bus.addListener(BatteryPack::registerCapabilities);
         bus.addListener(TransformerBank::registerCapabilities);
         bus.addListener(CatenaryOverlay::register);
         bus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) ->

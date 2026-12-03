@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import snownee.jade.api.EntityAccessor;
 import snownee.jade.api.IEntityComponentProvider;
@@ -8,13 +9,52 @@ import snownee.jade.api.IWailaClientRegistration;
 import snownee.jade.api.IWailaPlugin;
 import snownee.jade.api.WailaPlugin;
 import snownee.jade.api.config.IPluginConfig;
+import snownee.jade.api.ui.JadeUI;
 
 @WailaPlugin
 public final class TrainJadePlugin implements IWailaPlugin {
     @Override
     public void registerClient(IWailaClientRegistration registration) {
         registration.registerEntityComponent(RailcarIdentityProvider.INSTANCE, TrainVehicle.class);
+        registration.registerEntityComponent(FuelGaugesProvider.INSTANCE, TrainVehicle.class);
+        registration.registerEntityComponent(CargoSummaryProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(TreecutterStatusProvider.INSTANCE, TreecuttersWorker.class);
+    }
+
+    private enum CargoSummaryProvider implements IEntityComponentProvider {
+        INSTANCE;
+
+        private static final Identifier ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "cargo_summary");
+
+        @Override
+        public Identifier getUid() { return ID; }
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, EntityAccessor accessor, IPluginConfig config) {
+            if (accessor.getEntity() instanceof TrainVehicle car) {
+                for (var entry : car.cargoSummary().items()) {
+                    var stack = entry.item().getDefaultInstance();
+                    tooltip.add(JadeUI.smallItem(stack));
+                    tooltip.append(Component.translatable("tooltip.trainmod.cargo_count", stack.getHoverName(), entry.count()));
+                }
+            }
+        }
+    }
+
+    private enum FuelGaugesProvider implements IEntityComponentProvider {
+        INSTANCE;
+
+        private static final Identifier ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "fuel_gauges");
+
+        @Override
+        public Identifier getUid() { return ID; }
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, EntityAccessor accessor, IPluginConfig config) {
+            if (accessor.getEntity() instanceof TrainVehicle car) {
+                for (var gauge : car.fuelGauges()) tooltip.add(gauge.label());
+            }
+        }
     }
 
     private enum TreecutterStatusProvider implements IEntityComponentProvider {

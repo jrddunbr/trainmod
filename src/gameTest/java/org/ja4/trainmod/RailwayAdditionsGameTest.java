@@ -74,23 +74,23 @@ final class RailwayAdditionsGameTest {
         var diesel = new SimpleContainer(9);
         test.assertTrue(!fuel.hasDiesel(diesel) && !fuel.hasCharge(), "New engines have empty fuel and batteries");
         diesel.setItem(0, bucket);
-        for (int tick = 0; tick < 1200; tick++) {
-            test.assertTrue(fuel.hasDiesel(diesel), "One diesel bucket supplies 1,200 powered ticks");
+        for (int tick = 0; tick < 12_000; tick++) {
+            test.assertTrue(fuel.hasDiesel(diesel), "One diesel bucket supplies 12,000 powered ticks");
             fuel.burnDiesel(diesel);
-            if (tick == 599) fuel = reloadFuel(level, fuel);
+            if (tick == 5998 || tick == 11_998) fuel = reloadFuel(level, fuel);
         }
         test.assertTrue(diesel.getItem(0).is(Items.BUCKET) && !fuel.hasDiesel(diesel),
             "The engine returns one bucket and stops drawing power when it runs dry");
 
         var supplies = new SimpleContainer(9);
-        supplies.setItem(0, new ItemStack(Items.COAL, 2));
+        supplies.setItem(0, new ItemStack(Items.COAL, 11));
         supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
         test.assertTrue(fuel.steam(0, supplies).power() == 0, "A closed throttle consumes no steam supplies");
-        for (int tick = 0; tick < 400; tick++) {
+        for (int tick = 0; tick < 4000; tick++) {
             var output = fuel.steam(1, supplies);
-            test.assertTrue(output.power() == 1, "Each coal and water bucket supplies 400 powered ticks");
+            test.assertTrue(output.power() == 1, "One water bucket lasts 4,000 powered ticks");
             fuel.burnSteam(supplies, output);
-            if (tick == 199) fuel = reloadFuel(level, fuel);
+            if (tick == 1998 || tick == 3998) fuel = reloadFuel(level, fuel);
         }
         test.assertTrue(fuel.steam(1, supplies).power() == 0 && supplies.getItem(0).getCount() == 1
             && supplies.getItem(1).is(Items.BUCKET), "Missing water halts traction without consuming any more coal");
@@ -105,6 +105,34 @@ final class RailwayAdditionsGameTest {
         }
         test.assertTrue(!fuel.hasCharge(), "The reserve is capped at 200 ticks");
 
+        var oldFuel = output(level);
+        oldFuel.putInt("DieselTicks", 1);
+        oldFuel.putInt("WaterTicks", 1);
+        oldFuel.putInt("CoalTicks", 11);
+        fuel.load(input(level, oldFuel));
+        supplies.setItem(1, ItemStack.EMPTY);
+        for (int tick = 0; tick < 10; tick++) {
+            var steam = fuel.steam(1, supplies);
+            test.assertTrue(fuel.hasDiesel(diesel) && steam.power() == 1, "The last unit of existing fuel gains ten powered ticks");
+            fuel.burnDiesel(diesel);
+            fuel.burnSteam(supplies, steam);
+            if (tick == 4) fuel = reloadFuel(level, fuel);
+        }
+        test.assertTrue(!fuel.hasDiesel(diesel) && fuel.steam(1, supplies).power() == 0,
+            "A partial reserve survives reload and runs out at the expected tick");
+
+        var shunterFuel = new VehicleFuel(VehicleFuel.SHUNTER_BATTERY_CAPACITY, VehicleFuel.SHUNTER_FE_PER_TICK);
+        var oldBattery = output(level);
+        oldBattery.putInt("BatteryTicks", 800);
+        shunterFuel.load(input(level, oldBattery));
+        test.assertTrue(shunterFuel.chargePercent() == 100 && !shunterFuel.canCharge(),
+            "An existing full BS1 battery keeps its 16,000 FE capacity");
+        for (int tick = 0; tick < 8000; tick++) {
+            test.assertTrue(shunterFuel.hasCharge(), "A full BS1 battery supplies 8,000 powered ticks");
+            shunterFuel.drawCharge();
+        }
+        test.assertTrue(!shunterFuel.hasCharge(), "The BS1 stops drawing power when the charge runs out");
+
         BlockPos cell = test.absolutePos(new BlockPos(0, 41, 0));
         RailwayGameTests.straight(level, cell, 0);
         var legacyEngine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, cell);
@@ -113,6 +141,16 @@ final class RailwayAdditionsGameTest {
         legacy.putInt("RailRoute", 0);
         legacyEngine.readAdditionalSaveData(input(level, legacy));
         test.assertTrue(legacyEngine.cursor() != null && legacyEngine.supplies.isEmpty(), "An old RS3 loads with its rail cursor and an empty tank");
+        legacy.putInt("DieselTicks", 600);
+        legacyEngine.readAdditionalSaveData(input(level, legacy));
+        for (int slot = 0; slot < 4; slot++) legacyEngine.supplies.setItem(slot, bucket.copy());
+        legacyEngine.updateDataBeforeSync();
+        test.assertTrue(legacyEngine.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.DIESEL, 50))),
+            "The diesel gauge combines four full buckets with an active half bucket");
+        legacyEngine.supplies.clearContent();
+        legacyEngine.updateDataBeforeSync();
+        test.assertTrue(legacyEngine.fuelGauges().getFirst().percent() == 5,
+            "Removing the spare buckets leaves the active diesel reserve visible");
         legacyEngine.discard();
         var retired = Trainmod.SIGNAL.get().defaultBlockState().setValue(BlockStateProperties.POWERED, true)
             .setValue(BlockStateProperties.INVERTED, true).setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
@@ -373,6 +411,12 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(engine.coupledId(1) == tender.getId(), "The steam engine couples directly to the standard tender");
         tender.supplies.setItem(0, new ItemStack(Items.COAL));
         tender.supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        engine.updateDataBeforeSync();
+        tender.updateDataBeforeSync();
+        var steamGauges = List.of(new FuelGauges.Gauge(FuelGauges.Supply.WATER, 12),
+            new FuelGauges.Gauge(FuelGauges.Supply.COAL, 1));
+        test.assertTrue(engine.fuelGauges().equals(steamGauges) && tender.fuelGauges().equals(steamGauges),
+            "The steam locomotive and its driving tender publish the same water and coal gauges");
         driver.setPos(tender.position().add(0, 1, 0));
         driver.setShiftKeyDown(true);
         tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, 1.05, 0.24));
@@ -394,6 +438,9 @@ final class RailwayAdditionsGameTest {
             .thenExecute(() -> {
                 test.assertTrue(tender.supplies.getItem(1).is(Items.BUCKET) && tender.supplies.getItem(0).isEmpty(),
                     "Steam draws coal and water directly from the tender and leaves an empty bucket");
+                tender.updateDataBeforeSync();
+                test.assertTrue(tender.fuelGauges().equals(steamGauges),
+                    "The tender gauge still shows the active water and coal after they are loaded into the engine");
                 input[0] = TrainControls.REVERSE;
             })
             .thenWaitUntil(() -> test.assertTrue(engine.getZ() > original - 0.2,
@@ -1352,6 +1399,56 @@ final class RailwayAdditionsGameTest {
                 level.getServer().getPlayerList().remove(player);
             })
             .thenSucceed();
+    }
+
+    static void workTrainSingleItemLoads(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos track = isolatedTrack(test, 226);
+        RailwayGameTests.piece(level, track, TrackGeometry.Kind.STRAIGHT_12, 0, true);
+        var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, track.south(10));
+        var flatcar = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LONG_FLATCAR, track.south(7));
+        var gondola = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, track.south(4));
+        var second = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, track.south());
+        RailwayGameTests.piece(level, track.east(5), TrackGeometry.Kind.STRAIGHT_12, 0, true);
+        var crane = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, track.offset(5, 0, 4));
+        try {
+            var pole = Trainmod.CATENARY_SINGLE.asItem();
+            var gantry = Trainmod.CATENARY_GANTRY.asItem();
+            crane.cargo.setItem(5, new ItemStack(pole, 12));
+            crane.cargo.setItem(8, new ItemStack(gantry, 8));
+            regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 16));
+            for (int slot = 0; slot < 14; slot++) gondola.cargo.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+            gondola.cargo.setItem(14, new ItemStack(Items.OAK_LOG, 48));
+            TrainCargoSorter.sort(List.of(regulator, flatcar, gondola, crane));
+            test.assertTrue(gondola.cargo.countItem(Items.COBBLESTONE) == 14 * 64
+                && gondola.cargo.countItem(Items.OAK_LOG) == 0 && flatcar.cargo.countItem(Items.OAK_LOG) == 48
+                && regulator.cargo.countItem(Items.GRAVEL) == 16,
+                "The gondola keeps its bulk cobblestone, the empty flatcar takes the logs, and the regulator retains its gravel");
+
+            for (int slot = 0; slot < 27; slot++) {
+                gondola.cargo.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+                second.cargo.setItem(slot, new ItemStack(slot < 24 ? Items.COBBLESTONE : Items.OAK_LOG, 64));
+                flatcar.cargo.setItem(slot, new ItemStack(Items.OAK_LOG, 64));
+            }
+            TrainCargoSorter.sort(List.of(regulator, flatcar, gondola, second));
+            test.assertTrue(gondola.cargo.countItem(Items.COBBLESTONE) + second.cargo.countItem(Items.COBBLESTONE) == 51 * 64
+                && gondola.cargo.countItem(Items.OAK_LOG) == 0 && second.cargo.countItem(Items.OAK_LOG) == 0
+                && flatcar.cargo.countItem(Items.OAK_LOG) == 30 * 64,
+                "Two short cars hold the bulk load and leave the long flatcar free for a load that cannot fit a short car");
+
+            flatcar.cargo.setItem(34, new ItemStack(Items.DIRT, 64));
+            TrainCargoSorter.sort(List.of(regulator, flatcar, gondola, second, crane));
+            test.assertTrue(flatcar.cargo.countItem(Items.DIRT) + gondola.cargo.countItem(Items.DIRT)
+                + second.cargo.countItem(Items.DIRT) == 64 && regulator.cargo.countItem(Items.GRAVEL) == 16,
+                "When there are too few freight cars, mixed storage preserves the remaining cargo");
+            test.assertTrue(crane.cargo.getItem(5).is(pole) && crane.cargo.getItem(5).getCount() == 12
+                && crane.cargo.getItem(8).is(gantry) && crane.cargo.getItem(8).getCount() == 8
+                && crane.cargo.getItems().stream().filter(stack -> !stack.isEmpty()).count() == 2,
+                "Sorting leaves the crane's poles and parts in their slots and keeps its empty slots free");
+        } finally {
+            for (var car : List.of(regulator, flatcar, gondola, second, crane)) car.discard();
+        }
+        test.succeed();
     }
 
     static void workTrainBallastSharing(GameTestHelper test) {

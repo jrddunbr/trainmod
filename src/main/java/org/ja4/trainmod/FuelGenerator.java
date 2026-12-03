@@ -27,13 +27,13 @@ import net.minecraft.world.level.storage.loot.providers.number.ints.ResolvableIn
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.transfer.energy.EnergyHandlerUtil;
 import net.neoforged.neoforge.transfer.item.WorldlyContainerWrapper;
-import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 final class FuelGenerator extends BaseEntityBlock {
     static final int CAPACITY = 16_000;
     static final int GENERATION = 40;
-    static final int FUEL = 0, RETURN = 1;
+    static final int FUEL = 0, RETURN = 1, BATTERY = 2, SLOT_COUNT = 3;
 
     FuelGenerator(Properties properties) { super(properties); }
 
@@ -62,7 +62,7 @@ final class FuelGenerator extends BaseEntityBlock {
         private static final int[] FUEL_SLOTS = {FUEL};
         private static final int[] RETURN_SLOTS = {RETURN};
 
-        private NonNullList<ItemStack> items = NonNullList.withSize(2, ItemStack.EMPTY);
+        private NonNullList<ItemStack> items = NonNullList.withSize(SLOT_COUNT, ItemStack.EMPTY);
         final RailPowerBuffer energy = new RailPowerBuffer(this, CAPACITY, false, () -> true);
         private int burn;
         private int duration;
@@ -71,22 +71,14 @@ final class FuelGenerator extends BaseEntityBlock {
 
         void tick(ServerLevel level) {
             produce(level);
+            int limit = Math.min(RailPowerBuffer.TRANSFER_LIMIT, energy.getAmountAsInt());
+            limit -= EnergyHandlerUtil.move(energy, BatteryPack.slotEnergy(this, BATTERY), limit, null);
             for (Direction side : Direction.values()) {
-                int limit = Math.min(RailPowerBuffer.TRANSFER_LIMIT, energy.getAmountAsInt());
                 if (limit == 0) break;
                 BlockPos neighbor = getBlockPos().relative(side);
                 if (!level.isLoaded(neighbor)) continue;
                 var target = level.getCapability(Capabilities.Energy.BLOCK, neighbor, side.getOpposite());
-                if (target == null) continue;
-                try (var transaction = Transaction.openRoot()) {
-                    int available;
-                    try (var simulation = Transaction.open(transaction)) {
-                        available = energy.extract(limit, simulation);
-                    }
-                    if (available == 0) break;
-                    int accepted = target.insert(available, transaction);
-                    if (accepted > 0 && energy.extract(accepted, transaction) == accepted) transaction.commit();
-                }
+                limit -= EnergyHandlerUtil.move(energy, target, limit, null);
             }
         }
 
@@ -119,7 +111,7 @@ final class FuelGenerator extends BaseEntityBlock {
         @Override
         protected void loadAdditional(ValueInput input) {
             super.loadAdditional(input);
-            items = NonNullList.withSize(2, ItemStack.EMPTY);
+            items = NonNullList.withSize(SLOT_COUNT, ItemStack.EMPTY);
             ContainerHelper.loadAllItems(input, items);
             energy.set(Math.clamp(input.getIntOr("Energy", 0), 0, CAPACITY));
             duration = Math.max(input.getIntOr("Duration", 0), 0);
@@ -147,7 +139,13 @@ final class FuelGenerator extends BaseEntityBlock {
         protected void setItems(NonNullList<ItemStack> stacks) { items = stacks; }
 
         @Override
-        public boolean canPlaceItem(int slot, ItemStack stack) { return slot == FUEL && stack.has(DataComponents.COOKING_FUEL); }
+        public boolean canPlaceItem(int slot, ItemStack stack) {
+            return switch (slot) {
+                case FUEL -> stack.has(DataComponents.COOKING_FUEL);
+                case BATTERY -> BatteryPack.isEnergyItem(stack);
+                default -> false;
+            };
+        }
 
         @Override
         public int[] getSlotsForFace(Direction side) { return side == Direction.DOWN ? RETURN_SLOTS : FUEL_SLOTS; }

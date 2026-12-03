@@ -5,12 +5,14 @@ import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.TestData;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -38,12 +40,16 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
+import net.neoforged.neoforge.transfer.energy.ItemAccessEnergyHandler;
 
 @EventBusSubscriber(modid = Trainmod.ID)
 final class RailwayGameTests {
+    static final Component TEST_BATTERY = Component.literal("GameTest FE Battery");
     private record Case(String name, Consumer<GameTestHelper> function) {
         Identifier id() { return Identifier.fromNamespaceAndPath(Trainmod.ID, name); }
     }
@@ -98,9 +104,11 @@ final class RailwayGameTests {
         new Case("overhead_feed_reach", CatenaryPowerGameTest::overheadReach),
         new Case("catenary_circuits", CatenaryPowerGameTest::circuits),
         new Case("shunter_draws", CatenaryPowerGameTest::shunterDraws),
+        new Case("battery_shunter", CatenaryPowerGameTest::batteryShunter),
         new Case("compact_45_turnouts", CatenaryPowerGameTest::compactTurnouts),
         new Case("regulator_cargo", RailwayAdditionsGameTest::regulatorCargo),
         new Case("work_train_cargo_sorting", RailwayAdditionsGameTest::workTrainCargoSorting),
+        new Case("work_train_single_item_loads", RailwayAdditionsGameTest::workTrainSingleItemLoads),
         new Case("work_train_ballast_sharing", RailwayAdditionsGameTest::workTrainBallastSharing),
         new Case("track_wear", RailwayAdditionsGameTest::trackWear),
         new Case("regulator_walls", RailwayAdditionsGameTest::regulatorWalls),
@@ -116,6 +124,12 @@ final class RailwayGameTests {
         new Case("coupling_notice", RailwayGameTests::couplingNotice),
         new Case("excavation", RailwayGameTests::excavation),
         new Case("worldedit", WorldEditGameTest::run));
+
+    @SubscribeEvent
+    static void registerTestBattery(RegisterCapabilitiesEvent event) {
+        event.registerItem(Capabilities.Energy.ITEM, (stack, access) -> TEST_BATTERY.equals(stack.get(DataComponents.CUSTOM_NAME))
+            ? new ItemAccessEnergyHandler(access, DataComponents.REPAIR_COST, 1000, 13) : null, Items.AMETHYST_SHARD);
+    }
 
     @SubscribeEvent
     static void registerFunctions(RegisterEvent event) {
@@ -1045,9 +1059,21 @@ final class RailwayGameTests {
             car.cargo.setItem(2, new ItemStack(Items.IRON_INGOT, 20));
             car.cargo.setItem(3, new ItemStack(Items.PAPER, 4));
             car.cargo.setItem(4, new ItemStack(Items.BRICK, 3));
-            test.assertTrue(car.freightLoad().crateCount() == 3 && car.freightLoad().crateItems().equals(List.of(
+            var crates = car.freightLoad();
+            test.assertTrue(crates.crateCount() == 3 && crates.crateItems().equals(List.of(
                 Identifier.withDefaultNamespace("iron_ingot"), Identifier.withDefaultNamespace("wheat_seeds"),
                 Identifier.withDefaultNamespace("paper"))), "Crates display the three most numerous item types across slots");
+            for (int crate = 0; crate < 3; crate++) {
+                test.assertTrue(FreightModels.crateItemIndex(crates, crate) == crate,
+                    "Each crate displays a different one of the three cargo labels");
+            }
+            car.updateDataBeforeSync();
+            test.assertTrue(car.cargoSummary().items().isEmpty(), "Four types suppress the cargo summary");
+            car.cargo.removeItemNoUpdate(4);
+            car.updateDataBeforeSync();
+            test.assertTrue(car.cargoSummary().items().equals(List.of(new CargoSummary.Entry(Items.IRON_INGOT, 40),
+                new CargoSummary.Entry(Items.WHEAT_SEEDS, 32), new CargoSummary.Entry(Items.PAPER, 4))),
+                "Three types publish full quantities, adding stacks of the same type across slots");
             car.cargo.clearContent();
             car.cargo.setItem(0, new ItemStack(Trainmod.SLEIGH.get().asItem()));
             car.cargo.setItem(1, new ItemStack(Trainmod.WREATH.get().asItem(), 4));
@@ -1058,6 +1084,14 @@ final class RailwayGameTests {
                 "Sleighs, packed and loose wreaths, and presents can ride in the same car");
             car.cargo.clearContent();
         }
+        var bore = new TrainVehicle(Trainmod.VEHICLES.get(TrainVehicle.Kind.TUNNEL_BORE).get(), level,
+            TrainVehicle.Kind.TUNNEL_BORE);
+        bore.cargo.setItem(0, new ItemStack(Items.COBBLESTONE, 64));
+        bore.overflow.setItem(0, new ItemStack(Items.COBBLESTONE, 23));
+        bore.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 5));
+        bore.updateDataBeforeSync();
+        test.assertTrue(bore.cargoSummary().items().equals(List.of(new CargoSummary.Entry(Items.COBBLESTONE, 87),
+            new CargoSummary.Entry(Trainmod.RAIL.get(), 5))), "All three of a work car's inventories feed the same summary");
         for (int slot = 0; slot < 9; slot++) gondola.cargo.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
         gondola.cargo.setItem(9, new ItemStack(Items.DIRT, 64));
         test.assertTrue(gondola.freightLoad().bulk() == FreightLoad.Bulk.COBBLESTONE && gondola.freightLoad().fillPercent() == 34,

@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -36,6 +37,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -46,6 +48,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
@@ -67,7 +70,8 @@ final class TrainVehicle extends VehicleEntity {
         CATENARY_CAR(2.5f, 3.9f, 0.95f, false),
         LONG_FLATCAR(0.5625f, 3.25f, 0.90f, false),
         OPEN_PASSENGER_CAR(2.45f, LONG_FLATCAR.length, LONG_FLATCAR.width, false),
-        MODEL_60(Model60.HEIGHT, Model60.LENGTH, Model60.WIDTH, true);
+        MODEL_60(Model60.HEIGHT, Model60.LENGTH, Model60.WIDTH, true),
+        BATTERY_SHUNTER(0.85f, 1.50f, 0.90f, true);
 
         final float height;
         final float length;
@@ -206,6 +210,10 @@ final class TrainVehicle extends VehicleEntity {
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Long> CRANE_PLACEMENT =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Integer> FUEL_LEVELS =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final EntityDataAccessor<CargoSummary> CARGO_SUMMARY =
+        SynchedEntityData.defineId(TrainVehicle.class, Trainmod.CARGO_SUMMARY_DATA.get());
     private final @Nullable CatenaryWorkCar catenaryCrew;
     private @Nullable UUID craneOwner;
     private final float[] previousPantograph = {Pantographs.folded(0), Pantographs.folded(1)};
@@ -243,6 +251,8 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(CRANE_ENABLED, false);
         builder.define(CATENARY_LIVE, false);
         builder.define(CRANE_PLACEMENT, 0L);
+        builder.define(FUEL_LEVELS, 0);
+        builder.define(CARGO_SUMMARY, CargoSummary.EMPTY);
     }
 
     float renderBank(float partial) {
@@ -262,6 +272,7 @@ final class TrainVehicle extends VehicleEntity {
     final SimpleContainer cargo;
     final SimpleContainer overflow;
     final SimpleContainer supplies;
+    private boolean cargoSummaryDirty = true;
     private final UUID[] links = new UUID[2];
     private BlockPos railRoot;
     private int railRoute = -1;
@@ -276,7 +287,7 @@ final class TrainVehicle extends VehicleEntity {
     private float boreTurn;
     private float previousBoreTurn;
     private boolean boardFront;
-    private boolean boardingTender;
+    private boolean boardingWithSneak;
     private int boardingKeyGrace;
     private boolean working;
     private BallastMode ballastMode = BallastMode.NARROW;
@@ -290,7 +301,7 @@ final class TrainVehicle extends VehicleEntity {
     private UUID lastMoveLeader;
     private byte controlKeys;
     private int lastControlTick = -100;
-    private final VehicleFuel fuel = new VehicleFuel();
+    private final VehicleFuel fuel;
     private final TreecuttersCrew treecuttersCrew;
     private UUID controlRider;
     private UUID activeDriver;
@@ -301,10 +312,17 @@ final class TrainVehicle extends VehicleEntity {
     TrainVehicle(EntityType<? extends TrainVehicle> type, Level level, Kind kind) {
         super(type, level);
         this.kind = kind;
+        fuel = kind == Kind.BATTERY_SHUNTER
+            ? new VehicleFuel(VehicleFuel.SHUNTER_BATTERY_CAPACITY, VehicleFuel.SHUNTER_FE_PER_TICK) : new VehicleFuel();
         coachDeck = kind == Kind.OPEN_PASSENGER_CAR ? new CoachDeck() : null;
         cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
-        supplies = inventory(kind == Kind.TUNNEL_BORE || kind == Kind.TENDER || kind == Kind.LOCOMOTIVE ? 9 : 0);
+        supplies = inventory(switch (kind) {
+            case TUNNEL_BORE -> 9;
+            case TENDER, LOCOMOTIVE -> VehicleFuel.SUPPLY_SLOTS;
+            case BATTERY_SHUNTER -> 1;
+            default -> 0;
+        });
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
         catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
@@ -358,6 +376,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     FreightLoad freightLoad() { return entityData.get(FREIGHT); }
+
+    CargoSummary cargoSummary() { return entityData.get(CARGO_SUMMARY); }
 
     Optional<RailcarIdentity> railcarIdentity() { return entityData.get(RAILCAR_IDENTITY); }
 
@@ -435,7 +455,16 @@ final class TrainVehicle extends VehicleEntity {
             @Override
             public void setChanged() {
                 super.setChanged();
-                if (this == cargo && (kind.showsLoad() || kind == Kind.CATENARY_CAR) && !level().isClientSide()) syncCargo();
+                if (level().isClientSide()) return;
+                cargoSummaryDirty = true;
+                if (this == cargo && (kind.showsLoad() || kind == Kind.CATENARY_CAR)) syncCargo();
+            }
+
+            @Override
+            public ItemStack removeItemNoUpdate(int slot) {
+                ItemStack removed = super.removeItemNoUpdate(slot);
+                if (!removed.isEmpty()) cargoSummaryDirty = true;
+                return removed;
             }
 
             @Override
@@ -501,6 +530,39 @@ final class TrainVehicle extends VehicleEntity {
         lastSyncedPosition = current;
         // Publish each car's actual travel, including cars whose movement is driven by another vehicle.
         setDeltaMovement(displacement.lengthSqr() <= 0.4 * 0.4 ? displacement : Vec3.ZERO);
+        if (level() instanceof ServerLevel server) {
+            entityData.set(FUEL_LEVELS, fuelLevels(server));
+            if (cargoSummaryDirty) {
+                entityData.set(CARGO_SUMMARY, CargoSummary.from(cargo, overflow, supplies));
+                cargoSummaryDirty = false;
+            }
+        }
+    }
+
+    List<FuelGauges.Gauge> fuelGauges() { return FuelGauges.gauges(kind, entityData.get(FUEL_LEVELS)); }
+
+    private int fuelLevels(ServerLevel level) {
+        return switch (kind) {
+            case LOCOMOTIVE -> fuel.dieselPercent(supplies);
+            case STEAM_LOCOMOTIVE, MODEL_60 -> {
+                var tender = tender(level, true);
+                if (tender == null) tender = tender(level, false);
+                var stock = tender == null ? null : tender.supplies;
+                yield FuelGauges.pair(fuel.waterPercent(stock), fuel.coalPercent(stock));
+            }
+            case TENDER -> {
+                var engine = directSteamEngine(level);
+                var steamFuel = engine == null ? fuel : engine.fuel;
+                yield FuelGauges.pair(steamFuel.waterPercent(supplies), steamFuel.coalPercent(supplies));
+            }
+            case ELECTRIC_SHUNTER -> fuel.chargePercent();
+            case BATTERY_SHUNTER -> {
+                var pack = BatteryPack.slotEnergy(supplies, 0);
+                yield pack == null ? fuel.chargePercent() : FuelGauges.pair(fuel.chargePercent(),
+                    VehicleFuel.percent(pack.getAmountAsLong(), pack.getCapacityAsLong()));
+            }
+            default -> 0;
+        };
     }
 
     @Override
@@ -532,6 +594,7 @@ final class TrainVehicle extends VehicleEntity {
         }
         return switch (kind) {
             case LOCOMOTIVE, ELECTRIC_SHUNTER -> new Vec3(0, 0.55, 0);
+            case BATTERY_SHUNTER -> currentFrame(position()).world(VehicleModels.batteryShunterSeat()).subtract(position());
             case TUNNEL_BORE -> facing().scale(VehicleModels.BORE_OPERATOR_Z).add(0, VehicleModels.BORE_OPERATOR_Y, 0);
             case TENDER -> new Vec3(0, 1.0, 0).add(facing().scale(-0.24));
             case TREECUTTERS_PASSENGER_CAR -> new Vec3(0, 0.37, 0);
@@ -544,10 +607,10 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
-        if (kind == Kind.OPEN_PASSENGER_CAR) {
+        if (kind == Kind.OPEN_PASSENGER_CAR || kind == Kind.BATTERY_SHUNTER) {
             Vec3 forward = facing();
             Vec3 across = SwitchLayout.lateral(forward);
-            double seatOffset = kind.length * VehicleModels.PASSENGER_SEAT_OFFSET;
+            double seatOffset = kind == Kind.OPEN_PASSENGER_CAR ? kind.length * VehicleModels.PASSENGER_SEAT_OFFSET : 0;
             double along = net.minecraft.util.Mth.clamp(passenger.position().subtract(position()).dot(forward), -seatOffset, seatOffset);
             Vec3 center = position().add(forward.scale(along));
             BlockPos left = BlockPos.containing(center.add(across));
@@ -587,7 +650,7 @@ final class TrainVehicle extends VehicleEntity {
     protected void removePassenger(Entity passenger) {
         super.removePassenger(passenger);
         if (!level().isClientSide() && hasDriverSeat()) {
-            boardingTender = false;
+            boardingWithSneak = false;
             controlKeys = 0;
             controlRider = null;
             lastControlTick = -100;
@@ -639,6 +702,16 @@ final class TrainVehicle extends VehicleEntity {
         if (held.is(Trainmod.COUPLER.get())) {
             int end = clickedEnd >= 0 ? clickedEnd : local.z >= 0 ? 0 : 1;
             couple(level, player, held, end, clickedEnd >= 0, clickedEnd >= 0 || Math.abs(local.z) >= kind.length * 0.24);
+        } else if (kind == Kind.BATTERY_SHUNTER) {
+            if (secondary) {
+                if (boardDriver(player, true)) message(player, "drive_controls");
+            } else {
+                player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BatteryShunterMenu(id, inv, supplies,
+                    new SimpleContainerData(1) {
+                        @Override
+                        public int get(int index) { return fuel.chargePercent(); }
+                    }), getDisplayName()));
+            }
         } else if (kind == Kind.TENDER && (control == VehicleHitboxes.Component.TENDER_SEAT
             || secondary && local.y >= 0.80 && Math.abs(local.z + 0.24) <= 0.68)) {
             boardTender(level, player, secondary);
@@ -708,21 +781,25 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void boardTender(ServerLevel level, Player player, boolean sneaking) {
-        player.setShiftKeyDown(false);
-        if (player.startRiding(this)) {
-            boardingTender = sneaking;
-            boardingKeyGrace = tickCount + 3;
-            message(player, directSteamEngine(level) == null ? "tender_not_coupled" : "drive_controls");
-        } else {
-            player.setShiftKeyDown(sneaking);
-            message(player, "tender_seat_unavailable");
-        }
+        message(player, !boardDriver(player, sneaking) ? "tender_seat_unavailable"
+            : directSteamEngine(level) == null ? "tender_not_coupled" : "drive_controls");
     }
 
-    private void keepTenderRiderSeated() {
-        if (!boardingTender || !(getFirstPassenger() instanceof ServerPlayer rider)) return;
+    private boolean boardDriver(Player player, boolean sneaking) {
+        player.setShiftKeyDown(false);
+        if (player.startRiding(this)) {
+            boardingWithSneak = sneaking;
+            boardingKeyGrace = tickCount + 3;
+            return true;
+        }
+        player.setShiftKeyDown(sneaking);
+        return false;
+    }
+
+    private void keepDriverSeated() {
+        if (!boardingWithSneak || !(getFirstPassenger() instanceof ServerPlayer rider)) return;
         if (tickCount > boardingKeyGrace && !rider.getLastClientInput().shift() && !rider.isShiftKeyDown()) {
-            boardingTender = false;
+            boardingWithSneak = false;
         } else {
             // The vehicle ticks before its passenger checks the dismount key.
             rider.setShiftKeyDown(false);
@@ -776,7 +853,7 @@ final class TrainVehicle extends VehicleEntity {
             setDamage(getDamage() - 1);
         }
         if (level() instanceof ServerLevel level) {
-            keepTenderRiderSeated();
+            keepDriverSeated();
             if ((tickCount & 7) == 0) {
                 for (int end = 0; end < links.length; end++) {
                     if (links[end] != null) syncCoupler(end, level.getEntity(links[end]));
@@ -793,6 +870,8 @@ final class TrainVehicle extends VehicleEntity {
                 if (kind == Kind.ELECTRIC_SHUNTER) {
                     updatePantographs(level);
                     if (playerAboard() && fuel.canCharge()) CatenaryPower.queueCharge(level, this);
+                } else if (kind == Kind.BATTERY_SHUNTER && fuel.canCharge()) {
+                    CatenaryPower.queueCharge(level, this);
                 }
             } else {
                 roll(level);
@@ -1013,8 +1092,10 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         double power = powered.stream().mapToDouble(draw -> Math.abs(draw.power)).max().orElse(0);
-        boolean symmetric = kind == Kind.LOCOMOTIVE || kind == Kind.ELECTRIC_SHUNTER;
-        double target = Math.copySign(power * (throttle >= 0 || symmetric ? 0.24 : 0.14), throttle);
+        boolean batteryShunter = kind == Kind.BATTERY_SHUNTER;
+        boolean symmetric = kind == Kind.LOCOMOTIVE || kind == Kind.ELECTRIC_SHUNTER || batteryShunter;
+        double maxSpeed = batteryShunter ? 0.12 : throttle >= 0 || symmetric ? 0.24 : 0.14;
+        double target = Math.copySign(power * maxSpeed, throttle);
         if (target * speed < 0) target = 0;
         if (symmetric) {
             double step = Math.abs(target) < Math.abs(speed) ? 0.04 : 0.025;
@@ -1024,6 +1105,7 @@ final class TrainVehicle extends VehicleEntity {
         }
         if (Math.abs(speed) < 1e-5) {
             speed = 0;
+            if (batteryShunter && throttle != 0 && power == 0) stop(driver, "battery_empty");
             return;
         }
         RailNetwork.Position start = cursor();
@@ -1090,6 +1172,7 @@ final class TrainVehicle extends VehicleEntity {
                 boolean wired = drawFromWire(level, energy);
                 yield wired || fuel.hasCharge() ? new Traction(this, null, null, wired, throttle) : null;
             }
+            case BATTERY_SHUNTER -> fuel.hasCharge() ? new Traction(this, null, null, false, throttle) : null;
             case TUNNEL_BORE -> new Traction(this, null, null, false, throttle);
             default -> null;
         };
@@ -1103,7 +1186,7 @@ final class TrainVehicle extends VehicleEntity {
                 if ((tickCount & 3) == 0) exhaust(level, net.minecraft.core.particles.ParticleTypes.SMOKE,
                     new Vec3(0, 1.18, 0.65));
             }
-            case ELECTRIC_SHUNTER -> {
+            case ELECTRIC_SHUNTER, BATTERY_SHUNTER -> {
                 if (!draw.wired) fuel.drawCharge();
             }
             default -> {}
@@ -1142,12 +1225,48 @@ final class TrainVehicle extends VehicleEntity {
 
     void chargeReserve(ServerLevel level) {
         long now = level.getGameTime();
-        if (!isAlive() || speed != 0 || lastMoveTick == now || lastElectricTractionRequest == now || !fuel.canCharge()) return;
+        if (!isAlive() || !fuel.canCharge()) return;
+        boolean parked = speed == 0 && lastMoveTick != now;
+        if (kind == Kind.BATTERY_SHUNTER) {
+            chargeShunterBattery(level, parked);
+            return;
+        }
+        if (kind != Kind.ELECTRIC_SHUNTER || !parked || lastElectricTractionRequest == now) return;
         try (var energy = Transaction.openRoot()) {
             if (!drawFromWire(level, energy)) return;
             energy.commit();
             fuel.charge();
         }
+    }
+
+    private void chargeShunterBattery(ServerLevel level, boolean parked) {
+        int limit = Math.min(fuel.batteryRoom(), VehicleFuel.BATTERY_FE_PER_TICK);
+        try (var energy = Transaction.openRoot()) {
+            int received = parked ? drawFromTrackside(level, energy, limit) : 0;
+            if (received < limit) {
+                var battery = BatteryPack.slotEnergy(supplies, 0);
+                if (battery != null) received += battery.extract(limit - received, energy);
+            }
+            if (received == 0) return;
+            energy.commit();
+            fuel.charge(received);
+        }
+    }
+
+    private int drawFromTrackside(ServerLevel level, TransactionContext energy, int limit) {
+        var rail = cursor();
+        BlockPos track = rail == null ? null : rail.trackCell();
+        if (track == null) return 0;
+        int received = 0;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = track.relative(side);
+            if (!level.isLoaded(neighbor)) continue;
+            var source = level.getCapability(Capabilities.Energy.BLOCK, neighbor, side.getOpposite());
+            if (source == null) continue;
+            received += source.extract(limit - received, energy);
+            if (received == limit) break;
+        }
+        return received;
     }
 
     private void exhaust(ServerLevel level, net.minecraft.core.particles.ParticleOptions particle, Vec3 offset) {

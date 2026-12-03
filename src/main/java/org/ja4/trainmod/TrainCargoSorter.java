@@ -3,13 +3,16 @@ package org.ja4.trainmod;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jspecify.annotations.Nullable;
 
 final class TrainCargoSorter {
     private TrainCargoSorter() {}
@@ -49,10 +52,14 @@ final class TrainCargoSorter {
 
     private record Stock(ItemStack stack, long count, Load load) {}
 
+    private record Carload(List<Stock> stock, long slots, Load load) {}
+
     private record Bin(TrainVehicle car, SimpleContainer cargo, List<ItemStack> planned) {
         Bin(TrainVehicle car, SimpleContainer cargo) {
             this(car, cargo, new ArrayList<>(cargo.getContainerSize()));
         }
+
+        int capacity() { return cargo.getContainerSize(); }
 
         long store(ItemStack stack, long remaining) {
             int limit = cargo.getMaxStackSize(stack);
@@ -88,6 +95,7 @@ final class TrainCargoSorter {
         if (train.size() < 2) return;
         var bins = new ArrayList<Bin>();
         for (var car : train) {
+            if (car.kind == TrainVehicle.Kind.CATENARY_CAR) continue;
             if (car.cargo.getContainerSize() > 0) bins.add(new Bin(car, car.cargo));
             if (car.overflow.getContainerSize() > 0) bins.add(new Bin(car, car.overflow));
         }
@@ -107,11 +115,14 @@ final class TrainCargoSorter {
             .thenComparingInt(item -> ItemStack.hashItemAndComponents(item.stack()))).toList();
         var regulators = bins.stream().filter(bin -> bin.car().kind == TrainVehicle.Kind.BALLAST_CAR)
             .sorted(Comparator.comparing(bin -> !bin.car().ballastWorking())).toList();
-        if (!plan(stock, bins, regulators)) {
-            // Splitting a stack can use an extra slot. Retry a tightly packed train without the split.
-            if (regulators.size() < 2) return;
+        if (!plan(stock, bins, regulators, true)) {
             bins.forEach(bin -> bin.planned().clear());
-            if (!plan(stock, bins, List.of())) return;
+            if (!plan(stock, bins, regulators, false)) {
+                // Splitting ballast between regulators can cost a slot in a tightly packed train.
+                if (regulators.size() < 2) return;
+                bins.forEach(bin -> bin.planned().clear());
+                if (!plan(stock, bins, List.of(), false)) return;
+            }
         }
         var changed = new ArrayList<Bin>();
         for (var bin : bins) {
@@ -120,20 +131,85 @@ final class TrainCargoSorter {
         changed.forEach(bin -> bin.cargo().setChanged());
     }
 
-    private static boolean plan(List<Stock> stock, List<Bin> bins, List<Bin> regulators) {
+    private static boolean plan(List<Stock> stock, List<Bin> bins, List<Bin> regulators, boolean separate) {
+        var remaining = shareBallast(stock, regulators);
+        if (separate) remaining = separateLoads(remaining, bins, regulators);
         var destinations = new EnumMap<Load, List<Bin>>(Load.class);
-        for (var item : shareBallast(stock, regulators)) {
-            long remaining = item.count();
+        for (var item : remaining) {
             var preferred = destinations.computeIfAbsent(item.load(), load -> bins.stream()
                 .sorted(Comparator.comparingInt(bin -> load.priority(bin.car()))).toList());
-            for (var bin : preferred) {
-                remaining = bin.store(item.stack(), remaining);
-                if (remaining == 0) break;
-            }
             // Legacy oversized stacks can occupy less space than their split copies.
-            if (remaining != 0) return false;
+            if (store(item, preferred) != null) return false;
         }
         return true;
+    }
+
+    private static @Nullable Stock store(Stock stock, List<Bin> bins) {
+        long count = stock.count();
+        for (var bin : bins) {
+            count = bin.store(stock.stack(), count);
+            if (count == 0) return null;
+        }
+        return new Stock(stock.stack(), count, stock.load());
+    }
+
+    private static List<Stock> separateLoads(List<Stock> stock, List<Bin> bins, List<Bin> regulators) {
+        var available = new ArrayList<>(bins.stream().filter(bin -> bin.car().kind.freight()).toList());
+        if (available.isEmpty()) return stock;
+
+        var groups = new LinkedHashMap<Item, List<Stock>>();
+        for (var item : stock) {
+            // Keep ballast accessible to the work cars before dedicating any freight space.
+            var remainder = item.load() == Load.BALLAST ? store(item, regulators) : item;
+            if (remainder != null) groups.computeIfAbsent(item.stack().getItem(), ignored -> new ArrayList<>()).add(remainder);
+        }
+        var inventory = available.getFirst().cargo();
+        var loads = groups.values().stream().map(group -> new Carload(group, group.stream().mapToLong(item ->
+            Math.ceilDiv(item.count(), inventory.getMaxStackSize(item.stack()))).sum(), group.getFirst().load()))
+            .sorted(Comparator.comparingLong(Carload::slots).reversed()).toList();
+
+        var leftovers = new ArrayList<Stock>();
+        for (var load : loads) {
+            var reserved = carsForLoad(available, load);
+            for (var item : load.stock()) {
+                var leftover = store(item, reserved);
+                if (leftover != null) leftovers.add(leftover);
+            }
+            available.removeAll(reserved);
+        }
+        return leftovers;
+    }
+
+    private static List<Bin> carsForLoad(List<Bin> available, Carload load) {
+        var preferred = available.stream().sorted(Comparator.comparingInt(bin -> load.load().priority(bin.car()))).toList();
+        var single = preferred.stream().filter(bin -> bin.capacity() >= load.slots())
+            .min(Comparator.comparingInt(Bin::capacity));
+        if (single.isPresent()) return List.of(single.get());
+
+        int capacity = preferred.stream().mapToInt(Bin::capacity).sum();
+        if (capacity <= load.slots()) return preferred;
+
+        // Choose the fewest cars that hold this load, then leave the most space for the other loads.
+        var choices = new HashMap<Integer, List<Bin>>();
+        choices.put(0, List.of());
+        for (var bin : preferred) {
+            for (int slots = capacity - bin.capacity(); slots >= 0; slots--) {
+                var previous = choices.get(slots);
+                if (previous == null) continue;
+                int nextSlots = slots + bin.capacity();
+                var existing = choices.get(nextSlots);
+                if (existing != null && existing.size() <= previous.size() + 1) continue;
+                var next = new ArrayList<>(previous);
+                next.add(bin);
+                choices.put(nextSlots, next);
+            }
+        }
+        List<Bin> best = preferred;
+        for (int slots = (int) load.slots(); slots <= capacity; slots++) {
+            var choice = choices.get(slots);
+            if (choice != null && choice.size() < best.size()) best = choice;
+        }
+        return best;
     }
 
     private static List<Stock> shareBallast(List<Stock> stock, List<Bin> regulators) {

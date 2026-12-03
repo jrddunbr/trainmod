@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -198,6 +200,50 @@ final class CatenaryPowerGameTest {
         planks.tick(level);
         test.assertTrue(planks.burnRemaining() == 299 && planks.getItem(FuelGenerator.RETURN).isEmpty(),
             "Tagged wooden furnace fuels work without producing a remainder");
+
+        BlockPos chargeSite = root.south(4);
+        var charger = installGenerator(level, chargeSite);
+        var player = test.makeMockServerPlayerInLevel();
+        player.setPos(Vec3.atBottomCenterOf(chargeSite.east()));
+        try {
+            player.openMenu(charger);
+            var generatorMenu = (FuelGeneratorMenu) player.containerMenu;
+            player.getInventory().setItem(0, new ItemStack(Trainmod.BATTERY_PACK.get()));
+            test.assertTrue(!generatorMenu.getSlot(FuelGenerator.BATTERY).mayPlace(new ItemStack(Items.COAL))
+                && !generatorMenu.quickMoveStack(player, generatorMenu.slots.size() - 9).isEmpty()
+                && charger.getItem(FuelGenerator.BATTERY).is(Trainmod.BATTERY_PACK.get()),
+                "The generator has a dedicated slot for a portable Forge Energy battery");
+            charger.energy.set(160);
+            charger.tick(level);
+            var chargingPack = BatteryPack.slotEnergy(charger, FuelGenerator.BATTERY);
+            test.assertTrue(chargingPack.getAmountAsInt() == 128 && chargingPack.getCapacityAsInt() == 16_000
+                && charger.energy.getAmountAsInt() == 32,
+                "The pack gains the same FE the generator spends, up to its shared transfer limit");
+
+            var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            charger.saveAdditional(save);
+            var restored = new FuelGenerator.Machine(chargeSite, charger.getBlockState());
+            restored.loadAdditional(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
+            test.assertTrue(BatteryPack.slotEnergy(restored, FuelGenerator.BATTERY).getAmountAsInt() == 128
+                && restored.energy.getAmountAsInt() == 32, "Saving a generator retains the charging slot and stored energy");
+
+            ItemStack portable = charger.removeItemNoUpdate(FuelGenerator.BATTERY);
+            player.closeContainer();
+            BlockPos track = chargeSite.south(3);
+            RailwayGameTests.straight(level, track, 0);
+            var shunter = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BATTERY_SHUNTER, track);
+            player.setPos(Vec3.atBottomCenterOf(track.east()));
+            shunter.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            var shunterMenu = (BatteryShunterMenu) player.containerMenu;
+            test.assertTrue(shunterMenu.getSlot(0).safeInsert(portable).isEmpty(), "The charged pack can be moved into a stranded BS1");
+            shunter.chargeReserve(level);
+            test.assertTrue(battery(shunter) == 1 && BatteryPack.slotEnergy(shunter.supplies, 0).getAmountAsInt() == 108
+                && charger.energy.getAmountAsInt() == 32, "The BS1 away from the generator takes its charge from the carried pack");
+            player.closeContainer();
+            shunter.discard();
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
         test.succeed();
     }
 
@@ -527,6 +573,116 @@ final class CatenaryPowerGameTest {
                 "Broken running rail interrupts the overhead span without consuming the bank's stored energy");
             test.succeed();
         });
+    }
+
+    static void batteryShunter(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = site(test, 237);
+        straightLine(level, root, 0, 14);
+        gantry(level, root);
+        gantry(level, root.south(14));
+        BlockPos track = root.south(7);
+        var bank = installBank(level, track.west(3), Direction.EAST);
+        bank.energy.set(1600);
+        var driver = test.makeMockServerPlayerInLevel();
+        driver.setGameMode(GameType.SURVIVAL);
+        driver.setPos(Vec3.atBottomCenterOf(track.east(2)));
+        driver.setYRot(0);
+        var kind = TrainVehicle.Kind.BATTERY_SHUNTER;
+        var kit = Trainmod.VEHICLE_ITEMS.get(kind).get();
+        driver.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(kit));
+        kit.useOn(new UseOnContext(driver, InteractionHand.MAIN_HAND, hit(track)));
+        var shunter = level.getEntitiesOfClass(TrainVehicle.class, new AABB(track).inflate(1.25), car -> car.kind == kind)
+            .stream().findFirst().orElseThrow();
+        test.assertTrue(driver.getMainHandItem().isEmpty(), "The battery shunter kit places the new rolling stock");
+
+        shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        test.assertTrue(driver.containerMenu instanceof BatteryShunterMenu menu && menu.percent() == 0
+            && !menu.getSlot(0).mayPlace(new ItemStack(Items.REDSTONE)) && driver.getVehicle() == null,
+            "Normal interaction shows the empty charge and a slot restricted to FE items");
+        shunter.updateDataBeforeSync();
+        test.assertTrue(shunter.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.BATTERY, 0))),
+            "An empty battery slot adds no portable pack gauge");
+        driver.closeContainer();
+        boardBatteryShunter(driver, shunter);
+        Vec3 seat = shunter.currentFrame(shunter.position()).world(VehicleModels.batteryShunterSeat());
+        test.assertTrue(shunter.getControllingPassenger() == driver
+            && shunter.getPassengerRidingPosition(driver).distanceToSqr(seat) < 1e-8,
+            "Sneak-use mounts the player at the visible seat and gives them the controls");
+
+        double start = shunter.getZ();
+        BlockPos charger = track.east();
+        test.onEachTick(() -> {
+            long tick = test.getTick();
+            byte input = tick < 10 || tick >= 41 && tick < 51 ? TrainControls.FORWARD : tick >= 51 ? TrainControls.REVERSE : 0;
+            shunter.receiveControls(driver, input);
+        });
+        test.runAtTickTime(10, () -> {
+            test.assertTrue(CatenaryPower.liveAt(level, shunter.cursor()) && shunter.getZ() == start && battery(shunter) == 0
+                && bank.energy.getAmountAsInt() == 1600, "An empty battery shunter neither moves nor charges under live wire");
+            level.setBlockAndUpdate(charger, Trainmod.FUEL_GENERATOR.get().defaultBlockState());
+            ((FuelGenerator.Machine) level.getBlockEntity(charger)).energy.set(5);
+        });
+        test.runAtTickTime(15, () -> {
+            test.assertTrue(shunter.getZ() == start && batteryRemainder(shunter) == 5,
+                "A parked shunter can store even a partial draw from the adjacent generator");
+            level.removeBlock(charger, false);
+            driver.stopRiding();
+            driver.setPos(Vec3.atBottomCenterOf(track.east(2)));
+            shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            var menu = (BatteryShunterMenu) driver.containerMenu;
+            var batteryPack = new ItemStack(Items.AMETHYST_SHARD, 2);
+            batteryPack.set(DataComponents.CUSTOM_NAME, RailwayGameTests.TEST_BATTERY);
+            batteryPack.set(DataComponents.REPAIR_COST, 440);
+            driver.getInventory().setItem(0, batteryPack);
+            test.assertTrue(menu.getSlot(0).mayPlace(batteryPack) && !menu.quickMoveStack(driver, menu.slots.size() - 9).isEmpty()
+                && shunter.supplies.getItem(0).getCount() == 1 && driver.getInventory().getItem(0).getCount() == 1,
+                "The battery slot accepts a Forge Energy item and shift-click inserts exactly one");
+        });
+        test.runAtTickTime(40, () -> {
+            var menu = (BatteryShunterMenu) driver.containerMenu;
+            int energy = battery(shunter) * VehicleFuel.BATTERY_FE_PER_TICK + batteryRemainder(shunter);
+            int pack = shunter.supplies.getItem(0).getOrDefault(DataComponents.REPAIR_COST, 0);
+            test.assertTrue(pack < 440 && pack + energy == 445 && menu.percent() > 0,
+                "The slot transfers energy at the pack's rate and the open panel shows the charge");
+            shunter.updateDataBeforeSync();
+            test.assertTrue(shunter.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.BATTERY, menu.percent()),
+                new FuelGauges.Gauge(FuelGauges.Supply.PACK, Math.max(1, pack / 10)))),
+                "The synchronized gauges show onboard charge and the installed pack separately");
+            var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            shunter.addAdditionalSaveData(save);
+            var restored = new TrainVehicle(Trainmod.VEHICLES.get(kind).get(), level, kind);
+            restored.readAdditionalSaveData(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
+            test.assertTrue(battery(restored) == battery(shunter) && batteryRemainder(restored) == batteryRemainder(shunter)
+                && restored.supplies.getItem(0).getOrDefault(DataComponents.REPAIR_COST, 0) == pack,
+                "A save preserves the installed battery and fractional onboard charge");
+            driver.closeContainer();
+            boardBatteryShunter(driver, shunter);
+        });
+        test.runAtTickTime(51, () -> test.assertTrue(shunter.getZ() > start + 0.5,
+            "The BS1 drives forward on stored charge"));
+        test.runAtTickTime(73, () -> {
+            int storedEnergy = battery(shunter) * VehicleFuel.BATTERY_FE_PER_TICK + batteryRemainder(shunter);
+            int packEnergy = shunter.supplies.getItem(0).getOrDefault(DataComponents.REPAIR_COST, 0);
+            int remaining = storedEnergy + packEnergy;
+            test.assertTrue(shunter.getZ() < start && remaining >= 375 && remaining < 414 && bank.energy.getAmountAsInt() == 1600,
+                "Reversing uses the BS1's lower battery draw while the overhead circuit stays untouched");
+            driver.stopRiding();
+            shunter.discard();
+            level.getServer().getPlayerList().remove(driver);
+            test.succeed();
+        });
+    }
+
+    private static void boardBatteryShunter(ServerPlayer driver, TrainVehicle shunter) {
+        driver.setShiftKeyDown(true);
+        shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+    }
+
+    private static int batteryRemainder(TrainVehicle vehicle) {
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, vehicle.level().registryAccess());
+        vehicle.addAdditionalSaveData(output);
+        return output.buildResult().getIntOr("BatteryRemainder", 0);
     }
 
     static void shunterDraws(GameTestHelper test) {

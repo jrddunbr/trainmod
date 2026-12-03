@@ -25,7 +25,7 @@ import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 
 @EventBusSubscriber(modid = Trainmod.ID)
 public final class CatenaryPower {
-    static final int DRAW = 20;
+    static final int DRAW = VehicleFuel.BATTERY_FE_PER_TICK;
     private static final double EPSILON = 1e-5;
     private static final Map<Level, Grid> GRIDS = new WeakHashMap<>();
 

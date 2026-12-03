@@ -82,10 +82,11 @@ final class FreightModels {
         }
     }
 
-    static float crateItemZ(FreightLoad load, int crate, int icon, int side) {
+    static int crateItemIndex(FreightLoad load, int crate) { return crate % load.crateItems().size(); }
+
+    static float crateItemZ(FreightLoad load, int crate) {
         float center = crateCenter(crate, load.crateCount());
-        float z = center - side * (icon - (load.crateItems().size() - 1) / 2f) * 2.85f;
-        return load.hasHoliday() ? z * SECTION_SCALE - SECTION_OFFSET : z;
+        return load.hasHoliday() ? center * SECTION_SCALE - SECTION_OFFSET : center;
     }
 
     static float crateItemWidth(FreightLoad load) {

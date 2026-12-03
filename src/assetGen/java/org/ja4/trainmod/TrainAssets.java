@@ -753,6 +753,12 @@ public final class TrainAssets {
     }
 
     private void tools() throws IOException {
+        generatedItem("battery_pack", toolPixels(List.of(
+            "................", "................", ".....hh..hh.....", ".....ss..ss.....",
+            "...oooooooooo...", "..oahhhhhhhbbo..", "..oassssassbbo..", "..oasssaassbbo..",
+            "..oassahassbbo..", "..oasshhasabbo..", "..oasahassabbo..", "..oassassssbbo..",
+            "..oabbbbbbbbbo..", "...oooooooooo...", "................", "................"),
+            Map.of('o', 0xff28323a, 'h', 0xffe6b276, 's', 0xff486575, 'a', 0xff7495a4, 'b', 0xff384c5a)));
         tool("track_builder", List.of("................", "..........dd....", ".........dssdd..", "........dshsd...",
             ".......dshsd....", "......dshsd.....", ".....dshsd......", "....dshsd.......",
             "...dshsd........", "..dshsd.........", ".dshsd..........", ".dsdd...........",
@@ -1105,6 +1111,8 @@ public final class TrainAssets {
         recipe("wide_steel_girder", 1, List.of(" T ", "G G"), Map.of("T", "trainmod:tie_bundle", "G", "trainmod:steel_girder"));
         recipe("fuel_generator", 1, List.of("IRI", "CFC", "III"),
             Map.of("I", "iron_ingot", "R", "redstone", "C", "copper_ingot", "F", "furnace"));
+        recipe("battery_pack", 1, List.of("ICI", "CRC", "ICI"),
+            Map.of("I", "iron_ingot", "C", "copper_ingot", "R", "redstone_block"));
         recipe("transformer_bank", 1, List.of("ICI", "CRC", "SSS"),
             Map.of("I", "iron_block", "C", "copper_ingot", "R", "redstone_block", "S", "smooth_stone"));
         recipe("transmission_extension", 1, List.of("CIC", " I ", " I "),
@@ -1119,6 +1127,8 @@ public final class TrainAssets {
         recipe("tender", 1, List.of("CWC", "IFI"), Map.of("C", "chest", "W", "cauldron", "I", "iron_ingot", "F", "trainmod:flatcar"));
         recipe("electric_shunter", 1, List.of(" C ", "IRI", "MMM"),
             Map.of("C", "copper_ingot", "I", "iron_ingot", "R", "redstone_block", "M", "minecart"));
+        recipe("battery_shunter", 1, List.of(" P ", "CRC", "IMI"),
+            Map.of("P", "spruce_slab", "C", "copper_ingot", "R", "redstone_block", "I", "iron_ingot", "M", "minecart"));
         recipe("locomotive", 1, List.of(" F ", "IBI", "MMM"), Map.of("F", "furnace", "I", "iron_ingot", "B", "iron_block", "M", "minecart"));
         recipe("flatcar", 1, List.of("PPP", "IMI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "M", "minecart"));
         recipe("long_flatcar", 1, List.of("PPP", "IFI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "F", "trainmod:flatcar"));

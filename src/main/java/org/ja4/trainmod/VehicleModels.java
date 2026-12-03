@@ -25,6 +25,9 @@ final class VehicleModels {
     private static final float TRUCK_CENTER = 9.5f;
     private static final float TRUCK_AXLE_OFFSET = 3;
     private static final float TRUCK_WHEEL_LENGTH = 5;
+    private static final float BATTERY_SHUNTER_AXLE = 9;
+    private static final float BATTERY_SHUNTER_SEAT_Z = -6.25f;
+    private static final float BATTERY_SHUNTER_SEAT_TOP = 10.25f;
     static final float DECK_TOP = 7;
     static final float DECK_HEIGHT = (DECK_TOP + 0.02f) / 16;
     static final float COACH_SEAT_TOP = 11.75f;
@@ -264,8 +267,9 @@ final class VehicleModels {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
-                || kind == TrainVehicle.Kind.OPEN_PASSENGER_CAR,
-            kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE);
+                || kind == TrainVehicle.Kind.OPEN_PASSENGER_CAR || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
+            kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
+                && kind != TrainVehicle.Kind.BATTERY_SHUNTER);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
             case FLATCAR, LONG_FLATCAR -> model.flatDeck(FREIGHT_RED);
@@ -276,6 +280,7 @@ final class VehicleModels {
             case STEAM_LOCOMOTIVE -> model.steam();
             case TENDER -> model.tender();
             case ELECTRIC_SHUNTER -> model.shunter();
+            case BATTERY_SHUNTER -> model.batteryShunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
             case CATENARY_CAR -> model.catenaryCar();
             case OPEN_PASSENGER_CAR -> model.openPassengerCar();
@@ -288,6 +293,7 @@ final class VehicleModels {
         double axle = switch (kind) {
             case STEAM_LOCOMOTIVE -> -13;
             case TUNNEL_BORE -> -15;
+            case BATTERY_SHUNTER -> -BATTERY_SHUNTER_AXLE;
             default -> -(TRUCK_CENTER + TRUCK_AXLE_OFFSET);
         };
         return axle * kind.length / 40;
@@ -298,6 +304,7 @@ final class VehicleModels {
         double axle = switch (kind) {
             case STEAM_LOCOMOTIVE -> 14;
             case TUNNEL_BORE -> 13.5;
+            case BATTERY_SHUNTER -> BATTERY_SHUNTER_AXLE;
             default -> TRUCK_CENTER + TRUCK_AXLE_OFFSET;
         };
         return axle * kind.length / 40;
@@ -305,6 +312,10 @@ final class VehicleModels {
 
     static double boreInnerRearAxle() {
         return -10 * TrainVehicle.Kind.TUNNEL_BORE.length / 40;
+    }
+
+    static Vec3 batteryShunterSeat() {
+        return new Vec3(0, BATTERY_SHUNTER_SEAT_TOP / 16, BATTERY_SHUNTER_SEAT_Z * TrainVehicle.Kind.BATTERY_SHUNTER.length / 40);
     }
 
     private List<Box> scaled(TrainVehicle.Kind kind) {
@@ -489,6 +500,43 @@ final class VehicleModels {
         box(STEEL, -4, 9, -3, 8, 1.8f, 5);
         box(WHEEL, -8, 17.5f, 8, 16, 1.15f, 6.5f);
         box(WHEEL, -8, 15.4f, -14.5f, 16, 1.15f, 6.5f);
+    }
+
+    private void batteryShunter() {
+        int blue = 0x375f82;
+        int lid = 0x29445a;
+        box(STEEL, -10.75f, 2, -13.2f, 21.5f, 3.5f, 26.4f);
+        for (int side : new int[]{-1, 1}) {
+            float wheelX = side < 0 ? -12.35f : 7.9f;
+            float frameX = side < 0 ? -13f : 11.75f;
+            box(WHEEL, frameX, 2.3f, -13.3f, 1.25f, 2.5f, 26.6f);
+            for (float axle : new float[]{-BATTERY_SHUNTER_AXLE, BATTERY_SHUNTER_AXLE}) {
+                box(STEEL, wheelX, 0, axle - 2.35f, 4.45f, 4.4f, 4.7f);
+                box(STEEL, wheelX, 0.7f, axle - 3.45f, 4.45f, 3, 6.9f);
+                box(0x666b70, side < 0 ? -13.45f : 12.2f, 2.25f, axle - 1.65f, 1.25f, 1.85f, 3.3f);
+            }
+        }
+        var sill = box(blue, -15.55f, 5.15f, -18, 31.1f, 3.1f, 36);
+        carLettering(sill, sill.z(), sill.z() + sill.length(), Legend.SIDE_NUMBER, false);
+        for (int end : new int[]{-1, 1}) {
+            float z = end < 0 ? -18.8f : 18;
+            box(GOLD, -14.75f, 5.15f, z, 29.5f, 2.15f, 0.8f);
+            for (int side : new int[]{-1, 1}) {
+                box(WHEEL, side < 0 ? -14.7f : 10.3f, 4.25f, end < 0 ? -18.6f : 15.2f, 4.4f, 0.8f, 3.4f);
+            }
+        }
+
+        box(blue, -11.8f, 8.25f, 4.8f, 23.6f, 2.55f, 11.7f);
+        box(lid, -12.3f, 10.8f, 4.4f, 24.6f, 0.6f, 12.5f);
+        box(GOLD, -0.9f, 9.0f, 16.5f, 1.8f, 1.1f, 0.45f);
+        box(STEEL, -3.65f, 8.25f, BATTERY_SHUNTER_SEAT_Z - 2.35f, 7.3f, 1.05f, 4.7f);
+        box(WHEEL, -4.45f, 9.3f, BATTERY_SHUNTER_SEAT_Z - 3.3f, 8.9f, BATTERY_SHUNTER_SEAT_TOP - 9.3f, 6.6f);
+        box(WHEEL, -4.45f, BATTERY_SHUNTER_SEAT_TOP, BATTERY_SHUNTER_SEAT_Z - 3.3f, 8.9f, 3.15f, 1.05f);
+        box(blue, -4, 8.25f, 1.5f, 8, 3.1f, 2.9f);
+        box(STEEL, -4.4f, 11.35f, 1.1f, 8.8f, 0.45f, 3.7f);
+        box(0xbfc6c8, 1.75f, 11.8f, 2.0f, 0.65f, 1.05f, 0.65f);
+        box(0xa64a36, 1.55f, 12.85f, 1.8f, 1.05f, 0.55f, 1.05f);
+        box(LETTERS, -2.75f, 11.8f, 2.15f, 1.65f, 0.12f, 1.0f);
     }
 
     private void flatDeck(int paint) {
