@@ -16,7 +16,10 @@ final class TrackEnds {
     private static final double MATCH_DISTANCE_SQR = 0.0001;
     private static final Map<TrackGeometry.Shape, Map<BlockPos, List<Section>>> SECTIONS = new ConcurrentHashMap<>();
 
-    enum Connection { OPEN, RAIL, BRIDGE }
+    static final int START = 1;
+    static final int END = 2;
+
+    enum Connection { OPEN, RAIL, BARE, BRIDGE }
 
     record Port(Vec3 center, Vec3 outward) {
         BlockPos landing() { return BlockPos.containing(center.add(outward.scale(PROBE)).add(0, 0.1, 0)); }
@@ -70,6 +73,14 @@ final class TrackEnds {
         return ports(shape, cell).stream().map(port -> new Port(origin.add(port.center), port.outward)).toList();
     }
 
+    static int bridgeConnections(BlockGetter level, BlockPos root, TrackGeometry.Path path) {
+        Vec3 origin = Vec3.atBottomCenterOf(root);
+        var start = new Port(origin.add(path.endpoint(false)), horizontal(path.tangent(0)).scale(-1));
+        var end = new Port(origin.add(path.endpoint(true)), horizontal(path.tangent(path.length)));
+        return (connection(level, root, start) == Connection.BRIDGE ? START : 0)
+            | (connection(level, root, end) == Connection.BRIDGE ? END : 0);
+    }
+
     static Connection connection(BlockGetter level, BlockPos root, Port port) {
         BlockPos landing = port.landing();
         for (int dy = 0; dy >= -1; dy--) {
@@ -83,7 +94,10 @@ final class TrackEnds {
                 if (other.equals(root)) continue;
                 for (var path : shape.routes()) {
                     if (joins(path, Vec3.atBottomCenterOf(other), port)) {
-                        return TrackBlock.ballasted(state) ? Connection.RAIL : Connection.BRIDGE;
+                        if (track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT && !TrackBlock.broken(state)) {
+                            return Connection.BRIDGE;
+                        }
+                        return TrackBlock.ballasted(state) ? Connection.RAIL : Connection.BARE;
                     }
                 }
             } else if (BaseRailBlock.isRail(state)) {

@@ -106,6 +106,7 @@ final class RailwayGameTests {
         new Case("regulator_walls", RailwayAdditionsGameTest::regulatorWalls),
         new Case("regulator_rechecks_slopes", RailwayAdditionsGameTest::regulatorRechecksSlopes),
         new Case("regulator_grade", RailwayAdditionsGameTest::regulatorGrade),
+        new Case("regulator_diagonal_and_curve", RailwayAdditionsGameTest::regulatorDiagonalAndCurve),
         new Case("bore_tickets", RailwayAdditionsGameTest::boreTickets),
         new Case("bridges_and_cabin", RailwayAdditionsGameTest::bridgesAndCabin),
         new Case("passenger_station", PassengerStationGameTest::run),
@@ -375,6 +376,28 @@ final class RailwayGameTests {
                 "A bridge connection keeps the rail open at the joint and tapers the ballast onto the deck");
             test.assertTrue(TrackWork.ballast(level, player, bridge.below(), 8, TrainVehicle.BallastMode.NARROW, List.of()) == 0,
                 "The ballast car leaves bridge track unballasted");
+
+            var bridgeKind = TrackGeometry.Kind.BRIDGE_STRAIGHT;
+            var bridgePath = bridgeKind.shape(0, true).routes().getFirst();
+            test.assertTrue(TrackEnds.bridgeConnections(level, bridge, bridgePath) == 0,
+                "Regular track does not continue the bridge guard rails");
+            piece(level, bridge.south(), bridgeKind, 0, true);
+            piece(level, bridge.south(2), TrackGeometry.Kind.UNBALLASTED_STRAIGHT, 0, true);
+            test.assertTrue(TrackEnds.bridgeConnections(level, bridge, bridgePath) == TrackEnds.END
+                && TrackEnds.bridgeConnections(level, bridge.south(), bridgePath) == TrackEnds.START,
+                "Guard rails open toward the neighboring bridge and taper toward bare or finished track");
+
+            BlockPos diagonal = bridge.above(6);
+            BlockPos corner = diagonal.south().east();
+            piece(level, diagonal, bridgeKind, 14, true);
+            piece(level, corner, bridgeKind, 14, true);
+            var diagonalPath = bridgeKind.shape(14, true).routes().getFirst();
+            test.assertTrue(TrackEnds.bridgeConnections(level, diagonal, diagonalPath) == TrackEnds.END
+                && TrackEnds.bridgeConnections(level, corner, diagonalPath) == TrackEnds.START,
+                "Diagonal bridge guard rails meet through the shared corner");
+            level.removeBlock(corner, false);
+            test.assertTrue(TrackEnds.bridgeConnections(level, diagonal, diagonalPath) == 0,
+                "Removing a diagonal neighbor closes both ends of the remaining guard rails");
         } finally {
             level.getServer().getPlayerList().remove(player);
         }

@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
@@ -20,6 +21,39 @@ public final class TrackGeometryTest {
             "The raised shoulders use one plane on each side and end at the same footprint");
         expect(raised[1].across() == -0.5 && raised[2].across() == 0.5
             && raised[1].height() == raised[2].height(), "The raised crest covers the full width of the core");
+    }
+
+    @Test
+    void bridgeGuardsOpenTowardTheNextBridgeAndCloseAtExposedEnds() {
+        for (int rotation : TrackGeometry.Kind.BRIDGE_STRAIGHT.rotations()) {
+            var shape = TrackGeometry.Kind.BRIDGE_STRAIGHT.shape(rotation, true);
+            var path = shape.routes().getFirst();
+            for (int connections = 0; connections <= (TrackEnds.START | TrackEnds.END); connections++) {
+                var points = new ArrayList<Vec3>();
+                RailMesh.bridgeGuardRails(shape, connections, (cell, surface, a, b, c, d) -> {
+                    for (var vertex : List.of(a, b, c, d)) points.add(vertex.point());
+                });
+                Vec3 axis = path.tangent(0);
+                for (boolean end : new boolean[]{false, true}) {
+                    Vec3 port = path.endpoint(end);
+                    Vec3 inward = end ? axis.scale(-1) : axis;
+                    double nearest = points.stream().mapToDouble(point -> point.subtract(port).dot(inward)).min().orElseThrow();
+                    var extreme = points.stream().filter(point -> Math.abs(point.subtract(port).dot(inward) - nearest) < 1e-6).toList();
+                    boolean connected = (connections & (end ? TrackEnds.END : TrackEnds.START)) != 0;
+                    expect(connected ? Math.abs(nearest) < 1e-6 : nearest > 0,
+                        "Only connected guard rails reach the block joint");
+                    Vec3 across = SwitchLayout.lateral(axis);
+                    double low = extreme.stream().mapToDouble(point -> point.subtract(port).dot(across)).min().orElseThrow();
+                    double high = extreme.stream().mapToDouble(point -> point.subtract(port).dot(across)).max().orElseThrow();
+                    expect(connected ? low < -0.14 && high > 0.14 : high - low < 1e-6,
+                        "The two rails run apart at a connection and meet at an exposed end");
+                }
+                Vec3 across = SwitchLayout.lateral(axis);
+                expect(points.stream().anyMatch(point -> point.dot(across) > 0.14)
+                    && points.stream().anyMatch(point -> point.dot(across) < -0.14),
+                    "Even a single bridge segment has two guard rails opening at the center");
+            }
+        }
     }
 
     @Test

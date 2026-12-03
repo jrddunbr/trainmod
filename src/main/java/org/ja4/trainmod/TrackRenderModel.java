@@ -43,7 +43,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
     private final Material.Baked steel;
     private final int flags;
 
-    private enum Part { RAILS, TIES, BALLAST, JOINED_BALLAST }
+    private enum Part { RAILS, BRIDGE_GUARDS, TIES, BALLAST, JOINED_BALLAST }
 
     private record Layout(TrackGeometry.Kind kind, TrackGeometry.Shape shape) {
         // TrackGeometry supplies interned shapes. Cache lookups can skip hashing their routes and cells.
@@ -102,6 +102,10 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         BentTrackModel.deformParts(state, parts, first, false);
         first = parts.size();
         add(parts, new GeometryKey(layout, bank, Part.RAILS, BlockPos.ZERO, 0), cell);
+        if (kind == TrackGeometry.Kind.BRIDGE_STRAIGHT) {
+            int connections = TrackEnds.bridgeConnections(level, root, route);
+            add(parts, new GeometryKey(layout, bank, Part.BRIDGE_GUARDS, BlockPos.ZERO, connections), cell);
+        }
         BentTrackModel.deformParts(state, parts, first, true);
         if (TrackBlock.ballasted(state)) {
             first = parts.size();
@@ -129,6 +133,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         var target = new MeshOutput(quadsByCell);
         switch (key.part()) {
             case RAILS -> RailMesh.fixed(kind, shape, key.bank(), ties(layout).all(), target);
+            case BRIDGE_GUARDS -> RailMesh.bridgeGuardRails(shape, key.pattern(), target);
             case TIES -> RailMesh.woodTies(kind, shape, ties(layout).cells().getOrDefault(key.cell(), List.of()),
                 key.bank(), key.pattern(), target);
             case BALLAST, JOINED_BALLAST -> RailMesh.roadbed(kind, shape, key.part() == Part.JOINED_BALLAST, key.bank(), target);

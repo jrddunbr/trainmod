@@ -15,6 +15,8 @@ final class RailMesh {
     static final double TIE_HALF_WIDTH = 0.064;
     private static final double POINT_END = 2.60;
     private static final double GAUGE = CurveBanking.GAUGE / 2;
+    private static final double BRIDGE_GUARD_OFFSET = 0.155;
+    private static final double BRIDGE_GUARD_TIP_INSET = 0.065;
     private static final DoubleBinaryOperator FLAT = (distance, lateral) -> 0;
     private static final DoubleUnaryOperator SAME_HEIGHT = distance -> 0;
     private static final RailProfile.Section[] RAIL = RailProfile.SECTIONS;
@@ -286,6 +288,33 @@ final class RailMesh {
     private static void stockRail(TrackGeometry.Shape shape, TrackGeometry.Path path, QuadSink sink,
                                   double start, double end, double side, DoubleBinaryOperator bank) {
         sweep(shape, path, sink, start, end, distance -> side, distance -> 1, Surface.STEEL, bank, 0);
+    }
+
+    static void bridgeGuardRails(TrackGeometry.Shape shape, int connections, QuadSink sink) {
+        var path = shape.routes().getFirst();
+        boolean joinsStart = (connections & TrackEnds.START) != 0;
+        boolean joinsEnd = (connections & TrackEnds.END) != 0;
+        double start = joinsStart ? 0 : BRIDGE_GUARD_TIP_INSET;
+        double end = joinsEnd ? path.length : path.length - BRIDGE_GUARD_TIP_INSET;
+        if (!joinsStart && !joinsEnd) {
+            double middle = path.length / 2;
+            guardPair(shape, path, sink, start, middle, 0, BRIDGE_GUARD_OFFSET);
+            guardPair(shape, path, sink, middle, end, BRIDGE_GUARD_OFFSET, 0);
+        } else {
+            guardPair(shape, path, sink, start, end, joinsStart ? BRIDGE_GUARD_OFFSET : 0,
+                joinsEnd ? BRIDGE_GUARD_OFFSET : 0);
+        }
+    }
+
+    private static void guardPair(TrackGeometry.Shape shape, TrackGeometry.Path path, QuadSink sink,
+                                  double start, double end, double startOffset, double endOffset) {
+        DoubleUnaryOperator offset = distance -> startOffset + (endOffset - startOffset) * (distance - start) / (end - start);
+        // Narrow the profile where the two rails meet to avoid overlapping faces at the point.
+        DoubleUnaryOperator width = distance -> 0.72 * Math.min(1, offset.applyAsDouble(distance) / 0.04);
+        for (int side : new int[]{-1, 1}) {
+            sweep(shape, path, sink, start, end, distance -> side * offset.applyAsDouble(distance), width,
+                Surface.STEEL, FLAT, -0.006);
+        }
     }
 
     /** The covered foundation is rendered with the rail so both shoulders follow the same path. */

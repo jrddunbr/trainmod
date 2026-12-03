@@ -1098,6 +1098,48 @@ final class RailwayAdditionsGameTest {
         test.succeed();
     }
 
+    static void regulatorDiagonalAndCurve(GameTestHelper test) {
+        var level = test.getLevel();
+        var driver = test.makeMockServerPlayerInLevel();
+        var ballast = Trainmod.BALLAST.get();
+        int portion = TrackWork.BALLAST_PORTIONS;
+        var wide = TrainVehicle.BallastMode.WIDE;
+        List<SimpleContainer> cargo = List.of(new SimpleContainer(27));
+        try {
+            BlockPos diagonal = isolatedTrack(test, 144).south(4);
+            BlockPos next = diagonal.south().east();
+            RailwayGameTests.straight(level, diagonal, 14);
+            RailwayGameTests.straight(level, next, 14);
+            for (BlockPos shoulder : List.of(diagonal.east().below(), diagonal.south().below())) {
+                level.setBlockAndUpdate(shoulder.below(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(shoulder, Blocks.DIRT.defaultBlockState());
+            }
+            TrackWork.ballast(level, driver, diagonal.below(), 8 * portion, wide, cargo);
+            TrackWork.ballast(level, driver, next.below(), 8 * portion, wide, cargo);
+            test.assertTrue(level.getBlockState(diagonal.east().below()).is(ballast)
+                && level.getBlockState(diagonal.south().below()).is(ballast),
+                "Wide mode fills the two face-adjacent crest blocks between diagonal sections");
+
+            BlockPos curve = diagonal.above(12);
+            var kind = TrackGeometry.Kind.CURVE_SMALL;
+            RailwayGameTests.piece(level, curve, kind, 0, true);
+            BlockPos pivot = curve.south(2).below();
+            var shoulders = List.of(pivot.west(), pivot.west().south());
+            for (BlockPos shoulder : shoulders) {
+                level.setBlockAndUpdate(shoulder.below(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(shoulder, Blocks.DIRT.defaultBlockState());
+            }
+            test.assertTrue(TrackWork.ballast(level, driver, pivot, 3 * portion, wide, cargo) == 3 * portion
+                && shoulders.stream().allMatch(shoulder -> level.getBlockState(shoulder).is(ballast)),
+                "A turning segment fills the outside corner of both of its cross sections within one material budget");
+            test.assertTrue(TrackWork.ballast(level, driver, pivot, 3 * portion, wide, cargo) == 0,
+                "Returning to a completed corner does not spend more ballast");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
     static void trackWear(GameTestHelper test) {
         var level = test.getLevel();
         var driver = test.makeMockServerPlayerInLevel();

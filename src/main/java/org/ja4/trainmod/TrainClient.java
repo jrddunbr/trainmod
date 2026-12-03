@@ -122,11 +122,13 @@ public final class TrainClient {
                 SectionPos.blockToSectionCoord(pos.getX() + 16), SectionPos.blockToSectionCoord(pos.getY() + 1),
                 SectionPos.blockToSectionCoord(pos.getZ() + 16));
         }
-        boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get());
-        if (!ballast && BallastSurface.covered(oldState) == BallastSurface.covered(newState)
-            && TrackBlock.broken(oldState) == TrackBlock.broken(newState)) return;
-        // A ballast gap can straddle a section boundary even when neither block is on the boundary.
-        int radius = BallastProfile.SEARCH_DISTANCE;
+        boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
+            || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
+            || TrackBlock.broken(oldState) != TrackBlock.broken(newState);
+        var bridgeRail = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get();
+        if (!ballast && !oldState.is(bridgeRail) && !newState.is(bridgeRail)) return;
+        // Diagonal bridge joints and ballast can straddle a chunk section boundary.
+        int radius = ballast ? BallastProfile.SEARCH_DISTANCE : 1;
         extractor.setSectionRangeDirty(SectionPos.blockToSectionCoord(pos.getX() - radius),
             SectionPos.blockToSectionCoord(pos.getY() - 2), SectionPos.blockToSectionCoord(pos.getZ() - radius),
             SectionPos.blockToSectionCoord(pos.getX() + radius), SectionPos.blockToSectionCoord(pos.getY() + 1),

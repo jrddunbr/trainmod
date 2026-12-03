@@ -249,8 +249,8 @@ final class TrackWork {
         BlockState state = level.getBlockState(above);
         if (portions == 0 || !(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
             || track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
-        RailNetwork.Rail rail = RailNetwork.railAt(level, above);
-        if (rail == null) return 0;
+        var rails = RailNetwork.physicalRailsAt(level, above);
+        if (rails.isEmpty()) return 0;
         int used = 0;
         if (TrackBlock.unballasted(state)) {
             if (!level.mayInteract(driver, above)) return 0;
@@ -263,12 +263,30 @@ final class TrackWork {
         }
         int blocks = (portions - used) / BALLAST_PORTIONS;
         if (mode == TrainVehicle.BallastMode.TRACK_ONLY || blocks == 0) return used;
-        Vec3 tangent = rail.path().tangent(rail.project(TrackGeometry.origin(above)));
-        int heading = RailwayBlocks.Ballast.heading((float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z)));
-        BlockState ballast = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, heading);
         int crestWidth = mode == TrainVehicle.BallastMode.WIDE ? 1 : 0;
-        return used + BALLAST_PORTIONS * ballastRoadbed(level, driver, below, ballast, tangent, crestWidth, blocks, cargo,
-            blockedByLeaves);
+        var shape = track.shape(state);
+        BlockPos cell = above.subtract(rails.getFirst().root());
+        int placed = 0;
+        for (int heading : ballastHeadings(shape, cell)) {
+            placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo, blockedByLeaves);
+            if (placed == blocks) break;
+        }
+        return used + BALLAST_PORTIONS * placed;
+    }
+
+    private static Set<Integer> ballastHeadings(TrackGeometry.Shape shape, BlockPos cell) {
+        Set<Integer> headings = new LinkedHashSet<>();
+        for (var section : TrackEnds.sections(shape, cell)) {
+            var path = shape.routes().get(section.route());
+            // Use both sides of a turn when it changes direction inside this block.
+            double inset = Math.min(1e-5, (section.end() - section.start()) / 2);
+            for (double at : new double[]{section.start() + inset, section.end() - inset}) {
+                Vec3 tangent = path.tangent(at);
+                int heading = RailwayBlocks.Ballast.heading((float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z)));
+                headings.add(heading & 7);
+            }
+        }
+        return headings;
     }
 
     static void playBallastSound(ServerLevel level, ServerPlayer actor, BlockPos pos) {
@@ -346,15 +364,16 @@ final class TrackWork {
             || state.is(Blocks.COBBLESTONE) || state.is(Blocks.COBBLED_DEEPSLATE);
     }
 
-    private static int ballastRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, BlockState material,
-                                      Vec3 tangent, int crestWidth, int limit, List<SimpleContainer> cargo,
+    private static int ballastRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, int rotation,
+                                      int crestWidth, int limit, List<SimpleContainer> cargo,
                                       Consumer<BlockPos> blockedByLeaves) {
+        var material = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, rotation);
         if (level.getBlockState(center).is(BlockTags.LEAVES)) blockedByLeaves.accept(center);
         int placed = replaceRoadbed(level, actor, center, material, cargo) ? 1 : 0;
         if (placed == limit || !level.getBlockState(center).is(Trainmod.BALLAST.get()) || !level.mayInteract(actor, center)) {
             return placed;
         }
-        Vec3 heading = tangent.multiply(1, 0, 1).normalize();
+        Vec3 heading = Vec3.directionFromRotation(0, rotation * 22.5f);
         int dx = (int) Math.round(-heading.z);
         int dz = (int) Math.round(heading.x);
         boolean diagonal = dx != 0 && dz != 0;
@@ -405,7 +424,7 @@ final class TrackWork {
                     if (!open && !state.is(Trainmod.BALLAST.get())
                         && (!ballastSoil(state) || !ballastOpen(level, abovePos, above)
                             || !level.isLoaded(outward) || retainingWall(level, pos, outward))) break;
-                    if (step == edge && !state.is(Trainmod.BALLAST.get())) {
+                    if (!state.is(Trainmod.BALLAST.get())) {
                         if (placed < limit && replaceRoadbed(level, actor, pos, material, cargo)) placed++;
                         else if (open) pending.add(pos);
                         else break;
