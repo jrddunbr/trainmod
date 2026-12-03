@@ -13,7 +13,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 final class BoreDrive {
     static final double RETRACTED_TIRE_CLEARANCE = 0.1875;
-    private static final double TIRE_SPACING = 0.60;
+    private static final double TIRE_OFFSET = VehicleModels.BORE_TIRE_X * TrainVehicle.Kind.TUNNEL_BORE.width / 32.0;
     private static final double MAX_DROP = 1.0;
 
     private BoreDrive() {}
@@ -43,7 +43,7 @@ final class BoreDrive {
         if (RailNetwork.advance(level, center, front) != null) return 0;
         Vec3 forward = center.tangent().multiply(1, 0, 1).normalize();
         Vec3 axle = center.point().add(forward.scale(front));
-        Vec3 offset = SwitchLayout.lateral(forward).scale(TIRE_SPACING);
+        Vec3 offset = SwitchLayout.lateral(forward).scale(TIRE_OFFSET);
         double left = groundDistance(level, axle.add(offset));
         double right = groundDistance(level, axle.subtract(offset));
         return Math.max(0, Math.max(left, right)) + RETRACTED_TIRE_CLEARANCE;

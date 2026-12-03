@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -29,6 +30,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -93,6 +95,20 @@ final class TreecuttersCrew {
         if (job != null) workAtTree(level, car, actor, now);
         else if (pickup != null) pickUp(level, car, now);
         else returnToCar(car, now);
+        worker.setWorkStatus(workStatus(level, car));
+    }
+
+    private Component workStatus(ServerLevel level, TrainVehicle car) {
+        if (job != null) {
+            var target = level.getBlockState(job.pos).getBlock().getName();
+            return Component.translatable(job.ballastLeaf ? "message.trainmod.treecutter_clearing_leaves"
+                : "message.trainmod.treecutter_cutting", target);
+        }
+        if (pickup != null) {
+            return Component.translatable("message.trainmod.treecutter_collecting", pickup.getItem().getHoverName());
+        }
+        return Component.translatable(worker.getVehicle() == car ? "message.trainmod.treecutter_aboard"
+            : "message.trainmod.treecutter_returning");
     }
 
     private boolean outOfRange(TrainVehicle car) {
@@ -120,10 +136,14 @@ final class TreecuttersCrew {
     private ItemEntity findPickup(ServerLevel level, TrainVehicle car) {
         var cargo = car.connectedGondolaCargo(level);
         if (cargo.isEmpty()) return null;
+        Vec3 from = worker.position().add(0, 0.5, 0);
         return homeTrain.stream().flatMap(stock -> level.getEntitiesOfClass(ItemEntity.class, stock.getBoundingBox().inflate(CUT_RADIUS),
             item -> item.onGround() && !item.hasPickUpDelay() && !pickupRetryAfter.containsKey(item.getUUID())
                 && stock.distanceToSqr(item) <= CUT_RADIUS * CUT_RADIUS && canCollect(cargo, item.getItem())).stream())
-            .min(Comparator.comparingDouble(worker::distanceToSqr)).orElse(null);
+            .distinct().min(Comparator.<ItemEntity, Boolean>comparing(item -> {
+                Vec3 to = item.position().add(0, 0.5, 0);
+                return homeTrain.stream().anyMatch(stock -> stock.getBoundingBox().clip(from, to).isPresent());
+            }).thenComparingDouble(worker::distanceToSqr)).orElse(null);
     }
 
     private static boolean canCollect(List<SimpleContainer> cargo, ItemStack stack) {
@@ -139,9 +159,12 @@ final class TreecuttersCrew {
             return;
         }
         Vec3 itemPos = pickup.position().add(0, pickup.getBbHeight() / 2, 0);
+        Vec3 eyes = worker.getEyePosition();
         if (pickup.onGround() && !pickup.hasPickUpDelay() && worker.distanceToSqr(pickup) <= 2 * 2
-            && level.clip(new ClipContext(worker.getEyePosition(), itemPos, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, worker)).getType() == HitResult.Type.MISS) {
+            && level.clip(new ClipContext(eyes, itemPos, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, worker)).getType() == HitResult.Type.MISS
+            && level.getEntitiesOfClass(TrainVehicle.class, new AABB(eyes, itemPos).inflate(1e-6),
+                stock -> stock.isAlive() && stock.getBoundingBox().clip(eyes, itemPos).isPresent()).isEmpty()) {
             var inventory = new WorkCargo();
             ItemStack remaining = inventory.insert(cargo, pickup.getItem());
             int count = pickup.getItem().getCount() - remaining.getCount();
@@ -452,7 +475,7 @@ final class TreecuttersCrew {
             worker.getNavigation().stop();
             worker.startRiding(car, true, true);
         } else if ((now - walkStarted) % 10 == 0) {
-            worker.getNavigation().moveTo(car, 0.85);
+            worker.getNavigation().moveTo(car, 1, 0.85);
         }
     }
 

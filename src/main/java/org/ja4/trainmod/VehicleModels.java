@@ -17,11 +17,18 @@ final class VehicleModels {
     static final float COUPLER_TOP = COUPLER_BOTTOM + COUPLER_HEIGHT;
     static final float COUPLER_INNER_END = 18;
     static final float OPEN_DOOR_SHIFT = 11.9f;
+    static final float BORE_TIRE_X = 12.8f;
+    static final double BORE_OPERATOR_Z = -1.32;
+    static final float BORE_OPERATOR_Y = 14.2f / 16;
+    static final double BORE_BELT_START = -0.98;
+    static final double BORE_BELT_RUN = 1.80;
     private static final float TRUCK_CENTER = 9.5f;
     private static final float TRUCK_AXLE_OFFSET = 3;
     private static final float TRUCK_WHEEL_LENGTH = 5;
-    private static final float DECK_TOP = 7;
+    static final float DECK_TOP = 7;
     static final float DECK_HEIGHT = (DECK_TOP + 0.02f) / 16;
+    static final float COACH_SEAT_TOP = 11.75f;
+    static final float PASSENGER_SEAT_OFFSET = 0.28f;
     static final double CRAFTING_TABLE_SIZE = 0.5;
     static final Vec3 CRAFTING_TABLE_CORNER = new Vec3(-CRAFTING_TABLE_SIZE / 2, DECK_HEIGHT, -0.82);
     static final float GONDOLA_FLOOR_HALF_WIDTH = 13.75f;
@@ -227,14 +234,18 @@ final class VehicleModels {
     }
 
     static List<Box> withBrakeMount(TrainVehicle.Kind kind) {
+        if (kind == TrainVehicle.Kind.MODEL_60) return Model60.BODY;
         VehicleModels model = body(kind);
         if (!kind.powered) model.brakeMount(kind.brakeWheelHeight());
         return model.scaled(kind);
     }
 
-    static List<Box> bodyBoxes(TrainVehicle.Kind kind) { return body(kind).scaled(kind); }
+    static List<Box> bodyBoxes(TrainVehicle.Kind kind) {
+        return kind == TrainVehicle.Kind.MODEL_60 ? Model60.BODY : body(kind).scaled(kind);
+    }
 
     static List<LetteringSurface> letteringSurfaces(TrainVehicle.Kind kind) {
+        if (kind == TrainVehicle.Kind.MODEL_60) return Model60.LETTERING;
         return body(kind).lettering.stream().map(surface -> surface.scaled(kind)).toList();
     }
 
@@ -252,7 +263,8 @@ final class VehicleModels {
     private static VehicleModels body(TrainVehicle.Kind kind) {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
-                || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR,
+                || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
+                || kind == TrainVehicle.Kind.OPEN_PASSENGER_CAR,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
@@ -266,11 +278,13 @@ final class VehicleModels {
             case ELECTRIC_SHUNTER -> model.shunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
             case CATENARY_CAR -> model.catenaryCar();
+            case OPEN_PASSENGER_CAR -> model.openPassengerCar();
         }
         return model;
     }
 
     static double rearAxle(TrainVehicle.Kind kind) {
+        if (kind == TrainVehicle.Kind.MODEL_60) return Model60.longitudinal(Model60.AXLE_Z.getFirst());
         double axle = switch (kind) {
             case STEAM_LOCOMOTIVE -> -13;
             case TUNNEL_BORE -> -15;
@@ -280,6 +294,7 @@ final class VehicleModels {
     }
 
     static double frontAxle(TrainVehicle.Kind kind) {
+        if (kind == TrainVehicle.Kind.MODEL_60) return Model60.longitudinal(Model60.AXLE_Z.getLast());
         double axle = switch (kind) {
             case STEAM_LOCOMOTIVE -> 14;
             case TUNNEL_BORE -> 13.5;
@@ -528,6 +543,28 @@ final class VehicleModels {
         box(0x45544b, -12, 38.5f, -17, 24, 0.7f, 34);
     }
 
+    private void openPassengerCar() {
+        int posts = 0x782e30, roof = 0x333c3a;
+        flatDeck(posts);
+        for (int end : new int[]{-1, 1}) {
+            float z = end * 15 - 1.1f;
+            for (int side : new int[]{-1, 1}) {
+                float x = side * 13.1f - 1.1f;
+                box(posts, x, DECK_TOP, z, 2.2f, 30, 2.2f);
+                box(0xb68f53, x - 0.18f, 35.65f, z - 0.18f, 2.56f, 1.2f, 2.56f);
+            }
+            float seat = end * PASSENGER_SEAT_OFFSET * 40;
+            box(WHEEL, -10, DECK_TOP, seat - 1.45f, 20, 3.5f, 2.9f);
+            box(0xaa7847, -12, 10.5f, seat - 2.8f, 24, COACH_SEAT_TOP - 10.5f, 5.6f);
+            box(0x855133, -12, COACH_SEAT_TOP, seat + 2.25f * end - 0.65f, 24, 7.3f, 1.3f);
+            box(posts, -13.5f, 7, end < 0 ? -18 : 16.9f, 27, 7.7f, 1.1f);
+            box(0xb68f53, -13.8f, 14.7f, end < 0 ? -18 : 16.5f, 27.6f, 0.8f, 1.5f);
+        }
+        box(roof, -15.8f, 37, -18.75f, 31.6f, 1.1f, 37.5f);
+        box(0x48534e, -12.25f, 38.1f, -18.1f, 24.5f, 0.5f, 36.2f);
+        box(0x505a55, -7, 38.6f, -17.5f, 14, 0.6f, 35);
+    }
+
     private static final float CRANE_CENTER_X = 7;
     private static final float CRANE_LEVER_X = CRANE_CENTER_X + 5.8f;
     private static final float CRANE_LEVER_Y = 14.35f;
@@ -685,36 +722,53 @@ final class VehicleModels {
             box(WHEEL, 8, 0, axle - 1.9f, 4, 5, 3.8f);
         }
         for (int side : new int[]{-1, 1}) {
-            box(STEEL, side * 12.8f - 1.25f, 6, 12, 2.5f, 10, 3);
+            box(STEEL, side * BORE_TIRE_X - 1.25f, 6, 12, 2.5f, 10, 3);
         }
         var sill = box(WORK, -14, 8, -17, 28, 4, 34);
         // Keep the lettering between the running gear and uprights on either side.
         carLettering(sill, -9, 9, Legend.STACKED_IDENTITY, false);
-        box(WORK, -13, 12, -16, 26, 4, 14);
-        box(STEEL, -12, 37, -16, 24, 3, 14);
-        box(WHEEL, -3, 15, -13, 6, 3, 5);
-        box(WHEEL, -10, 12, -2, 20, 11, 17);
-        box(STEEL, -12, 11, 12, 24, 27, 5);
-        box(WHEEL, -15, 16, 15, 30, 17, 4);
-        box(WHEEL, -10, 10, 15, 20, 29, 4);
-        box(STEEL, -5, 19, 19, 10, 10, 1.5f);
-        for (int x : new int[]{-11, 8}) {
-            for (int y : new int[]{15, 30}) {
-                box(LETTERS, x, y, 19, 3, 3, 1.7f);
-            }
+        // Exposed operator station at the rear, clear of the spoil path.
+        box(STEEL, -12.25f, 12, -16.75f, 24.5f, 0.5f, 6.8f);
+        box(WHEEL, -4.2f, 12.5f, -14.35f, 8.4f, 1.7f, 3.6f);
+        box(WHEEL, -4.2f, 14.2f, -14.35f, 8.4f, 3.6f, 0.72f);
+        box(WORK, 6.7f, 12.5f, -12.45f, 4.25f, 3.8f, 2);
+        box(STEEL, 6.4f, 16.3f, -12.6f, 4.8f, 0.55f, 2.3f);
+        box(LETTERS, 7.1f, 16.85f, -11.9f, 0.6f, 0.3f, 0.6f);
+
+        // The open hopper feeds a narrow belt along the main beam into the spoil bin.
+        box(WHEEL, -6.6f, 16.25f, -9.5f, 13.2f, 1, 18);
+        box(0x393632, -6.1f, 17.25f, -9.5f, 12.2f, 0.65f, 18);
+        box(STEEL, -8.2f, 15.25f, -9.5f, 2.05f, 2.75f, 18);
+        box(STEEL, 6.15f, 15.25f, -9.5f, 2.05f, 2.75f, 18);
+        box(0x67523b, -9.5f, 13, -11.9f, 19, 1.25f, 4.75f);
+        for (int side : new int[]{-1, 1}) {
+            box(WORK, side * 8.95f - 0.55f, 14.25f, -11.9f, 1.1f, 2.45f, 4.75f);
+            box(WORK, side * 10.65f - 0.85f, 19.7f, 7.2f, 1.7f, 6.15f, 5.05f);
+            box(STEEL, side * 8.85f - 0.9f, 18.7f, 6.9f, 1.8f, 2, 5.35f);
+            box(STEEL, side * 11.55f - 0.48f, 25.85f, 6.9f, 0.96f, 0.65f, 5.35f);
+            box(WORK, side * 11.1f - 1.7f, 12, -5.5f, 3.4f, 3.25f, 10.5f);
+            box(STEEL, side * 13.05f - 0.65f, 16.9f, 8, 1.3f, 4, 6.3f);
         }
-        for (int x : new int[]{-13, 11}) {
-            box(WORK, x, 16, -16, 2, 21, 2);
-            box(WORK, x, 16, -4, 2, 21, 2);
-            box(WORK, x, 16, -15, 2, 5, 12);
-            box(LETTERS, x, 26, 2, 2, 2, 3);
-        }
+        box(WORK, -9.5f, 14.25f, -11.9f, 19, 2.45f, 0.72f);
+        box(WORK, -10.95f, 19.7f, 11.5f, 21.9f, 5.7f, 0.95f);
+
+        // A fixed bearing cradle supports the moving cutterhead.
+        box(WORK, -11.8f, 12, 13, 23.6f, 9, 4.7f);
+        box(STEEL, -9.7f, 20.5f, 14.5f, 19.4f, 14.3f, 2.45f);
+        box(WHEEL, -6.8f, 22.2f, 16.95f, 13.6f, 11.6f, 0.95f);
+        box(STEEL, -4.7f, 24.4f, 17.9f, 9.4f, 7.25f, 1.08f);
+        box(0xb5ae95, -13, 29.5f, 15.2f, 2, 2.15f, 2.15f);
+        box(0xb5ae95, 11, 29.5f, 15.2f, 2, 2.15f, 2.15f);
+    }
+
+    static List<Box> boreBeltCleat() {
+        return List.of(new Box(0x6f6657, -2.65f, 17.9f, 0, 5.3f, 0.34f, 0.5f));
     }
 
     static List<Box> boreRoadGear() {
         var model = new VehicleModels();
         for (int side : new int[]{-1, 1}) {
-            float hub = side * 12.8f;
+            float hub = side * BORE_TIRE_X;
             float bottom = (float) (BoreDrive.RETRACTED_TIRE_CLEARANCE * 16);
             model.box(WHEEL, hub - 2.6f, bottom, 11.5f, 5.2f, 9.6f, 4);
             model.box(WHEEL, hub - 2.5f, bottom + 2.0f, 10.65f, 5, 5.6f, 5.7f);

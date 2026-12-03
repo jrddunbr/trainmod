@@ -33,6 +33,7 @@ public final class TrainAssets {
         assets.railwayBlocks();
         assets.infrastructure();
         assets.vehicles();
+        assets.station();
         assets.festive();
         assets.tools();
         assets.rosterItems();
@@ -117,6 +118,13 @@ public final class TrainAssets {
             List.of(ballastItemBox(0, 0, 16, 5), ballastItemBox(2, 5, 14, 10), ballastItemBox(4, 10, 12, 15)));
         item("ballast", "block/ballast_item");
         loot("ballast", "trainmod:ballast");
+        generatedItem("ballast_bag", toolPixels(List.of(
+            "................", "................", ".....ossso......", "......oho.......",
+            "......oto.......", ".....othto......", "....ohhtsso.....", "...oahhtsaso....",
+            "...oahasssso....", "...oaaobboso....", "...oatbrbsso....", "...osatbssso....",
+            "....ossssso.....", ".....ooooo......", "................", "................"),
+            Map.of('o', 0xff463728, 'h', 0xffd8ba89, 't', 0xffae8a5d, 'a', 0xffbd9d70,
+                's', 0xff866445, 'b', 0xff575454, 'r', 0xffa3a09a)));
 
         texture("block/cast_iron", 0x343840, 16);
         texture("block/white_enamel", 0xe3dcc5, 16);
@@ -160,7 +168,8 @@ public final class TrainAssets {
         item("rail_extruder", "block/rail_extruder");
         loot("rail_extruder", "trainmod:rail_extruder");
         write("data/minecraft/tags/block/mineable/pickaxe.json", Map.of("values", List.of("trainmod:rail_extruder",
-            "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension")));
+            "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension",
+            "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:station_lamp")));
     }
 
     private void railPower() throws IOException {
@@ -572,11 +581,18 @@ public final class TrainAssets {
         var preview = new ArrayList<>(base);
         preview.addAll(SwitchStandModel.head());
         model("switch_stand_base", textures, base.stream().map(TrainAssets::standBox).toList());
+        model("switch_stand_diagonal_base", textures, base.stream().map(part -> {
+            var box = standBox(part);
+            box.put("rotation", Map.of("origin", vector(8, 8, 8), "y", SwitchStandModel.DIAGONAL_YAW));
+            return box;
+        }).toList());
         model("switch_stand_straight", textures, preview.stream().map(TrainAssets::standBox).toList());
         Map<String, Object> states = new HashMap<>();
         List<String> facings = List.of("south", "west", "north", "east");
         for (int i = 0; i < facings.size(); i++) {
-            states.put("facing=" + facings.get(i), Map.of("model", "trainmod:block/switch_stand_base", "y", i * 90));
+            String facing = "facing=" + facings.get(i);
+            states.put(facing + ",diagonal=false", Map.of("model", "trainmod:block/switch_stand_base", "y", i * 90));
+            states.put(facing + ",diagonal=true", Map.of("model", "trainmod:block/switch_stand_diagonal_base", "y", i * 90));
         }
         write("assets/trainmod/blockstates/switch_stand.json", Map.of("variants", states));
     }
@@ -594,11 +610,16 @@ public final class TrainAssets {
     private void vehicles() throws IOException {
         Set<String> panelTextures = new HashSet<>();
         for (TrainVehicle.Kind kind : TrainVehicle.Kind.values()) {
+            if (kind == TrainVehicle.Kind.MODEL_60) continue;
             List<Map<String, Object>> boxes = new ArrayList<>();
             Map<String, String> textures = new HashMap<>();
             float scale = 0.43f;
             var model = new ArrayList<>(VehicleModels.forKind(kind));
             if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE) model.addAll(VehicleModels.posedSteamGear(kind));
+            if (kind == TrainVehicle.Kind.TUNNEL_BORE) {
+                model.addAll(BoreCutter.stowedBoxes());
+                model.addAll(VehicleModels.boreRoadGear());
+            }
             if (kind == TrainVehicle.Kind.LOCOMOTIVE) {
                 model.addAll(VehicleModels.headlight(kind, -1, false));
                 model.addAll(VehicleModels.headlight(kind, 1, false));
@@ -770,8 +791,11 @@ public final class TrainAssets {
     }
 
     private static BufferedImage toolPixels(List<String> pixels) {
+        return toolPixels(pixels, Map.of('d', 0xff393743, 's', 0xff8a8e96, 'h', 0xffddd7bd));
+    }
+
+    private static BufferedImage toolPixels(List<String> pixels, Map<Character, Integer> colors) {
         BufferedImage image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        Map<Character, Integer> colors = Map.of('d', 0xff393743, 's', 0xff8a8e96, 'h', 0xffddd7bd);
         for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
                 image.setRGB(x, y, colors.getOrDefault(pixels.get(y).charAt(x), 0));
@@ -783,6 +807,195 @@ public final class TrainAssets {
     private void generatedItem(String id, BufferedImage image) throws IOException {
         generatedItemModel(id, image);
         item(id, "item/" + id);
+    }
+
+    private void station() throws IOException {
+        texture("block/station_cream", 0xe8d5a5, 16);
+        texture("block/station_maroon", 0x713739, 16);
+        texture("block/station_iron", 0x334440, 16);
+        texture("block/station_lantern_glass", 0xffd380, 16);
+        texture("block/station_orange", 0xee7a22, 16);
+        stationConcrete();
+        var pavement = Map.of("concrete", "trainmod:block/station_concrete", "stripe", "trainmod:block/station_orange",
+            "particle", "trainmod:block/station_concrete");
+        int slab = StationGeometry.SLAB_HEIGHT;
+        model("station_platform", pavement, List.of(cube(0, 0, 0, 16, slab, 16, "concrete")));
+        model("station_platform_edge", pavement, List.of(
+            cube(0, StationGeometry.EDGE_UNDERSIDE, 0, 16, slab - 1.25, 16, "concrete"),
+            cube(0, slab - 1.25, 2.25, 16, slab, 16, "concrete"),
+            cube(0, slab - 1.25, 0, 16, slab, 2.25, "stripe")));
+        var woodwork = Map.of("wood", "minecraft:block/spruce_planks", "iron", "trainmod:block/station_iron",
+            "maroon", "trainmod:block/station_maroon", "cream", "trainmod:block/station_cream",
+            "glass", "trainmod:block/station_lantern_glass", "particle", "minecraft:block/spruce_planks");
+        stationBlock("station_platform", Map.of("", ref("station_platform")));
+        stationBlock("station_platform_edge", stationFacing("station_platform_edge", ""));
+        stationBench(woodwork);
+        stationLamp(woodwork);
+        stationSign(woodwork);
+        stationBooth(woodwork);
+        stationTicket();
+        write("data/minecraft/tags/block/mineable/axe.json",
+            Map.of("values", List.of("trainmod:station_sign", "trainmod:station_bench", "trainmod:ticket_booth")));
+    }
+
+    private void stationConcrete() throws IOException {
+        var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        var speckles = new java.util.Random(458);
+        for (int z = 0; z < 32; z++) {
+            for (int x = 0; x < 32; x++) {
+                int grade = 166 + speckles.nextInt(11) - 5;
+                int grain = speckles.nextInt(16);
+                if (grain == 0) grade -= 18;
+                if (grain == 15) grade += 13;
+                if (x == 0 || z == 0) grade -= 9;
+                image.setRGB(x, z, 0xff000000 | grade << 16 | (grade - 1) << 8 | (grade - 4));
+            }
+        }
+        saveImage("block/station_concrete", image);
+    }
+
+    private void stationBlock(String id, Map<String, ?> variants) throws IOException {
+        write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
+        item(id, "block/" + id);
+        loot(id, "trainmod:" + id);
+    }
+
+    private static Map<String, Object> stationFacing(String model, String properties) {
+        var variants = new LinkedHashMap<String, Object>();
+        var directions = List.of("north", "east", "south", "west");
+        for (int i = 0; i < directions.size(); i++) {
+            variants.put(properties + "facing=" + directions.get(i), Map.of("model", "trainmod:block/" + model, "y", 90 * i));
+        }
+        return variants;
+    }
+
+    private void stationBench(Map<String, String> textures) throws IOException {
+        var variants = new LinkedHashMap<String, Object>();
+        for (boolean low : new boolean[]{false, true}) {
+            double y = low ? -8 : 0;
+            for (int joins = 0; joins < 4; joins++) {
+                boolean left = (joins & 1) != 0, right = (joins & 2) != 0;
+                double x0 = left ? 0 : 1, x1 = right ? 16 : 15;
+                double leftLeg = left ? 0 : 2, rightLeg = right ? 15.25 : 12.5;
+                double seat = StationGeometry.BENCH_HEIGHT;
+                String model = joins == 0 && !low ? "station_bench" : "station_bench_" + (low ? "low_" : "") + joins;
+                model(model, textures, List.of(
+                    cube(leftLeg, y, 5, leftLeg + (left ? 0.75 : 1.5), y + 5, 13, "iron"),
+                    cube(rightLeg, y, 5, rightLeg + (right ? 0.75 : 1.5), y + 5, 13, "iron"),
+                    cube(x0, y + 5, 3.5, x1, y + seat, 7.9, "wood"),
+                    cube(x0, y + 5, 8.35, x1, y + seat, 13.5, "wood"),
+                    cube(leftLeg, y + seat, 12, leftLeg + 0.75, y + 14, 13.5, "iron"),
+                    cube(rightLeg, y + seat, 12, rightLeg + 0.75, y + 14, 13.5, "iron"),
+                    cube(x0, y + 8, 11.8, x1, y + 10.1, 13.5, "wood"),
+                    cube(x0, y + 10.75, 11.8, x1, y + 13.6, 13.5, "wood")));
+                variants.putAll(stationFacing(model, "low=" + low + ",left=" + left + ",right=" + right + ","));
+            }
+        }
+        stationBlock("station_bench", variants);
+    }
+
+    private void stationLamp(Map<String, String> textures) throws IOException {
+        String id = "station_lamp";
+        writeText("assets/trainmod/models/block/station_lamp.mtl", "newmtl iron\nKd 1 1 1\nmap_Kd #iron\n"
+            + "newmtl glass\nKd 1 1 1\nmap_Kd #glass\n");
+        var variants = new LinkedHashMap<String, Object>();
+        double post = StationGeometry.LAMP_POST_Z;
+        String shaft = id + "_shaft";
+        model(shaft, textures, List.of(cube(7.2, 0, post - 0.8, 8.8, 16, post + 0.8, "iron")));
+        for (boolean low : new boolean[]{false, true}) {
+            String suffix = low ? "_low" : "";
+            double y = low ? -8 : 0;
+            String base = id + "_base" + suffix, head = id + "_head" + suffix;
+            model(base, textures, List.of(cube(5.4, y, post - 2.2, 10.6, y + 2.4, 16, "iron"),
+                cube(6.65, y + 2.4, post - 1.35, 9.35, 16, post + 1.35, "iron")));
+            obj(head, StationLampMesh.create(low, false), textures, false);
+            for (int part = 0; part < StationGeometry.LAMP_PARTS; part++) {
+                String model = switch (part) { case 0 -> base; case 3 -> head; default -> shaft; };
+                variants.putAll(stationFacing(model, "part=" + part + ",low=" + low + ","));
+            }
+        }
+        write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
+        obj(id + "_item", StationLampMesh.create(false, true), textures, true);
+        item(id, "block/" + id + "_item");
+        stationBaseLoot(id, Map.of("part", "0"));
+    }
+
+    private void stationSign(Map<String, String> textures) throws IOException {
+        var variants = new LinkedHashMap<String, Object>();
+        for (boolean low : new boolean[]{false, true}) {
+            for (int i = 0; i < 4; i++) {
+                double base = low ? -8 : 0;
+                var boxes = List.of(cube(1.1, base, 7.05, 2.9, 10, 8.95, "iron"),
+                    cube(13.1, base, 7.05, 14.9, 10, 8.95, "iron"),
+                    cube(-4, 9.3, 7.42, 20, 17.5, 8.58, "cream"),
+                    cube(-3.65, 9.65, 7.37, 19.65, 17.15, 8.63, "maroon"));
+                if (i != 0) {
+                    for (var box : boxes) box.put("rotation", Map.of("origin", vector(8, 0, 8), "y", -22.5 * i));
+                }
+                String name = i == 0 && !low ? "station_sign" : "station_sign_" + (low ? "low_" : "") + i;
+                model(name, textures, boxes);
+                for (int quadrant = 0; quadrant < 4; quadrant++) {
+                    variants.put("low=" + low + ",rotation=" + (i + 4 * quadrant),
+                        Map.of("model", "trainmod:block/" + name, "y", 90 * quadrant));
+                }
+            }
+        }
+        stationBlock("station_sign", variants);
+    }
+
+    private void stationBooth(Map<String, String> textures) throws IOException {
+        var lower = List.of(cube(1, 0, 2, 15, 14.5, 15, "wood"), cube(0.75, 0, 1.65, 15.25, 1.45, 15.3, "maroon"),
+            cube(1.35, 3, 1.65, 14.65, 12.5, 2, "maroon"), cube(2.2, 3.8, 1.55, 13.8, 11.7, 1.65, "wood"),
+            cube(0.5, 14.5, 0.5, 15.5, 16, 15.5, "iron"));
+        var upper = List.of(cube(1, 0, 2, 3, 12, 15, "maroon"), cube(13, 0, 2, 15, 12, 15, "maroon"),
+            cube(3, 0, 13.5, 13, 12, 15, "wood"), cube(3, 7, 2.1, 13, 12, 3.15, "maroon"),
+            cube(4, 8, 1.95, 12, 11, 2.1, "cream"), cube(5.5, 9, 1.85, 10.5, 10, 1.95, "maroon"),
+            cube(0, 12, 0, 16, 14, 16, "iron"), cube(1.1, 14, 1.1, 14.9, 16, 14.9, "iron"));
+        model("ticket_booth_lower", textures, lower);
+        var onSlab = new ArrayList<>(lower);
+        onSlab.add(cube(1, -8, 2, 15, 0, 15, "wood"));
+        model("ticket_booth_lower_low", textures, onSlab);
+        model("ticket_booth_upper", textures, upper);
+        var variants = stationFacing("ticket_booth_lower", "half=lower,low=false,");
+        variants.putAll(stationFacing("ticket_booth_lower_low", "half=lower,low=true,"));
+        variants.putAll(stationFacing("ticket_booth_upper", "half=upper,"));
+        write("assets/trainmod/blockstates/ticket_booth.json", Map.of("variants", variants));
+        var itemBoxes = new ArrayList<>(lower);
+        for (var box : upper) {
+            var from = coordinates(box.get("from"));
+            var to = coordinates(box.get("to"));
+            var itemBox = new HashMap<>(box);
+            itemBox.put("from", vector(from[0], from[1] + 16, from[2]));
+            itemBox.put("to", vector(to[0], to[1] + 16, to[2]));
+            itemBoxes.add(itemBox);
+        }
+        model("ticket_booth_item", textures, itemBoxes);
+        item("ticket_booth", "block/ticket_booth_item");
+        stationBaseLoot("ticket_booth", Map.of("half", "lower"));
+    }
+
+    private void stationBaseLoot(String id, Map<String, String> properties) throws IOException {
+        write("data/trainmod/loot_table/blocks/" + id + ".json", Map.of("type", "minecraft:block", "pools",
+            List.of(Map.of("rolls", 1, "conditions", List.of(Map.of("condition", "minecraft:survives_explosion"),
+                Map.of("condition", "minecraft:block_state_property", "block", "trainmod:" + id, "properties", properties)),
+                "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:" + id))))));
+    }
+
+    private void stationTicket() throws IOException {
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var pen = image.createGraphics();
+        pen.setColor(new java.awt.Color(0x733c34));
+        pen.fillRect(1, 4, 14, 8);
+        pen.setColor(new java.awt.Color(0xffdb94));
+        pen.fillRect(2, 5, 12, 6);
+        pen.setColor(new java.awt.Color(0x93452f));
+        pen.fillRect(3, 6, 2, 4);
+        pen.fillRect(7, 6, 6, 1);
+        pen.fillRect(7, 8, 4, 1);
+        pen.dispose();
+        image.setRGB(1, 7, 0);
+        image.setRGB(14, 7, 0);
+        generatedItem("passenger_ticket", image);
     }
 
     private void generatedItemModel(String id, BufferedImage image) throws IOException {
@@ -902,12 +1115,24 @@ public final class TrainAssets {
         recipe("catenary_gantry", 4, List.of("III", " C "), Map.of("I", "iron_ingot", "C", "copper_ingot"));
         recipe("steam_locomotive", 1, List.of(" BF", "IBI", "MMM"),
             Map.of("B", "iron_block", "F", "furnace", "I", "iron_ingot", "M", "minecart"));
+        recipe("model_60", 1, List.of(" P ", "IBF", "MMM"),
+            Map.of("P", "spruce_planks", "B", "iron_block", "F", "furnace", "I", "iron_ingot", "M", "minecart"));
         recipe("tender", 1, List.of("CWC", "IFI"), Map.of("C", "chest", "W", "cauldron", "I", "iron_ingot", "F", "trainmod:flatcar"));
         recipe("electric_shunter", 1, List.of(" C ", "IRI", "MMM"),
             Map.of("C", "copper_ingot", "I", "iron_ingot", "R", "redstone_block", "M", "minecart"));
         recipe("locomotive", 1, List.of(" F ", "IBI", "MMM"), Map.of("F", "furnace", "I", "iron_ingot", "B", "iron_block", "M", "minecart"));
         recipe("flatcar", 1, List.of("PPP", "IMI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "M", "minecart"));
         recipe("long_flatcar", 1, List.of("PPP", "IFI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "F", "trainmod:flatcar"));
+        recipe("open_passenger_car", 1, List.of("SSS", "FPF", " L "), Map.of(
+            "S", "spruce_slab", "F", "spruce_fence", "P", "spruce_stairs", "L", "trainmod:long_flatcar"));
+        recipe("station_platform", 4, List.of("SWS", "DDD"),
+            Map.of("S", "sand", "W", "water_bucket", "D", "dirt"));
+        shapeless("station_platform_edge", 1, "trainmod:station_platform", "orange_dye");
+        recipe("station_sign", 1, List.of("PPP", " S ", " F "), Map.of("P", "birch_planks", "S", "birch_sign", "F", "spruce_fence"));
+        recipe("station_bench", 1, List.of("PPP", "SSS", "I I"), Map.of("P", "spruce_planks", "S", "spruce_slab", "I", "iron_nugget"));
+        recipe("station_lamp", 1, List.of("L", "I", "B"), Map.of("L", "lantern", "I", "iron_bars", "B", "stone_bricks"));
+        recipe("ticket_booth", 1, List.of("SSS", "PGP", "PCP"), Map.of("S", "spruce_slab", "P", "spruce_planks",
+            "G", "glass_pane", "C", "crafting_table"));
         recipe("gondola", 1, List.of("P P", "PFP"), Map.of("P", "spruce_planks", "F", "trainmod:flatcar"));
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
         recipe("tunnel_bore", 1, List.of("IBI", "PHP", "MLM"), Map.of("I", "iron_block", "B", "diamond_pickaxe",

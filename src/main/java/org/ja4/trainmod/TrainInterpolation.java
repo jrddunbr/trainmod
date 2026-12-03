@@ -44,10 +44,16 @@ final class TrainInterpolation implements InterpolationHandler {
             return;
         }
 
+        var deck = vehicle.coachDeck;
+        var before = deck != null ? vehicle.currentFrame(current) : null;
         Vec3 displayed = motion.step(current, velocity);
         if (!displayed.equals(current)) vehicle.setPos(displayed);
         vehicle.setYRot(Mth.wrapDegrees(Mth.rotLerp(0.5f, vehicle.getYRot(), target.yRot())));
         vehicle.setXRot(Mth.lerp(0.5f, vehicle.getXRot(), target.xRot()));
+        if (deck != null && before != null) {
+            vehicle.setBoundingBox(vehicle.makeBoundingBox(displayed));
+            deck.carry(vehicle, before);
+        }
         lastDisplayed = displayed;
     }
 

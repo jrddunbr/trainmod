@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -157,6 +158,16 @@ class TrackBlock extends Block {
             }
         }
         return super.getDestroyProgress(state, player, level, pos);
+    }
+
+    @Override
+    protected InteractionResult useItemOn(ItemStack held, BlockState state, Level level, BlockPos pos,
+                                           Player player, InteractionHand hand, BlockHitResult hit) {
+        if (!unballasted(state) || !BallastBag.canUse(held)) return InteractionResult.TRY_WITH_EMPTY_HAND;
+        if (level instanceof ServerLevel server && player instanceof ServerPlayer builder) {
+            return BallastBag.useOnTrack(server, builder, hand, pos, held);
+        }
+        return InteractionResult.SUCCESS_SERVER;
     }
 
     @Override

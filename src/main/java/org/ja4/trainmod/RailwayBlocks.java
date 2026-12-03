@@ -5,6 +5,8 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -82,6 +84,8 @@ final class RailwayBlocks {
     static final class Stand extends HorizontalDirectionalBlock implements net.minecraft.world.level.block.EntityBlock {
         static final net.minecraft.world.level.block.state.properties.BooleanProperty PENDING =
             net.minecraft.world.level.block.state.properties.BooleanProperty.create("pending");
+        static final net.minecraft.world.level.block.state.properties.BooleanProperty DIAGONAL =
+            net.minecraft.world.level.block.state.properties.BooleanProperty.create("diagonal");
         static final net.minecraft.world.level.block.state.properties.EnumProperty<RouteTarget> TARGET =
             net.minecraft.world.level.block.state.properties.EnumProperty.create("target", RouteTarget.class);
         private static final VoxelShape OUTLINE = Shapes.or(Block.box(3, 0, 3, 13, 3, 13),
@@ -94,12 +98,13 @@ final class RailwayBlocks {
         Stand(Properties properties) {
             super(properties);
             registerDefaultState(defaultBlockState().setValue(FACING, Direction.SOUTH)
-                .setValue(TARGET, RouteTarget.STRAIGHT).setValue(BlockStateProperties.POWERED, false).setValue(PENDING, false));
+                .setValue(DIAGONAL, false).setValue(TARGET, RouteTarget.STRAIGHT)
+                .setValue(BlockStateProperties.POWERED, false).setValue(PENDING, false));
         }
 
         @Override
         protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-            builder.add(FACING, TARGET, BlockStateProperties.POWERED, PENDING);
+            builder.add(FACING, DIAGONAL, TARGET, BlockStateProperties.POWERED, PENDING);
         }
 
         @Override
@@ -156,7 +161,7 @@ final class RailwayBlocks {
         public BlockState getStateForPlacement(BlockPlaceContext context) {
             Connection track = connection(context.getLevel(), context.getClickedPos());
             if (track == null) return defaultBlockState().setValue(FACING, context.getHorizontalDirection());
-            return defaultBlockState().setValue(FACING, track.facing())
+            return defaultBlockState().setValue(FACING, track.facing()).setValue(DIAGONAL, track.diagonal())
                 .setValue(TARGET, track.route(track.state.getValue(BlockStateProperties.POWERED)));
         }
 
@@ -201,7 +206,7 @@ final class RailwayBlocks {
         protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
             if (state.getValue(PENDING) && !throwSwitch(level, pos, state)) level.scheduleTick(pos, this, 2);
             if (state.getValue(BlockStateProperties.POWERED)) scheduleRemoteTurnouts(level, pos);
-            updateIndicator(level, pos, level.getBlockState(pos));
+            updateIndicator(level, pos, false);
         }
 
         static void pointsChanged(ServerLevel level, BlockPos turnout) {
@@ -216,25 +221,26 @@ final class RailwayBlocks {
         static void routeChanged(ServerLevel level, BlockPos turnout) {
             for (Direction direction : Direction.Plane.HORIZONTAL) {
                 BlockPos neighbor = turnout.relative(direction);
-                updateIndicator(level, neighbor, level.getBlockState(neighbor));
+                updateIndicator(level, neighbor, true);
             }
             for (BlockPos offset : EXTRA_REACH) {
                 BlockPos remote = turnout.offset(offset);
-                updateIndicator(level, remote, level.getBlockState(remote));
+                updateIndicator(level, remote, true);
             }
         }
 
-        private static void updateIndicator(ServerLevel level, BlockPos pos, BlockState state) {
-            if (!(state.getBlock() instanceof Stand)) return;
+        private static void updateIndicator(ServerLevel level, BlockPos pos, boolean throwSound) {
+            BlockState old = level.getBlockState(pos);
+            if (!(old.getBlock() instanceof Stand)) return;
             Connection track = connection(level, pos);
-            boolean powered = state.getValue(BlockStateProperties.POWERED);
-            RouteTarget target = powered ? RouteTarget.LEFT : RouteTarget.STRAIGHT;
-            if (track != null) {
-                state = state.setValue(FACING, track.facing());
-                target = track.route(track.state.getValue(BlockStateProperties.POWERED));
+            boolean powered = (track == null ? old : track.state).getValue(BlockStateProperties.POWERED);
+            RouteTarget target = track == null ? (powered ? RouteTarget.LEFT : RouteTarget.STRAIGHT) : track.route(powered);
+            BlockState updated = old.setValue(FACING, track == null ? old.getValue(FACING) : track.facing())
+                .setValue(DIAGONAL, track != null && track.diagonal()).setValue(TARGET, target);
+            if (updated != old && level.setBlock(pos, updated, UPDATE_CLIENTS) && throwSound && target != old.getValue(TARGET)) {
+                level.playSound(null, pos, powered ? SoundEvents.PISTON_EXTEND : SoundEvents.PISTON_CONTRACT,
+                    SoundSource.BLOCKS, 0.65f, 1);
             }
-            BlockState updated = state.setValue(TARGET, target);
-            if (updated != level.getBlockState(pos)) level.setBlock(pos, updated, UPDATE_CLIENTS);
         }
 
         @Override
@@ -269,7 +275,7 @@ final class RailwayBlocks {
             level.setBlock(pos, changed, UPDATE_ALL);
             // The turnout samples the new output in this tick, before either renderer starts its throw.
             for (Connection track : turnouts) track.turnout.refreshPower(level, track.position);
-            updateIndicator(level, pos, level.getBlockState(pos));
+            updateIndicator(level, pos, true);
             return true;
         }
 

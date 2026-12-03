@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import com.mojang.serialization.Codec;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
@@ -48,6 +49,9 @@ public final class Trainmod {
     static final DeferredHolder<DataComponentType<?>, DataComponentType<RailcarIdentity>> RAILCAR_IDENTITY =
         DATA_COMPONENTS.registerComponentType("railcar_identity",
             builder -> builder.persistent(RailcarIdentity.CODEC).networkSynchronized(RailcarIdentity.STREAM_CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BALLAST_BAG_PORTIONS =
+        DATA_COMPONENTS.registerComponentType("ballast_bag_portions", builder -> builder
+            .persistent(Codec.intRange(0, TrackWork.BALLAST_PORTIONS)).networkSynchronized(ByteBufCodecs.VAR_INT));
     private static final DeferredRegister<EntityDataSerializer<?>> ENTITY_DATA =
         DeferredRegister.create(NeoForgeRegistries.Keys.ENTITY_DATA_SERIALIZERS, ID);
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<FreightLoad>> FREIGHT_DATA =
@@ -72,6 +76,8 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new, p -> p.strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+    static final DeferredItem<BallastBag> BALLAST_BAG = ITEMS.registerItem("ballast_bag", BallastBag::new,
+        p -> p.stacksTo(1).component(BALLAST_BAG_PORTIONS.get(), TrackWork.BALLAST_PORTIONS));
     static final DeferredBlock<Block> PRESENT =
         BLOCKS.registerBlock("present", Block::new, p -> p.strength(0.3f).sound(SoundType.WOOL).noOcclusion());
     static final DeferredBlock<ChristmasTree> CHRISTMAS_TREE =
@@ -134,6 +140,25 @@ public final class Trainmod {
 
     static final DeferredBlock<SignalCabin> SIGNAL_CABIN =
         BLOCKS.registerBlock("signal_cabin", SignalCabin::new, p -> p.strength(2.5f).noOcclusion());
+    static final DeferredBlock<StationFurniture> STATION_PLATFORM = BLOCKS.registerBlock("station_platform",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<StationFurniture> STATION_PLATFORM_EDGE = BLOCKS.registerBlock("station_platform_edge",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
+        p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationSign.Board>> STATION_SIGN_ENTITY =
+        BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new, STATION_SIGN.get()));
+    static final DeferredBlock<StationFurniture> STATION_BENCH = BLOCKS.registerBlock("station_bench",
+        p -> new StationFurniture(StationFurniture.Kind.BENCH, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+    static final DeferredHolder<EntityType<?>, EntityType<StationSeat>> STATION_SEAT =
+        ENTITIES.registerEntityType("station_seat", StationSeat::new, MobCategory.MISC,
+            builder -> builder.sized(0.1f, 0.1f).clientTrackingRange(6));
+    static final DeferredBlock<StationLamp> STATION_LAMP = BLOCKS.registerBlock("station_lamp", StationLamp::new,
+        p -> p.strength(1).sound(SoundType.LANTERN).noOcclusion().pushReaction(PushReaction.POPPED)
+            .lightLevel(state -> state.getValue(StationLamp.PART) == StationGeometry.LAMP_PARTS - 1 ? 14 : 0));
+    static final DeferredBlock<TicketBooth> TICKET_BOOTH = BLOCKS.registerBlock("ticket_booth", TicketBooth::new,
+        p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.POPPED));
+    static final DeferredItem<Item> PASSENGER_TICKET = ITEMS.registerSimpleItem("passenger_ticket");
     static final DeferredBlock<BridgeBlock> WOOD_TRESTLE = bridge("wood_trestle", BridgeBlock.Kind.TRESTLE,
         net.minecraft.world.level.block.SoundType.WOOD);
     static final DeferredBlock<BridgeBlock> STEEL_GIRDER = bridge("steel_girder", BridgeBlock.Kind.GIRDER,
@@ -203,6 +228,12 @@ public final class Trainmod {
         var retiredStoneArch = ITEMS.registerSimpleBlockItem(STONE_ARCH);
         ITEMS.registerItem("signal_cabin", p -> new net.minecraft.world.item.DoubleHighBlockItem(SIGNAL_CABIN.get(),
             p.useBlockDescriptionPrefix()));
+        ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
+            p.useBlockDescriptionPrefix()));
+        ITEMS.registerItem("station_lamp", p -> new StationLamp.Kit(STATION_LAMP.get(), p.useBlockDescriptionPrefix()));
+        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, STATION_BENCH)) {
+            ITEMS.registerSimpleBlockItem(block);
+        }
         for (var block : java.util.List.of(STEEL_GIRDER, CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY)) {
             ITEMS.registerSimpleBlockItem(block);
         }

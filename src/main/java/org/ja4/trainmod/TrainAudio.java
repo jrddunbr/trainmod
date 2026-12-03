@@ -38,7 +38,7 @@ final class TrainAudio {
 
     private static void startIfNeeded(Minecraft client, Key key) {
         if (!audible(client, key) || LOOPS.containsKey(key)) return;
-        SoundEvent event = key.horn ? key.vehicle.kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE
+        SoundEvent event = key.horn ? key.vehicle.kind.steam()
             ? Trainmod.WHISTLE.get() : Trainmod.HORN.get() : Trainmod.BELL.get();
         var loop = new Loop(key.vehicle, event, key.horn ? 1.8f : 1.2f);
         LOOPS.put(key, loop);

@@ -14,7 +14,6 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -45,14 +44,13 @@ final class SwitchStandRenderer implements BlockEntityRenderer<SwitchStand, Swit
         double now = level.getGameTime() + partial;
         var connection = RailwayBlocks.Stand.connection(level, stand.getBlockPos());
         if (connection == null) {
-            var facing = stand.getBlockState().getValue(HorizontalDirectionalBlock.FACING);
-            render.rotation = (float) (stand.angle(now) - 90 * facing.get2DDataValue());
+            render.rotation = (float) (stand.angle(now) + SwitchStandModel.yaw(stand.getBlockState()));
             return;
         }
         double phase = level.getBlockEntity(connection.position()) instanceof SwitchPoints points
             ? points.throwPosition(now) : connection.state().getValue(BlockStateProperties.POWERED) ? 1 : 0;
         double angle = Mth.lerp(phase, connection.route(false).angle, connection.route(true).angle);
-        render.rotation = (float) (angle - 90 * connection.facing().get2DDataValue());
+        render.rotation = (float) (angle + SwitchStandModel.yaw(connection.facing(), connection.diagonal()));
     }
 
     @Override

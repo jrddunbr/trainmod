@@ -1,6 +1,7 @@
 package org.ja4.trainmod;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -13,6 +14,12 @@ final class SwitchStand extends BlockEntity {
     }
 
     double angle(double time) { return motion.at(time); }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof ServerLevel server) server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+    }
 
     @Override
     public void setBlockState(BlockState state) {

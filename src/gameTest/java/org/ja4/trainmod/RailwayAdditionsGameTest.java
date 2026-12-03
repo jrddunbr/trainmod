@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -351,16 +352,25 @@ final class RailwayAdditionsGameTest {
     }
 
     static void steamTenderControls(GameTestHelper test) {
+        steamTenderControls(test, TrainVehicle.Kind.STEAM_LOCOMOTIVE, 242);
+    }
+
+    static void model60TenderControls(GameTestHelper test) {
+        steamTenderControls(test, TrainVehicle.Kind.MODEL_60, 285);
+    }
+
+    private static void steamTenderControls(GameTestHelper test, TrainVehicle.Kind kind, int testHeight) {
         ServerLevel level = test.getLevel();
-        BlockPos start = isolatedTrack(test, 242);
+        BlockPos start = isolatedTrack(test, testHeight);
         for (int z = 0; z <= 14; z++) RailwayGameTests.straight(level, start.south(z), 0);
-        var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.STEAM_LOCOMOTIVE, start.south(8));
+        var engine = RailwayGameTests.vehicle(level, kind, start.south(8));
         var tender = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TENDER, start.south(4));
         var cursor = tender.cursor();
         tender.moveToRail(new RailNetwork.Position(cursor.rail(), cursor.distance(), -cursor.forward()));
         var driver = test.makeMockServerPlayerInLevel();
         var bystander = test.makeMockServerPlayerInLevel();
         couple(driver, engine, -1, tender, -1);
+        test.assertTrue(engine.coupledId(1) == tender.getId(), "The steam engine couples directly to the standard tender");
         tender.supplies.setItem(0, new ItemStack(Items.COAL));
         tender.supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
         driver.setPos(tender.position().add(0, 1, 0));
@@ -392,8 +402,63 @@ final class RailwayAdditionsGameTest {
                 driver.stopRiding();
                 engine.discard();
                 tender.discard();
+                level.getServer().getPlayerList().remove(driver);
+                level.getServer().getPlayerList().remove(bystander);
             })
             .thenSucceed();
+    }
+
+    static void couplingLengthLimit(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos craneRail = isolatedTrack(test, 303).south(9);
+        var forced = new HashSet<ChunkPos>();
+        for (int z = -64; z <= 16; z += 16) {
+            var chunk = ChunkPos.containing(craneRail.south(z));
+            if (level.setChunkForced(chunk.x(), chunk.z(), true)) forced.add(chunk);
+        }
+        for (int z = -64; z <= 8; z++) RailwayGameTests.straight(level, craneRail.south(z), 0);
+        test.runAfterDelay(4, () -> {
+            var player = test.makeMockServerPlayerInLevel();
+            var cars = new ArrayList<TrainVehicle>();
+            try {
+                var crane = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, craneRail);
+                cars.add(crane);
+                var tail = crane;
+                var kind = TrainVehicle.Kind.FLATCAR;
+                for (int i = 1; i < 24; i++) {
+                    var position = RailNetwork.advance(level, tail.cursor(), -(tail.kind.length + kind.length) / 2);
+                    var flat = RailwayGameTests.vehicle(level, kind, position.trackCell());
+                    cars.add(flat);
+                    flat.moveToRail(position);
+                    tail = flat;
+                }
+                for (int i = 0; i < cars.size(); i++) {
+                    var car = cars.get(i);
+                    var saved = output(level);
+                    car.addAdditionalSaveData(saved);
+                    if (i > 0) saved.store("Front", UUIDUtil.CODEC, cars.get(i - 1).getUUID());
+                    if (i + 1 < cars.size()) saved.store("Rear", UUIDUtil.CODEC, cars.get(i + 1).getUUID());
+                    car.readAdditionalSaveData(input(level, saved));
+                }
+                test.assertTrue(crane.loadedTrain(level).size() == 24, "The saved 24-vehicle crane train is loaded");
+                var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.OPEN_PASSENGER_CAR, craneRail.south(5));
+                cars.add(coach);
+                var cursor = coach.cursor();
+                coach.moveToRail(new RailNetwork.Position(cursor.rail(), cursor.distance(), -cursor.forward()));
+                couple(player, crane, 1, coach, 1);
+                player.connection.getConnection().flushChannel();
+                var notices = RailwayGameTests.overlayMessages(player);
+                test.assertTrue(!notices.isEmpty() && notices.getLast().equals(
+                    Component.translatable("message.trainmod.coupler_limit", 24)), "Coupling reports the train length limit: " + notices);
+                test.assertTrue(coach.loadedTrain(level).size() == 1 && crane.loadedTrain(level).size() == 24
+                    && tail.loadedTrain(level).size() == 24, "The length check leaves the 24-vehicle train and coach in place");
+                test.succeed();
+            } finally {
+                cars.forEach(TrainVehicle::discard);
+                level.getServer().getPlayerList().remove(player);
+                forced.forEach(chunk -> level.setChunkForced(chunk.x(), chunk.z(), false));
+            }
+        });
     }
 
     static void touchingTender(GameTestHelper test) {
@@ -1354,7 +1419,8 @@ final class RailwayAdditionsGameTest {
                 "Four sections spend twelve rails, four tie bundles, and one cobblestone across the three cars");
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 8 && level.getBlockState(branch).isAir(),
                 "The excavation follows logs above and diagonally beyond its face");
-            test.assertTrue(pig.isAlive() && Math.abs(pig.getX() - bore.getX()) > 1,
+            double clearance = (bore.kind.width + pig.getBbWidth()) / 2;
+            test.assertTrue(pig.isAlive() && Math.abs(pig.getX() - bore.getX()) >= clearance,
                 "The bore pushes a mob to the side and continues laying track");
         } finally {
             driver.stopRiding();
@@ -1406,7 +1472,12 @@ final class RailwayAdditionsGameTest {
             restored.readAdditionalSaveData(vehicleData(level, passengerCar));
             test.assertTrue(passengerCar.treecuttersActive() && restored.treecuttersActive(), "The lit lantern state survives a reload");
         });
-        test.runAtTickTime(12, () -> workers.add(level.getEntitiesOfClass(TreecuttersWorker.class, new AABB(root).inflate(10)).getFirst()));
+        test.runAtTickTime(12, () -> {
+            var worker = level.getEntitiesOfClass(TreecuttersWorker.class, new AABB(root).inflate(10)).getFirst();
+            workers.add(worker);
+            assertTreecutterReport(test, operator, worker,
+                Component.translatable("message.trainmod.treecutter_cutting", Blocks.OAK_LOG.getName()));
+        });
         test.runAtTickTime(54, () -> {
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 6 && level.getBlockState(branch).isAir(),
                 "The villager walks to the edge of the six-block radius and puts the whole tree in the gondola before the teleport timeout");
@@ -1433,6 +1504,7 @@ final class RailwayAdditionsGameTest {
             test.assertTrue(worker.isAlive() && worker.distanceToSqr(Vec3.atCenterOf(floating)) < 5 * 5
                 && level.getBlockState(floating).isAir(),
                 "An out-of-range worker on a job teleports to the log and cuts it");
+            assertTreecutterReport(test, operator, worker, Component.translatable("message.trainmod.treecutter_returning"));
         });
         test.runAtTickTime(130, () -> {
             test.assertTrue(level.getBlockState(floating).isAir() && gondola.cargo.countItem(Items.BIRCH_LOG) == 1,
@@ -1456,6 +1528,7 @@ final class RailwayAdditionsGameTest {
             test.assertTrue(level.getBlockState(tunnelLog.below()).is(Blocks.STONE)
                 && level.getBlockState(tunnelLog).is(Blocks.OAK_LOG) && workers.getLast().getVehicle() == passengerCar,
                 "Under a non-log tunnel roof the worker stays aboard and leaves the log overhead intact");
+            assertTreecutterReport(test, operator, workers.getLast(), Component.translatable("message.trainmod.treecutter_aboard"));
             useTreecuttersControl(test, operator, passengerCar, VehicleHitboxes.Component.TREECUTTERS_LANTERN);
             test.assertTrue(!passengerCar.treecuttersActive() && workers.getLast().isRemoved(),
                 "Extinguishing the lantern immediately dismisses the worker");
@@ -1467,6 +1540,18 @@ final class RailwayAdditionsGameTest {
             level.getServer().getPlayerList().remove(operator);
             test.succeed();
         });
+    }
+
+    private static void assertTreecutterReport(GameTestHelper test, ServerPlayer player, TreecuttersWorker worker, Component expected) {
+        test.assertTrue(worker.workStatus().filter(expected::equals).isPresent(),
+            "The worker exposes its current job to Jade: " + worker.workStatus());
+        int count = RailwayGameTests.overlayMessages(player).size();
+        var result = worker.mobInteract(player, InteractionHand.MAIN_HAND);
+        player.connection.getConnection().flushChannel();
+        var messages = RailwayGameTests.overlayMessages(player);
+        test.assertTrue(result.consumesAction() && messages.size() == count + 1 && messages.getLast().equals(expected),
+            "Right-clicking the worker reports the same job to the player. Result: " + result
+                + ", new messages: " + messages.subList(count, messages.size()));
     }
 
     static void treecuttersSwimmingAndOverhead(GameTestHelper test) {
@@ -1535,7 +1620,7 @@ final class RailwayAdditionsGameTest {
             gondola.cargo.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
         }
         gondola.cargo.setItem(0, new ItemStack(Items.OAK_LOG, 63));
-        Vec3 ground = Vec3.atBottomCenterOf(stump.south()).add(0, 0.25, 0);
+        Vec3 ground = Vec3.atBottomCenterOf(root.east(5).south(3)).add(0, 0.25, 0);
         for (var item : List.of(Items.STICK, Items.OAK_SAPLING, Items.APPLE, Items.DIRT)) {
             var drop = new ItemEntity(level, ground.x, ground.y, ground.z, new ItemStack(item), 0, 0, 0);
             drop.setNoPickUpDelay();
@@ -1549,6 +1634,12 @@ final class RailwayAdditionsGameTest {
             player.setPos(Vec3.atBottomCenterOf(root));
         });
         var area = new AABB(stump).inflate(3);
+        var reports = new HashSet<Component>();
+        test.onEachTick(() -> {
+            for (var worker : level.getEntitiesOfClass(TreecuttersWorker.class, area.inflate(2))) {
+                worker.workStatus().ifPresent(reports::add);
+            }
+        });
         test.runAtTickTime(50, () -> {
             test.assertTrue(level.getBlockState(stump).isAir() && gondola.cargo.countItem(Items.OAK_LOG) == 64
                 && level.getEntitiesOfClass(ItemEntity.class, area, item -> item.getItem().is(Items.OAK_LOG))
@@ -1564,8 +1655,61 @@ final class RailwayAdditionsGameTest {
             test.assertTrue(gondola.cargo.countItem(Items.DIRT) == 0
                 && !level.getEntitiesOfClass(ItemEntity.class, area, item -> item.getItem().is(Items.DIRT)).isEmpty(),
                 "Other ground items stay where they were dropped");
+            test.assertTrue(List.of(Items.APPLE, Items.STICK, Items.OAK_SAPLING).stream()
+                .anyMatch(item -> reports.contains(Component.translatable("message.trainmod.treecutter_collecting",
+                    new ItemStack(item).getHoverName()))), "A villager en route to a drop reports the item it is collecting");
             car.discard();
             gondola.discard();
+            level.getServer().getPlayerList().remove(player);
+            test.succeed();
+        });
+    }
+
+    static void treecuttersPickupAroundTrain(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos root = isolatedTrack(test, 270).south(7);
+        for (int z = -7; z <= 7; z++) {
+            RailwayGameTests.straight(level, root.south(z), 0);
+            for (int x = -3; x <= 3; x++) {
+                level.setBlockAndUpdate(root.offset(x, -1, z), Blocks.DIRT.defaultBlockState());
+            }
+        }
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR, root);
+        var north = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, root.north(3));
+        var south = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, root.south(3));
+        var player = test.makeMockServerPlayerInLevel();
+        var walkedSides = new HashSet<Direction>();
+        test.runAtTickTime(4, () -> {
+            couple(player, car, -1, north, 1);
+            couple(player, car, 1, south, -1);
+            test.assertTrue(car.loadedTrain(level).size() == 3, "The three cars form an eight-block consist");
+            Vec3 center = Vec3.atBottomCenterOf(root);
+            for (int z = -3; z <= 3; z++) {
+                for (int side : new int[]{-1, 1}) {
+                    var item = side < 0 ? Items.BIRCH_SAPLING : Items.OAK_SAPLING;
+                    var drop = new ItemEntity(level, center.x + side * 1.2, center.y + 0.1, center.z + z,
+                        new ItemStack(item), 0, 0, 0);
+                    drop.setNoPickUpDelay();
+                    level.addFreshEntity(drop);
+                }
+            }
+            useTreecuttersControl(test, player, car, VehicleHitboxes.Component.TREECUTTERS_LANTERN);
+            player.setPos(center.add(3, 1, -6));
+        });
+        test.onEachTick(() -> {
+            for (var worker : level.getEntitiesOfClass(TreecuttersWorker.class, new AABB(root).inflate(12))) {
+                if (worker.onGround() && !worker.isPassenger()) {
+                    if (worker.getX() >= car.getBoundingBox().maxX + worker.getBbWidth() / 2) walkedSides.add(Direction.EAST);
+                    if (worker.getX() <= car.getBoundingBox().minX - worker.getBbWidth() / 2) walkedSides.add(Direction.WEST);
+                }
+            }
+        });
+        test.runAtTickTime(230, () -> {
+            int birch = north.cargo.countItem(Items.BIRCH_SAPLING) + south.cargo.countItem(Items.BIRCH_SAPLING);
+            int oak = north.cargo.countItem(Items.OAK_SAPLING) + south.cargo.countItem(Items.OAK_SAPLING);
+            test.assertTrue(birch == 7 && oak == 7, "The worker collects every sapling on both sides: " + birch + " birch, " + oak + " oak");
+            test.assertTrue(walkedSides.size() == 2, "The worker reaches both sides of the train on foot");
+            for (var stock : List.of(car, north, south)) stock.discard();
             level.getServer().getPlayerList().remove(player);
             test.succeed();
         });

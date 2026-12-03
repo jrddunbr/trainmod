@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.resources.Identifier;
@@ -162,6 +163,8 @@ public final class TrainClient {
         event.registerEntityRenderer(Trainmod.MOUNTED_BUFFER.get(),
             context -> new VehicleRenderer<>(context, VehicleModels.buffer(), null));
         event.registerEntityRenderer(Trainmod.TREECUTTERS_WORKER.get(), net.minecraft.client.renderer.entity.VillagerRenderer::new);
+        event.registerEntityRenderer(Trainmod.STATION_SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
+        event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
         event.registerBlockEntityRenderer(Trainmod.CATENARY_ANCHOR.get(), context -> new CatenaryRenderer());
@@ -284,8 +287,11 @@ public final class TrainClient {
         float rightDoorProgress;
         float handbrakeAngle;
         float wheelPhase;
+        List<ItemStackRenderState> model60Parts = List.of();
         final float[] pantographHeights = new float[2];
         float boreTireExtension;
+        float boreCutterExtension;
+        float boreTurn;
         int headlight;
         boolean treecuttersActive;
         boolean craneEnabled;
@@ -324,6 +330,7 @@ public final class TrainClient {
     }
 
     private static final class VehicleRenderer<T extends Entity> extends EntityRenderer<T, VehicleState> {
+        private static final List<String> MODEL_60_PARTS = List.of("body", "axle_1", "axle_2", "axle_3");
         private static final RenderType MATERIAL = RenderTypes.entityCutout(
             Identifier.fromNamespaceAndPath(Trainmod.ID, "textures/entity/vehicle_paint.png"));
         private static final RenderType GRAVEL = RenderTypes.entityCutout(Identifier.withDefaultNamespace("textures/block/gravel.png"));
@@ -349,7 +356,12 @@ public final class TrainClient {
         private final ModelPart bulkSurface;
         private final MetricEntityModel drawbar;
         private final List<VehicleModels.Wheel> wheels;
+        private final boolean model60;
+        private List<ItemStack> model60Parts = List.of();
         private final Map<Integer, ModelPart> boreRoadGear;
+        private final Map<Integer, ModelPart> boreHub;
+        private final Map<Integer, ModelPart> borePetal;
+        private final Map<Integer, ModelPart> boreBeltCleat;
         private final MetricEntityModel pantographArm;
         private final Map<Integer, ModelPart> pantographHead;
         private final List<Map<Integer, ModelPart>> wheelParts;
@@ -367,7 +379,8 @@ public final class TrainClient {
         VehicleRenderer(EntityRendererProvider.Context context, List<VehicleModels.Box> boxes, TrainVehicle.Kind kind) {
             super(context);
             shadowRadius = 0.9f;
-            groups = bakeVehicleCubes(boxes);
+            model60 = kind == TrainVehicle.Kind.MODEL_60;
+            groups = model60 ? Map.of() : bakeVehicleCubes(boxes);
             lettering = kind == null ? null : new VehicleLettering(kind, getFont());
             MeshDefinition model = new MeshDefinition();
             model.getRoot().addOrReplaceChild("drawbar", CubeListBuilder.create().texOffs(0, 0)
@@ -389,7 +402,11 @@ public final class TrainClient {
                 new VehicleModels.Box(0x3c3531, (float) (-16 * Pantographs.HALF_HEAD), -0.48f, -0.55f,
                     (float) (32 * Pantographs.HALF_HEAD), 0.48f, 1.1f),
                 new VehicleModels.Box(0x76736e, -3.7f, -0.95f, -1.15f, 7.4f, 0.47f, 2.3f))) : Map.of();
-            boreRoadGear = kind == TrainVehicle.Kind.TUNNEL_BORE ? bakeVehicleCubes(VehicleModels.boreRoadGear()) : Map.of();
+            boolean bore = kind == TrainVehicle.Kind.TUNNEL_BORE;
+            boreRoadGear = bore ? bakeVehicleCubes(VehicleModels.boreRoadGear()) : Map.of();
+            boreHub = bore ? bakeVehicleCubes(BoreCutter.HUB) : Map.of();
+            borePetal = bore ? bakeVehicleCubes(BoreCutter.PETAL) : Map.of();
+            boreBeltCleat = bore ? bakeVehicleCubes(VehicleModels.boreBeltCleat()) : Map.of();
             wheelParts = wheels.stream().map(wheel -> bakeVehicleCubes(wheel.boxes())).toList();
             rods = wheels.isEmpty() ? Map.of() : bakeVehicleCubes(VehicleModels.steamRods(kind));
             piston = wheels.isEmpty() ? null : metric(bakeVehicleCubes(List.of(
@@ -421,6 +438,12 @@ public final class TrainClient {
             return bakeColoredCubes(boxes, VehiclePaint.ATLAS_WIDTH, VehiclePaint.ATLAS_HEIGHT);
         }
 
+        private static ItemStack model60Part(String part) {
+            var stack = new ItemStack(Trainmod.VEHICLE_ITEMS.get(TrainVehicle.Kind.MODEL_60).get());
+            stack.set(DataComponents.ITEM_MODEL, Identifier.fromNamespaceAndPath(Trainmod.ID, "model_60_" + part));
+            return stack;
+        }
+
         private static MetricEntityModel metric(ModelPart part) { return new MetricEntityModel(part, 16f / VehiclePaint.ATLAS_WIDTH); }
 
         private static ModelPart bulkSurface(TrainVehicle.Kind kind) {
@@ -433,7 +456,11 @@ public final class TrainClient {
         }
 
         @Override
-        public VehicleState createRenderState() { return new VehicleState(); }
+        public VehicleState createRenderState() {
+            var state = new VehicleState();
+            if (model60) state.model60Parts = MODEL_60_PARTS.stream().map(part -> new ItemStackRenderState()).toList();
+            return state;
+        }
 
         @Override
         public void extractRenderState(T entity, VehicleState state, float partial) {
@@ -454,10 +481,16 @@ public final class TrainClient {
                 state.rightDoorProgress = train.doorProgress(false, partial);
                 state.handbrakeAngle = train.handbrakeAngle(partial);
                 state.wheelPhase = train.wheelPhase(partial);
+                if (model60 && model60Parts.isEmpty()) model60Parts = MODEL_60_PARTS.stream().map(VehicleRenderer::model60Part).toList();
+                for (int part = 0; part < model60Parts.size(); part++) {
+                    itemModels.updateForNonLiving(state.model60Parts.get(part), model60Parts.get(part), ItemDisplayContext.NONE, entity);
+                }
                 for (int head = 0; pantographArm != null && head < 2; head++) {
                     state.pantographHeights[head] = train.pantographHeight(head, partial);
                 }
                 state.boreTireExtension = train.boreTireExtension(partial);
+                state.boreCutterExtension = train.boreCutterExtension(partial);
+                state.boreTurn = train.boreTurn(partial);
                 state.headlight = train.headlight();
                 state.treecuttersActive = train.treecuttersActive();
                 if (!craneBoom.isEmpty()) {
@@ -492,6 +525,12 @@ public final class TrainClient {
         protected AABB getBoundingBoxForCulling(T entity, float partial) {
             AABB bounds = super.getBoundingBoxForCulling(entity, partial).inflate(0.5);
             if (pantographArm != null) return bounds.expandTowards(0, 3.4, 0);
+            if (!boreHub.isEmpty()) {
+                var front = Vec3.directionFromRotation(entity.getXRot(), entity.getYRot()).scale(BoreCutter.FRONT_Z);
+                double radius = Math.max(BoreCutter.HALF_HEIGHT, BoreCutter.HALF_WIDTH);
+                return bounds.minmax(AABB.ofSize(entity.position().add(front).add(0, BoreCutter.CENTER_Y, 0),
+                    2 * radius, 2 * radius, 2 * radius));
+            }
             if (entity instanceof TrainVehicle train && train.freightLoad().hasModel()) {
                 return bounds.expandTowards(0, 1.45, 0);
             }
@@ -506,6 +545,7 @@ public final class TrainClient {
             pose.rotateDegrees(Axis.XP, state.pitch);
             pose.rotateDegrees(Axis.ZP, (float) Math.toDegrees(Math.atan(state.bank)));
             submitParts(groups, state, pose, collector);
+            if (!state.model60Parts.isEmpty()) submitModel60(state, pose, collector);
             if (pantographArm != null) submitPantographs(state, pose, collector);
             if (!wheels.isEmpty()) submitSteamGear(state, pose, collector);
             if (!boreRoadGear.isEmpty()) {
@@ -513,6 +553,7 @@ public final class TrainClient {
                 pose.translate(0, -state.boreTireExtension, 0);
                 submitParts(boreRoadGear, state, pose, collector);
                 pose.popPose();
+                submitBoreEquipment(state, pose, collector);
             }
             if (!lights.isEmpty()) {
                 for (int end : new int[]{-1, 1}) {
@@ -572,6 +613,34 @@ public final class TrainClient {
             super.submit(state, pose, collector, camera);
         }
 
+        private void submitBoreEquipment(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
+            var cutter = BoreCutter.pose(state.boreCutterExtension);
+            pose.pushPose();
+            pose.translate(0, BoreCutter.CENTER_Y, BoreCutter.FRONT_Z);
+            pose.scale(cutter.scaleX(), cutter.scaleY(), 1);
+            pose.rotateDegrees(Axis.ZP, state.boreTurn);
+            submitParts(boreHub, state, pose, collector);
+            for (int petal = 0; petal < BoreCutter.PETALS; petal++) {
+                pose.pushPose();
+                pose.rotateDegrees(Axis.ZP, petal * BoreCutter.PETAL_ANGLE);
+                pose.translate(0, BoreCutter.HINGE / 16, 0);
+                pose.rotateDegrees(Axis.XP, -cutter.fold());
+                submitParts(borePetal, state, pose, collector);
+                pose.popPose();
+            }
+            pose.popPose();
+
+            int cleats = 9;
+            double phase = state.boreTurn / 360.0;
+            double offset = phase - Math.floor(phase);
+            for (int cleat = 0; cleat < cleats; cleat++) {
+                pose.pushPose();
+                pose.translate(0, 0, VehicleModels.BORE_BELT_START + (cleat + 1 - offset) * VehicleModels.BORE_BELT_RUN / cleats);
+                submitParts(boreBeltCleat, state, pose, collector);
+                pose.popPose();
+            }
+        }
+
         private void submitCrane(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
             int visibleKits = Math.min(6, state.craneKits == 0 ? 0 : 1 + (state.craneKits - 1) / 4);
             submitParts(craneCargo.get(visibleKits), state, pose, collector);
@@ -592,6 +661,23 @@ public final class TrainClient {
             pose.translate(-cranePivot.x, -cranePivot.y, -cranePivot.z);
             submitParts(craneBoom, state, pose, collector);
             pose.popPose();
+        }
+
+        private static void submitModel60(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
+            for (int i = 0; i < state.model60Parts.size(); i++) {
+                pose.pushPose();
+                if (i > 0) {
+                    double z = Model60.longitudinal(Model60.AXLE_Z.get(i - 1));
+                    pose.translate(0, Model60.WHEEL_RADIUS, z);
+                    pose.rotateDegrees(Axis.XP, state.wheelPhase);
+                    pose.translate(0, -Model60.WHEEL_RADIUS, -z);
+                }
+                // The inventory parts are half size and face north in the model's coordinates.
+                pose.rotateDegrees(Axis.YP, 180);
+                pose.scale(2, 2, 2);
+                state.model60Parts.get(i).submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+                pose.popPose();
+            }
         }
 
         private void submitSteamGear(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {

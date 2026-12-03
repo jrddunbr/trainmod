@@ -1,0 +1,23 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "trainmod:item/model_60/body"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "trainmod:item/model_60/axle_1"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "trainmod:item/model_60/axle_2"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "trainmod:item/model_60/axle_3"
+      }
+    ]
+  }
+}

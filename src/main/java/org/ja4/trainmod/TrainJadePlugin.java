@@ -14,6 +14,23 @@ public final class TrainJadePlugin implements IWailaPlugin {
     @Override
     public void registerClient(IWailaClientRegistration registration) {
         registration.registerEntityComponent(RailcarIdentityProvider.INSTANCE, TrainVehicle.class);
+        registration.registerEntityComponent(TreecutterStatusProvider.INSTANCE, TreecuttersWorker.class);
+    }
+
+    private enum TreecutterStatusProvider implements IEntityComponentProvider {
+        INSTANCE;
+
+        private static final Identifier ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "treecutter_status");
+
+        @Override
+        public Identifier getUid() { return ID; }
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, EntityAccessor accessor, IPluginConfig config) {
+            if (accessor.getEntity() instanceof TreecuttersWorker worker) {
+                worker.workStatus().ifPresent(status -> tooltip.add(status));
+            }
+        }
     }
 
     private enum RailcarIdentityProvider implements IEntityComponentProvider {

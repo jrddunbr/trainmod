@@ -2,13 +2,25 @@ package org.ja4.trainmod;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 final class SwitchStandModel {
     static final int METAL = 0x343840;
     static final int WHITE = 0xe3dcc5;
     static final int RED = 0xbe2f2b;
+    static final int DIAGONAL_YAW = -45;
 
     private SwitchStandModel() {}
+
+    static int yaw(Direction facing, boolean diagonal) {
+        return -90 * facing.get2DDataValue() + (diagonal ? DIAGONAL_YAW : 0);
+    }
+
+    static int yaw(BlockState state) {
+        return yaw(state.getValue(HorizontalDirectionalBlock.FACING), state.getValue(RailwayBlocks.Stand.DIAGONAL));
+    }
 
     static List<VehicleModels.Box> base() {
         return List.of(new VehicleModels.Box(METAL, -5, 0, -5, 10, 2, 10),

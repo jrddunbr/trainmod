@@ -33,71 +33,104 @@ final class CatenaryPowerGameTest {
         var level = test.getLevel();
         BlockPos root = site(test, 120).west(128).south(128);
         var forced = new HashSet<ChunkPos>();
-        for (int x : new int[]{0, 16, 32}) {
-            for (int z : new int[]{-8, 0, 16}) force(level, forced, root.offset(x, 0, z));
-        }
-        BlockPos bankSite = root.south(5).west(TransformerBank.TRACK_OFFSET);
-        maintenanceBed(level, root, -6, 6, -4, 21);
-        straightLine(level, root, -2, 19);
-        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, root);
-        var steel = VehicleModels.craneCargo(car.kind, 6).stream()
-            .filter(box -> box.color() == CatenaryTower.STEEL_COLOR).toList();
-        double end = car.kind.length * 8;
-        test.assertTrue(steel.size() == 18 && steel.stream().allMatch(piece ->
-            Math.abs(piece.length() - 57) < 0.0001 && piece.z() >= -end && piece.z() + piece.length() <= end),
-            "The rack holds six full-length masts between the couplers");
-        var player = test.makeMockServerPlayerInLevel();
-        player.setPos(Vec3.atBottomCenterOf(root.east(4)));
-        var kit = Trainmod.CATENARY_SINGLE.asItem();
-        car.cargo.setItem(0, new ItemStack(kit, 4));
-        flipCraneLever(test, car, player);
+        try {
+            for (int x : new int[]{0, 16, 32}) {
+                for (int z : new int[]{-8, 0, 16}) force(level, forced, root.offset(x, 0, z));
+            }
+            maintenanceBed(level, root, -6, 6, -4, 21);
+            straightLine(level, root, -2, 19);
 
-        BlockPos curve = root.east(15);
-        BlockPos turnout = curve.above(10);
-        maintenanceBed(level, curve, -5, 7, -5, 10);
-        maintenanceBed(level, turnout, -5, 7, -5, 10);
-        RailwayGameTests.piece(level, curve, TrackGeometry.Kind.CURVE_SMALL, 0, true);
-        RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
-        test.assertTrue(maintenanceSiteOn(level, curve, 0), "A curved route has an outside pole site with train clearance");
-        test.assertTrue(maintenanceSiteOn(level, turnout, 1), "The diverging turnout route has a safe pole site");
+            BlockPos curve = root.east(15);
+            BlockPos turnout = curve.above(10);
+            maintenanceBed(level, curve, -5, 7, -5, 10);
+            maintenanceBed(level, turnout, -5, 7, -5, 10);
+            RailwayGameTests.piece(level, curve, TrackGeometry.Kind.CURVE_SMALL, 0, true);
+            RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
+            test.assertTrue(maintenanceSiteOn(level, curve, 0), "A curved route has an outside pole site with train clearance");
+            test.assertTrue(maintenanceSiteOn(level, turnout, 1), "The diverging turnout route has a safe pole site");
 
-        test.startSequence()
-            .thenWaitUntil(() -> test.assertTrue(car.craneEnabled() && car.getFirstPassenger() instanceof TreecuttersWorker
-                && car.craneKits() == 3, "The lever boards the operator and installs one pole from cargo"))
-            .thenExecute(() -> car.moveToRail(RailwayGameTests.at(level, root.south(7))))
-            .thenExecuteAfter(4, () -> {
+            var player = test.makeMockServerPlayerInLevel();
+            var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, root);
+            try {
+                player.setPos(Vec3.atBottomCenterOf(root.east(4)));
+                var steel = VehicleModels.craneCargo(car.kind, 6).stream()
+                    .filter(box -> box.color() == CatenaryTower.STEEL_COLOR).toList();
+                double end = car.kind.length * 8;
+                test.assertTrue(steel.size() == 18 && steel.stream().allMatch(piece ->
+                    Math.abs(piece.length() - 57) < 0.0001 && piece.z() >= -end && piece.z() + piece.length() <= end),
+                    "The rack holds six full-length masts between the couplers");
+
+                car.cargo.setItem(0, new ItemStack(Trainmod.CATENARY_SINGLE.asItem(), 4));
+                flipCraneLever(test, car, player);
+                tickCraneCar(level, car);
+                test.assertTrue(car.craneEnabled() && car.getFirstPassenger() instanceof TreecuttersWorker
+                    && car.craneKits() == 3, "The lever boards the operator and installs one pole from cargo");
+
+                car.moveToRail(RailwayGameTests.at(level, root.south(7)));
+                tickCraneCar(level, car);
                 test.assertTrue(car.craneKits() == 3 && !car.catenaryLive(), "The crane skips a close site and the lamp stays dark");
+
                 car.moveToRail(RailwayGameTests.at(level, root.south(8)));
-            })
-            .thenExecuteAfter(4, () -> {
-                test.assertTrue(car.craneKits() == 2 && Catenary.continuous(level, RailwayGameTests.at(level, root.south(4))),
+                tickCraneCar(level, car);
+                var midpoint = RailwayGameTests.at(level, root.south(4));
+                test.assertTrue(car.craneKits() == 2 && Catenary.continuous(level, midpoint),
                     "Two installed poles eight blocks apart form a continuous span");
-                car.moveToRail(RailwayGameTests.at(level, root.south(4)));
+
+                car.moveToRail(midpoint);
+                BlockPos bankSite = root.south(5).west(TransformerBank.TRACK_OFFSET);
                 var bank = installBank(level, bankSite, Direction.EAST);
                 bank.energy.set(200);
-            })
-            .thenExecuteAfter(8, () -> {
-                test.assertTrue(car.catenaryLive(), "The side lamp detects available power on the wire above the car");
-                ((TransformerBank.Bank) level.getBlockEntity(bankSite)).energy.set(0);
-            })
-            .thenExecuteAfter(5, () -> {
-                test.assertTrue(!car.catenaryLive(), "The side lamp goes dark when the wire's supply runs out");
-                for (BlockPos pos : BlockPos.betweenClosed(root.offset(-3, 2, 13), root.offset(3, 2, 19))) {
-                    level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
-                }
-                car.moveToRail(RailwayGameTests.at(level, root.south(16)));
-            })
-            .thenExecuteAfter(5, () -> {
-                var position = RailwayGameTests.at(level, root.south(16));
-                test.assertTrue(CatenaryWorkCar.findSite(level, position, root.south(16)) == null && car.craneKits() == 2,
-                    "An obstructed site spends no pole kit");
-                flipCraneLever(test, car, player);
-                test.assertTrue(!car.craneEnabled() && car.getFirstPassenger() == null, "The lever parks the crew");
-                car.discard();
-                level.getServer().getPlayerList().remove(player);
-                unforce(level, forced);
-            })
-            .thenSucceed();
+                // The world's block entity tick registers the newly installed poles and transformer.
+                test.runAfterDelay(2, () -> {
+                    try {
+                        verifyCranePowerAndParking(test, root, car, player, bank);
+                    } finally {
+                        clearCraneFixture(level, car, player);
+                        unforce(level, forced);
+                    }
+                    test.succeed();
+                });
+            } catch (RuntimeException | Error failure) {
+                clearCraneFixture(level, car, player);
+                throw failure;
+            }
+        } catch (RuntimeException | Error failure) {
+            unforce(level, forced);
+            throw failure;
+        }
+    }
+
+    private static void verifyCranePowerAndParking(GameTestHelper test, BlockPos root, TrainVehicle car,
+                                                   ServerPlayer player, TransformerBank.Bank bank) {
+        var level = test.getLevel();
+        tickCraneCar(level, car);
+        test.assertTrue(car.catenaryLive(), "The side lamp detects available power on the wire above the car");
+        bank.energy.set(0);
+        tickCraneCar(level, car);
+        test.assertTrue(!car.catenaryLive(), "The side lamp goes dark when the wire's supply runs out");
+
+        for (BlockPos pos : BlockPos.betweenClosed(root.offset(-3, 2, 13), root.offset(3, 2, 19))) {
+            level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        }
+        var position = RailwayGameTests.at(level, root.south(16));
+        car.moveToRail(position);
+        tickCraneCar(level, car);
+        test.assertTrue(CatenaryWorkCar.findSite(level, position, root.south(16)) == null && car.craneKits() == 2,
+            "An obstructed site spends no pole kit");
+        flipCraneLever(test, car, player);
+        test.assertTrue(!car.craneEnabled() && car.getFirstPassenger() == null, "The lever parks the crew");
+    }
+
+    private static void clearCraneFixture(ServerLevel level, TrainVehicle car, ServerPlayer player) {
+        if (car.getFirstPassenger() instanceof TreecuttersWorker worker) worker.discard();
+        car.discard();
+        level.getServer().getPlayerList().remove(player);
+    }
+
+    private static void tickCraneCar(ServerLevel level, TrainVehicle car) {
+        // Use the normal server entity tick and allow for the four-tick lamp refresh.
+        // The site is outside the GameTest chunks, where entities may not tick automatically.
+        for (int tick = 0; tick < 4; tick++) level.tickNonPassenger(car);
     }
 
     private static void flipCraneLever(GameTestHelper test, TrainVehicle car, ServerPlayer player) {

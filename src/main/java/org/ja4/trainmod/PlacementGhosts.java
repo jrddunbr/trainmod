@@ -15,7 +15,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -82,7 +81,7 @@ final class PlacementGhosts {
                 boolean connected = RailwayBlocks.Stand.connection(client.level, pos) != null;
                 var state = stand.getStateForPlacement(context);
                 var faces = new ArrayList<Quad>();
-                double facing = Math.toRadians(-90 * state.getValue(HorizontalDirectionalBlock.FACING).get2DDataValue());
+                double facing = Math.toRadians(SwitchStandModel.yaw(state));
                 double target = Math.toRadians(state.getValue(RailwayBlocks.Stand.TARGET).angle);
                 Vec3 origin = Vec3.atBottomCenterOf(pos);
                 int color = supported && connected ? STAND_CONNECTED : STAND;

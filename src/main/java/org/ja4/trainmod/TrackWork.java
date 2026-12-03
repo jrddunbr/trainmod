@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,6 +34,8 @@ import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import org.jspecify.annotations.Nullable;
 
 final class TrackWork {
+    static final int BORE_CUT_WIDTH = 3;
+    static final int BORE_CUT_HEIGHT = 4;
     private static final int RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.STRAIGHT);
     private static final int BRIDGE_RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.BRIDGE_STRAIGHT);
     private static final int BALLAST_DEPTH = 4;
@@ -95,7 +98,9 @@ final class TrackWork {
         int faces = 1 + (int) Math.floor(remaining / spacing);
         // Feed the rail at the middle of the machine, behind the cutting head.
         boolean lay = TrackGeometry.origin(next).subtract(start).dot(facing) <= travel + 0.32;
-        return excavate(level, driver, bore, next, facing, faces, lay, trailing);
+        Issue issue = excavate(level, driver, bore, next, facing, faces, lay, trailing);
+        if (issue == null) bore.markBoreCut();
+        return issue;
     }
 
     private static Issue excavate(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos next,
@@ -128,7 +133,7 @@ final class TrackWork {
             BlockPos center = next.offset(face * dx, 0, face * dz);
             if (face > 0 && RailNetwork.isRail(level.getBlockState(center))) break;
             for (BlockPos base : slice(center, dx, dz)) {
-                for (int height = 0; height < 4; height++) {
+                for (int height = 0; height < BORE_CUT_HEIGHT; height++) {
                     BlockPos cell = base.above(height);
                     changes.put(cell, Blocks.AIR.defaultBlockState());
                 }
@@ -141,6 +146,7 @@ final class TrackWork {
         if (!ConnectedLogs.follow(level, cutLogs, pos -> !pos.equals(foundation), logs)) return at("bore_too_many_logs", next);
         logs.forEach(pos -> changes.putIfAbsent(pos, Blocks.AIR.defaultBlockState()));
         if (lay) changes.put(next, Trainmod.TRACK.get(trackKind).get().segment(rotation, true, 0));
+        sealBoreLava(level, cut, foundation, changes);
         List<SimpleContainer> cargo = new ArrayList<>(gondolas);
         cargo.add(bore.cargo);
         cargo.add(bore.overflow);
@@ -151,11 +157,12 @@ final class TrackWork {
             if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
             if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
             if (!level.mayInteract(driver, cell)) return at("bore_protected", cell);
-            if (cell.getY() >= next.getY() && cut.contains(cell)) {
+            BlockState old = level.getBlockState(cell);
+            boolean sealsLava = old.is(Blocks.LAVA) && entry.getValue().is(Blocks.COBBLESTONE);
+            if (sealsLava || (cell.getY() >= next.getY() && cut.contains(cell))) {
                 Issue obstruction = faceObstruction(level, driver, bore, cell);
                 if (obstruction != null) return obstruction;
             }
-            BlockState old = level.getBlockState(cell);
             if (old == entry.getValue() || old.isAir() || old.liquid()) {
                 continue;
             }
@@ -179,6 +186,21 @@ final class TrackWork {
         return null;
     }
 
+    private static void sealBoreLava(ServerLevel level, Set<BlockPos> cut, BlockPos foundation,
+                                     Map<BlockPos, BlockState> changes) {
+        // Seal the outside of the cut in the same transaction so exposed lava cannot refill it.
+        for (BlockPos cell : cut) {
+            if (cell.equals(foundation)) continue;
+            for (Direction direction : Direction.values()) {
+                BlockPos boundary = cell.relative(direction);
+                if (!changes.containsKey(boundary) && level.isInWorldBounds(boundary) && level.isLoaded(boundary)
+                    && level.getBlockState(boundary).is(Blocks.LAVA)) {
+                    changes.put(boundary, Blocks.COBBLESTONE.defaultBlockState());
+                }
+            }
+        }
+    }
+
     private static Issue faceObstruction(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos cell) {
         AABB box = new AABB(cell);
         var players = level.getEntitiesOfClass(ServerPlayer.class, box, player -> player != driver && !player.isSpectator());
@@ -191,8 +213,9 @@ final class TrackWork {
     }
 
     private static List<BlockPos> slice(BlockPos center, int dx, int dz) {
-        BlockPos low = center.offset(-dz, 0, dx);
-        BlockPos high = center.offset(dz, 0, -dx);
+        int halfWidth = BORE_CUT_WIDTH / 2;
+        BlockPos low = center.offset(-dz * halfWidth, 0, dx * halfWidth);
+        BlockPos high = center.offset(dz * halfWidth, 0, -dx * halfWidth);
         if (dx == 0 || dz == 0) return List.of(low, center, high);
         // Clear the slivers at the diagonal corners, including the shoulders just behind the face.
         return List.of(center, low, high, center.offset(-dx, 0, 0), center.offset(dx, 0, 0),
@@ -246,6 +269,12 @@ final class TrackWork {
         int crestWidth = mode == TrainVehicle.BallastMode.WIDE ? 1 : 0;
         return used + BALLAST_PORTIONS * ballastRoadbed(level, driver, below, ballast, tangent, crestWidth, blocks, cargo,
             blockedByLeaves);
+    }
+
+    static void playBallastSound(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        var sound = Trainmod.BALLAST.get().defaultBlockState().getSoundType(level, pos, actor);
+        level.playSound(null, pos, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS,
+            (sound.getVolume() + 1) / 2, sound.getPitch() * 0.8f);
     }
 
     private static boolean bridgeFoundation(BlockState state) {

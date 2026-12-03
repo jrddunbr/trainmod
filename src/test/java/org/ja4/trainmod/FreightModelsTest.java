@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 final class FreightModelsTest {
@@ -18,14 +19,14 @@ final class FreightModelsTest {
                 faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(kind, true)));
                 faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(kind, false)));
             }
-            boolean steam = kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE;
+            boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
-                case STEAM_LOCOMOTIVE -> VehicleModels.Legend.CAB_IDENTITY;
+                case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
                 case LOCOMOTIVE, TENDER, ELECTRIC_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
-                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR -> VehicleModels.Legend.IDENTITY;
+                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR -> VehicleModels.Legend.IDENTITY;
             };
-            assertEquals(steam ? 3 : 4, surfaces.size(), kind.id());
+            assertEquals(kind == TrainVehicle.Kind.MODEL_60 ? 2 : steam ? 3 : 4, surfaces.size(), kind.id());
             for (var direction : List.of(Direction.EAST, Direction.WEST)) {
                 var side = surfaces.stream().filter(surface -> surface.outward() == direction).toList();
                 var identity = side.stream().filter(surface -> !surface.legend().isName()).findFirst().orElseThrow();
@@ -54,7 +55,7 @@ final class FreightModelsTest {
                         && center.y >= box.y() - 0.00001 && center.y <= box.y() + box.height() + 0.00001;
                 }), kind.id() + " " + surface);
             }
-            if (steam) assertTrue(surfaces.stream().anyMatch(surface ->
+            if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE) assertTrue(surfaces.stream().anyMatch(surface ->
                 surface.outward() == Direction.SOUTH && surface.legend() == VehicleModels.Legend.NUMBER));
         }
     }
@@ -198,9 +199,40 @@ final class FreightModelsTest {
     }
 
     @Test
+    void tunnelBoreFitsTheStandardLoadingGauge() {
+        var kind = TrainVehicle.Kind.TUNNEL_BORE;
+        assertEquals(TrainVehicle.Kind.CATENARY_CAR.width, kind.width);
+        assertEquals(TrainVehicle.Kind.CATENARY_CAR.height, kind.height);
+        var boxes = new ArrayList<>(VehicleModels.forKind(kind));
+        boxes.addAll(VehicleModels.boreRoadGear());
+        boxes.addAll(BoreCutter.stowedBoxes());
+        for (var box : boxes) {
+            assertTrue(box.x() >= -kind.width * 8 && box.x() + box.width() <= kind.width * 8,
+                "Bore part exceeds loading width: " + box);
+            assertTrue(box.z() >= -kind.length * 8 - 0.0001 && box.z() + box.length() <= kind.length * 8 + 0.0001,
+                "Bore part extends past the couplers: " + box);
+            assertTrue(box.y() + box.height() + TrackGeometry.RAIL_HEIGHT * 16 < CatenaryTower.MAST_MODEL_HEIGHT,
+                "Stowed bore part is taller than a catenary pole: " + box);
+        }
+    }
+
+    @Test
+    void boreCutterOpensToTheCutProfile() {
+        var pose = BoreCutter.pose(1);
+        float tip = BoreCutter.PETAL.getLast().y() + BoreCutter.PETAL.getLast().height();
+        var top = pose.point(new Vec3(0, tip, 0), 0, 0).scale(1 / 16.0);
+        var right = pose.point(new Vec3(0, tip, 0), BoreCutter.PETALS * 3 / 4, 0).scale(1 / 16.0);
+        var bottom = pose.point(new Vec3(0, tip, 0), BoreCutter.PETALS / 2, 0).scale(1 / 16.0);
+        var left = pose.point(new Vec3(0, tip, 0), BoreCutter.PETALS / 4, 0).scale(1 / 16.0);
+        assertEquals(TrackWork.BORE_CUT_HEIGHT, top.y - bottom.y, 0.005);
+        assertEquals(TrackWork.BORE_CUT_WIDTH, right.x - left.x, 0.005);
+        assertEquals(0, bottom.y + TrackGeometry.RAIL_HEIGHT, 0.005);
+    }
+
+    @Test
     void standardWheelPairsCenterUnderMirroredTruckFrames() {
         for (var kind : TrainVehicle.Kind.values()) {
-            if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE || kind == TrainVehicle.Kind.TUNNEL_BORE) continue;
+            if (kind.steam() || kind == TrainVehicle.Kind.TUNNEL_BORE) continue;
             var boxes = VehicleModels.bodyBoxes(kind);
             var wheels = boxes.stream().filter(box -> box.y() == 0 && box.x() > 0)
                 .mapToDouble(box -> (box.z() + box.length() / 2) / 16).sorted().toArray();

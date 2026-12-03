@@ -29,6 +29,7 @@ import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.DismountHelper;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.inventory.ChestMenu;
@@ -57,23 +58,21 @@ final class TrainVehicle extends VehicleEntity {
         FLATCAR(0.5625f, 2.50f, 0.90f, false),
         GONDOLA(0.8125f, 2.80f, 0.875f, false),
         BOXCAR(1.1875f, 3.00f, 0.90f, false),
-        TUNNEL_BORE(2.65f, 4.15f, true),
+        TUNNEL_BORE(2.5f, 4.15f, 0.95f, true),
         BALLAST_CAR(0.8125f, 2.85f, 0.875f, false),
         STEAM_LOCOMOTIVE(1.43f, 3.65f, 0.90f, true),
         TENDER(1.05f, 2.45f, 0.90f, false),
         ELECTRIC_SHUNTER(1.30f, 2.35f, 0.90f, true),
         TREECUTTERS_PASSENGER_CAR(2.45f, 1.90f, 0.95f, false),
         CATENARY_CAR(2.5f, 3.9f, 0.95f, false),
-        LONG_FLATCAR(0.5625f, 3.25f, 0.90f, false);
+        LONG_FLATCAR(0.5625f, 3.25f, 0.90f, false),
+        OPEN_PASSENGER_CAR(2.45f, LONG_FLATCAR.length, LONG_FLATCAR.width, false),
+        MODEL_60(Model60.HEIGHT, Model60.LENGTH, Model60.WIDTH, true);
 
         final float height;
         final float length;
         final float width;
         final boolean powered;
-
-        Kind(float height, float length, boolean powered) {
-            this(height, length, 1.5f, powered);
-        }
 
         Kind(float height, float length, float width, boolean powered) {
             this.height = height;
@@ -84,9 +83,11 @@ final class TrainVehicle extends VehicleEntity {
 
         String id() { return name().toLowerCase(Locale.ROOT); }
 
+        boolean steam() { return this == STEAM_LOCOMOTIVE || this == MODEL_60; }
+
         float brakeWheelHeight() {
             return switch (this) {
-                case FLATCAR, LONG_FLATCAR, CATENARY_CAR -> 7.5f;
+                case FLATCAR, LONG_FLATCAR, CATENARY_CAR, OPEN_PASSENGER_CAR -> 7.5f;
                 case GONDOLA -> 11.5f;
                 default -> 12;
             };
@@ -94,7 +95,7 @@ final class TrainVehicle extends VehicleEntity {
 
         double brakeWheelOffset() { return VehicleModels.BRAKE_X * width / 32.0; }
 
-        boolean passengerCar() { return this == GONDOLA || this == BOXCAR; }
+        boolean passengerCar() { return this == GONDOLA || this == BOXCAR || this == OPEN_PASSENGER_CAR; }
 
         boolean showsLoad() { return showsFreight() || this == BALLAST_CAR; }
 
@@ -136,6 +137,7 @@ final class TrainVehicle extends VehicleEntity {
         new java.util.concurrent.atomic.AtomicLong();
     private static final double ONE_MPH = 0.44704 / 20;
     private static final double COUPLING_NOTICE_RADIUS = 16;
+    private static final int MAX_CONSIST_VEHICLES = 24;
     private static final int BALLAST_RECHECK_DISTANCE = 32;
     private static final int BALLAST_RECHECK_BATCH = 4;
 
@@ -179,6 +181,8 @@ final class TrainVehicle extends VehicleEntity {
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> BORE_TIRES =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Boolean> BORE_CUTTING = SynchedEntityData.defineId(TrainVehicle.class,
+        net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> HEADLIGHT =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.INT);
@@ -229,6 +233,7 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(TREECUTTERS_LANTERN, false);
         builder.define(WHEEL_PHASE, 0f);
         builder.define(BORE_TIRES, 0f);
+        builder.define(BORE_CUTTING, false);
         builder.define(HEADLIGHT, 0);
         builder.define(AUDIO, (byte) 0);
         builder.define(PANTOGRAPH_FRONT, Pantographs.folded(0));
@@ -253,6 +258,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     final Kind kind;
+    final @Nullable CoachDeck coachDeck;
     final SimpleContainer cargo;
     final SimpleContainer overflow;
     final SimpleContainer supplies;
@@ -265,6 +271,10 @@ final class TrainVehicle extends VehicleEntity {
     private PartMotion rightDoorMotion = new PartMotion(0);
     private PartMotion handbrakeMotion = new PartMotion(0);
     private PartMotion boreTireMotion = new PartMotion(0);
+    private PartMotion boreCutterMotion = new PartMotion(0);
+    private boolean boreCutThisTick;
+    private float boreTurn;
+    private float previousBoreTurn;
     private boolean boardFront;
     private boolean boardingTender;
     private int boardingKeyGrace;
@@ -291,6 +301,7 @@ final class TrainVehicle extends VehicleEntity {
     TrainVehicle(EntityType<? extends TrainVehicle> type, Level level, Kind kind) {
         super(type, level);
         this.kind = kind;
+        coachDeck = kind == Kind.OPEN_PASSENGER_CAR ? new CoachDeck() : null;
         cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
         supplies = inventory(kind == Kind.TUNNEL_BORE || kind == Kind.TENDER || kind == Kind.LOCOMOTIVE ? 9 : 0);
@@ -370,6 +381,18 @@ final class TrainVehicle extends VehicleEntity {
         return (float) boreTireMotion.at(level().getGameTime() + (double) partial);
     }
 
+    boolean boreCutting() { return entityData.get(BORE_CUTTING); }
+
+    void markBoreCut() { boreCutThisTick = true; }
+
+    float boreCutterExtension(float partial) {
+        return (float) boreCutterMotion.at(level().getGameTime() + (double) partial);
+    }
+
+    float boreTurn(float partial) {
+        return net.minecraft.util.Mth.rotLerp(partial, previousBoreTurn, boreTurn);
+    }
+
     @Override
     public void onSyncedDataUpdated(net.minecraft.network.syncher.EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
@@ -380,6 +403,8 @@ final class TrainVehicle extends VehicleEntity {
             handbrakeMotion = movePart(handbrakeMotion, handbrakeApplied() ? 90 : 0);
         } else if (key.equals(BORE_TIRES)) {
             boreTireMotion = movePart(boreTireMotion, entityData.get(BORE_TIRES));
+        } else if (key.equals(BORE_CUTTING)) {
+            boreCutterMotion = movePart(boreCutterMotion, boreCutting() ? 1 : 0);
         } else if (key.equals(RAILCAR_IDENTITY) && level() instanceof ServerLevel server && server.getEntity(getUUID()) == this) {
             RosterData.get(server.getServer()).record(this);
         }
@@ -455,7 +480,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private boolean hasDriverSeat() {
-        return kind.powered && kind != Kind.STEAM_LOCOMOTIVE || kind == Kind.TENDER;
+        return kind.powered && !kind.steam() || kind == Kind.TENDER;
     }
 
     @Override
@@ -500,11 +525,14 @@ final class TrainVehicle extends VehicleEntity {
     protected Vec3 getPassengerAttachmentPoint(Entity passenger, net.minecraft.world.entity.EntityDimensions dimensions,
                                                float partialTick) {
         if (kind.passengerCar()) {
-            return facing().scale(kind.length * (entityData.get(FRONT_SEAT) == passenger.getId() ? 0.28 : -0.28))
-                .add(0, 0.37, 0);
+            boolean front = entityData.get(FRONT_SEAT) == passenger.getId();
+            double height = kind == Kind.OPEN_PASSENGER_CAR ? VehicleModels.COACH_SEAT_TOP / 16 : 0.37;
+            return facing().scale(kind.length * (front ? VehicleModels.PASSENGER_SEAT_OFFSET
+                : -VehicleModels.PASSENGER_SEAT_OFFSET)).add(0, height, 0);
         }
         return switch (kind) {
             case LOCOMOTIVE, ELECTRIC_SHUNTER -> new Vec3(0, 0.55, 0);
+            case TUNNEL_BORE -> facing().scale(VehicleModels.BORE_OPERATOR_Z).add(0, VehicleModels.BORE_OPERATOR_Y, 0);
             case TENDER -> new Vec3(0, 1.0, 0).add(facing().scale(-0.24));
             case TREECUTTERS_PASSENGER_CAR -> new Vec3(0, 0.37, 0);
             case CATENARY_CAR -> facing().scale(kind.length * 0.34)
@@ -516,6 +544,22 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        if (kind == Kind.OPEN_PASSENGER_CAR) {
+            Vec3 forward = facing();
+            Vec3 across = SwitchLayout.lateral(forward);
+            double seatOffset = kind.length * VehicleModels.PASSENGER_SEAT_OFFSET;
+            double along = net.minecraft.util.Mth.clamp(passenger.position().subtract(position()).dot(forward), -seatOffset, seatOffset);
+            Vec3 center = position().add(forward.scale(along));
+            BlockPos left = BlockPos.containing(center.add(across));
+            BlockPos right = BlockPos.containing(center.subtract(across));
+            for (int y : new int[]{1, 0, -1}) {
+                for (var side : new BlockPos[]{left, right}) {
+                    var spot = DismountHelper.findSafeDismountLocation(passenger.getType(), level(),
+                        side.atY(blockPosition().getY() + y), true);
+                    if (spot != null) return spot;
+                }
+            }
+        }
         if (treecuttersCrew != null && passenger instanceof TreecuttersWorker) {
             Vec3 side = SwitchLayout.lateral(facing()).scale((kind.width + passenger.getBbWidth()) / 2 + 0.25);
             for (Vec3 offset : List.of(side, side.reverse())) {
@@ -573,7 +617,7 @@ final class TrainVehicle extends VehicleEntity {
             net.minecraft.util.Mth.lerp(partial, xRotO, getXRot()), renderBank(partial));
     }
 
-    private VehicleHitboxes.Frame currentFrame(Vec3 position) {
+    VehicleHitboxes.Frame currentFrame(Vec3 position) {
         return new VehicleHitboxes.Frame(position, getYRot(), getXRot(), entityData.get(BANK));
     }
 
@@ -600,11 +644,14 @@ final class TrainVehicle extends VehicleEntity {
             boardTender(level, player, secondary);
         } else if (!secondary && clickedEnd >= 0 && links[clickedEnd] != null) {
             releaseCoupler(level, player, clickedEnd);
-        } else if (kind.passengerCar() && secondary) {
+        } else if (kind.passengerCar() && (secondary || kind == Kind.OPEN_PASSENGER_CAR && control == null)) {
             boardFront = local.z >= 0;
             // Consume the boarding press so the same held key does not instantly dismount the player.
             player.setShiftKeyDown(false);
-            if (!player.startRiding(this)) player.setShiftKeyDown(true);
+            if (!player.startRiding(this)) {
+                if (secondary) player.setShiftKeyDown(true);
+                if (kind == Kind.OPEN_PASSENGER_CAR) message(player, "passenger_car_full");
+            }
         } else if (control == VehicleHitboxes.Component.LEFT_DOOR || control == VehicleHitboxes.Component.RIGHT_DOOR) {
             entityData.set(DOORS, entityData.get(DOORS) ^ (control == VehicleHitboxes.Component.LEFT_DOOR ? 1 : 2));
         } else if (control == VehicleHitboxes.Component.TREECUTTERS_LANTERN) {
@@ -641,7 +688,7 @@ final class TrainVehicle extends VehicleEntity {
             openStockMenu(player);
         } else if (kind == Kind.LOCOMOTIVE && secondary) {
             openStockMenu(player);
-        } else if (kind == Kind.STEAM_LOCOMOTIVE) {
+        } else if (kind.steam()) {
             message(player, "tender_board");
         } else if (kind == Kind.TUNNEL_BORE && held.is(Items.CHEST)) {
             player.openMenu(cargoMenu(secondary ? overflow : cargo,
@@ -713,6 +760,10 @@ final class TrainVehicle extends VehicleEntity {
             }
             previousWheelPhase = wheelPhase;
             wheelPhase = entityData.get(WHEEL_PHASE);
+            if (kind == Kind.TUNNEL_BORE) {
+                previousBoreTurn = boreTurn;
+                if (boreCutting()) boreTurn = net.minecraft.util.Mth.wrapDegrees(boreTurn + BoreCutter.TURN_PER_TICK);
+            }
             previousBank = currentBank;
             currentBank = net.minecraft.util.Mth.lerp(0.5f, currentBank, entityData.get(BANK));
             setBoundingBox(makeBoundingBox(position()));
@@ -732,11 +783,13 @@ final class TrainVehicle extends VehicleEntity {
                 }
             }
             if (kind.powered) {
+                boreCutThisTick = false;
                 if (kind == Kind.ELECTRIC_SHUNTER) {
                     float change = playerAboard() ? 0.16f : -0.16f;
                     pantographsRaised = Math.clamp(pantographsRaised + change, 0, 1);
                 }
                 driveIfSelected(level);
+                if (kind == Kind.TUNNEL_BORE) entityData.set(BORE_CUTTING, boreCutThisTick && speed > 0);
                 if (kind == Kind.ELECTRIC_SHUNTER) {
                     updatePantographs(level);
                     if (playerAboard() && fuel.canCharge()) CatenaryPower.queueCharge(level, this);
@@ -832,7 +885,7 @@ final class TrainVehicle extends VehicleEntity {
         double impulse = 0;
         Vec3 forward = facing();
         for (ServerPlayer player : level.getEntitiesOfClass(ServerPlayer.class, getBoundingBox().inflate(0.16))) {
-            if (player.isPassenger() || player.isSpectator()) continue;
+            if (player.isPassenger() || player.isSpectator() || (coachDeck != null && coachDeck.supports(this, player))) continue;
             double movement = player.getKnownMovement().dot(forward);
             var input = player.getLastClientInput();
             if (Math.abs(movement) < 0.01 && input.forward() != input.backward()) {
@@ -848,7 +901,7 @@ final class TrainVehicle extends VehicleEntity {
         if (getControllingPassenger() != player) return;
         ServerLevel level = player.level();
         TrainVehicle engine = kind == Kind.TENDER ? directSteamEngine(level) : this;
-        if (engine == null || engine.kind == Kind.STEAM_LOCOMOTIVE && engine.tender(level, true) != this) return;
+        if (engine == null || engine.kind.steam() && engine.tender(level, true) != this) return;
         if ((keys & TrainControls.BELL) != 0
             && (!player.getUUID().equals(controlRider) || (controlKeys & TrainControls.BELL) == 0)) {
             engine.toggleTrainBell(level);
@@ -883,7 +936,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private Engineer engineer(ServerLevel level) {
-        TrainVehicle stand = kind == Kind.STEAM_LOCOMOTIVE ? tender(level, true) : this;
+        TrainVehicle stand = kind.steam() ? tender(level, true) : this;
         return stand != null && stand.getControllingPassenger() instanceof ServerPlayer driver
             ? new Engineer(this, stand, driver) : null;
     }
@@ -908,7 +961,7 @@ final class TrainVehicle extends VehicleEntity {
     private TrainVehicle directSteamEngine(ServerLevel level) {
         for (UUID id : links) {
             if (id != null && level.getEntity(id) instanceof TrainVehicle other
-                && other.kind == Kind.STEAM_LOCOMOTIVE && other.linkedEnd(getUUID()) >= 0) return other;
+                && other.kind.steam() && other.linkedEnd(getUUID()) >= 0) return other;
         }
         return null;
     }
@@ -1019,13 +1072,13 @@ final class TrainVehicle extends VehicleEntity {
             TrainVehicle vehicle = member.vehicle;
             if (!vehicle.kind.powered) continue;
             vehicle.lastAudioTick = level.getGameTime();
-            vehicle.setAudio(horn && (vehicle.kind == Kind.LOCOMOTIVE || vehicle.kind == Kind.STEAM_LOCOMOTIVE), bell);
+            vehicle.setAudio(horn && (vehicle.kind == Kind.LOCOMOTIVE || vehicle.kind.steam()), bell);
         }
     }
 
     private Traction traction(ServerLevel level, TrainVehicle stand, double throttle, TransactionContext energy) {
         return switch (kind) {
-            case STEAM_LOCOMOTIVE -> {
+            case STEAM_LOCOMOTIVE, MODEL_60 -> {
                 TrainVehicle tender = stand == null ? tender(level, false) : stand;
                 if (tender == null) yield null;
                 var output = fuel.steam(throttle, tender.supplies);
@@ -1044,7 +1097,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private void consumeTraction(ServerLevel level, Traction draw) {
         switch (kind) {
-            case STEAM_LOCOMOTIVE -> fuel.burnSteam(draw.tender.supplies, draw.steam);
+            case STEAM_LOCOMOTIVE, MODEL_60 -> fuel.burnSteam(draw.tender.supplies, draw.steam);
             case LOCOMOTIVE -> {
                 fuel.burnDiesel(supplies);
                 if ((tickCount & 3) == 0) exhaust(level, net.minecraft.core.particles.ParticleTypes.SMOKE,
@@ -1154,7 +1207,7 @@ final class TrainVehicle extends VehicleEntity {
             if (vehicle.kind == Kind.ELECTRIC_SHUNTER && vehicle != this) vehicle.updatePantographs(level);
             vehicle.lastMoveTick = level.getGameTime();
             vehicle.lastMoveLeader = getUUID();
-            if (vehicle.kind == Kind.STEAM_LOCOMOTIVE) vehicle.turnWheels(level, movement, steaming.contains(vehicle));
+            if (vehicle.kind.steam()) vehicle.turnWheels(level, movement, steaming.contains(vehicle));
             if (vehicle.kind == Kind.LOCOMOTIVE) vehicle.entityData.set(HEADLIGHT, (int) Math.signum(movement));
             if (before != null) {
                 var operator = driver != null ? driver : FakePlayerFactory.getMinecraft(level);
@@ -1217,13 +1270,15 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void turnWheels(ServerLevel level, double distance, boolean steaming) {
-        double interval = Math.PI * DRIVER_WHEEL_RADIUS / 2;
+        double radius = kind == Kind.MODEL_60 ? Model60.WHEEL_RADIUS : DRIVER_WHEEL_RADIUS;
+        double interval = Math.PI * radius / 2;
         long lastBeat = (long) Math.floor(wheelTravel / interval);
         wheelTravel += distance;
         // Five driver revolutions also complete eight pilot-wheel revolutions.
-        entityData.set(WHEEL_PHASE, (float) Math.toDegrees(wheelTravel / DRIVER_WHEEL_RADIUS % (10 * Math.PI)));
+        entityData.set(WHEEL_PHASE, (float) Math.toDegrees(wheelTravel / radius % (10 * Math.PI)));
         if (steaming && lastBeat != (long) Math.floor(wheelTravel / interval)) {
-            exhaust(level, net.minecraft.core.particles.ParticleTypes.WHITE_SMOKE, new Vec3(0, 1.43, 0.93));
+            Vec3 stack = kind == Kind.MODEL_60 ? Model60.STACK : new Vec3(0, 1.43, 0.93);
+            exhaust(level, net.minecraft.core.particles.ParticleTypes.WHITE_SMOKE, stack);
             playTrainSound(level, Trainmod.CHUFF.get(), 0.6f);
         }
     }
@@ -1305,10 +1360,7 @@ final class TrainVehicle extends VehicleEntity {
         for (int slot = 0; blocks > 0 && slot < cargo.getContainerSize(); slot++) {
             if (ballastSupply(cargo.getItem(slot))) blocks -= cargo.removeItem(slot, blocks).getCount();
         }
-        var soundPos = used < TrackWork.BALLAST_PORTIONS ? under.above() : under;
-        var sound = Trainmod.BALLAST.get().defaultBlockState().getSoundType(level, soundPos, driver);
-        level.playSound(null, soundPos, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS,
-            (sound.getVolume() + 1) / 2, sound.getPitch() * 0.8f);
+        TrackWork.playBallastSound(level, driver, used < TrackWork.BALLAST_PORTIONS ? under.above() : under);
     }
 
     private boolean coupleOnImpact(ServerLevel level, List<Member> consist, List<RailNetwork.Position> targets, Set<UUID> own,
@@ -1373,7 +1425,7 @@ final class TrainVehicle extends VehicleEntity {
         if (probe == null || probe.point().distanceToSqr(contact.point()) > 0.0016) return null;
 
         var waitingConsist = waiting.consist(level);
-        if (waitingConsist == null || waitingConsist.size() + incomingCount > 24) return null;
+        if (waitingConsist == null || waitingConsist.size() + incomingCount > MAX_CONSIST_VEHICLES) return null;
         double waitingSpeed = waitingConsist.stream().mapToDouble(member -> member.vehicle.speed * member.movement).sum();
         double closingSpeed = Math.abs(speed) + (waitingEnd == 0 ? waitingSpeed : -waitingSpeed);
         return closingSpeed > ONE_MPH ? new Impact(incoming, end, waiting, waitingEnd, contact, waitingConsist, travel) : null;
@@ -1402,6 +1454,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     void moveToRail(RailNetwork.Position position) {
+        var before = coachDeck != null && railRoot != null ? currentFrame(position()) : null;
         railRoot = position.rail().root();
         railRoute = position.rail().route();
         refreshBank(position);
@@ -1409,6 +1462,7 @@ final class TrainVehicle extends VehicleEntity {
         setRot((float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z)),
             (float) -Math.toDegrees(Math.atan2(tangent.y, tangent.horizontalDistance())));
         setPos(position.point());
+        if (coachDeck != null && before != null) coachDeck.carry(this, before);
         if (kind == Kind.TUNNEL_BORE) refreshBoreTires(position);
     }
 
@@ -1507,7 +1561,7 @@ final class TrainVehicle extends VehicleEntity {
                     return null;
                 }
                 int otherEnd = next.linkedEnd(member.vehicle.getUUID());
-                if (otherEnd < 0 || members.size() >= 24) {
+                if (otherEnd < 0 || members.size() >= MAX_CONSIST_VEHICLES) {
                     return null;
                 }
                 visited.add(id);
@@ -1574,7 +1628,7 @@ final class TrainVehicle extends VehicleEntity {
     private List<TrainVehicle> coupledCars(ServerLevel level, int end) {
         List<TrainVehicle> cars = new ArrayList<>();
         TrainVehicle current = this;
-        for (int i = 0; i < 23 && current.links[end] != null; i++) {
+        for (int i = 0; i < MAX_CONSIST_VEHICLES - 1 && current.links[end] != null; i++) {
             if (!(level.getEntity(current.links[end]) instanceof TrainVehicle next)) {
                 break;
             }
@@ -1662,11 +1716,15 @@ final class TrainVehicle extends VehicleEntity {
         List<Member> otherConsist = other.consist(level);
         RailNetwork.Position first = cursor();
         RailNetwork.Position second = other.cursor();
-        if (ownConsist == null || otherConsist == null || ownConsist.size() + otherConsist.size() > 24
+        if (ownConsist == null || otherConsist == null
             || ownConsist.stream().anyMatch(member -> member.vehicle == selectedCar || Math.abs(member.vehicle.speed) > 0.001)
             || otherConsist.stream().anyMatch(member -> Math.abs(member.vehicle.speed) > 0.001)
             || first == null || second == null) {
             message(player, "coupler_alignment");
+            return;
+        }
+        if (ownConsist.size() + otherConsist.size() > MAX_CONSIST_VEHICLES) {
+            player.sendOverlayMessage(Component.translatable("message.trainmod.coupler_limit", MAX_CONSIST_VEHICLES));
             return;
         }
 

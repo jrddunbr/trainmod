@@ -54,6 +54,9 @@ final class VehicleHitboxes {
             if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE) {
                 VehicleModels.posedSteamGear(kind).stream().map(VehicleHitboxes::bounds).forEach(body::add);
             }
+            if (kind == TrainVehicle.Kind.TUNNEL_BORE) {
+                BoreCutter.stowedBoxes().stream().map(VehicleHitboxes::bounds).forEach(body::add);
+            }
             var envelope = VehicleModels.forKind(kind).stream().map(VehicleHitboxes::bounds)
                 .reduce(AABB::minmax).orElseThrow();
             List<Target> controls = new ArrayList<>();

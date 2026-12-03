@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -8,27 +9,36 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.TestData;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RailBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.RailShape;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
@@ -46,6 +56,7 @@ final class RailwayGameTests {
         new Case("track_items", RailwayGameTests::trackItems),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
+        new Case("ballast_bag", RailwayGameTests::ballastBag),
         new Case("crossovers", RailwayGameTests::crossovers),
         new Case("switch_point_clearance", RailwayGameTests::switchPointClearance),
         new Case("diagonal_turnouts_and_rising_curves", RailwayGameTests::diagonalTurnoutsAndRisingCurves),
@@ -61,6 +72,7 @@ final class RailwayGameTests {
         new Case("treecutters_crew", RailwayAdditionsGameTest::treecuttersCrew),
         new Case("treecutters_swimming_and_overhead", RailwayAdditionsGameTest::treecuttersSwimmingAndOverhead),
         new Case("treecutters_ground_drops", RailwayAdditionsGameTest::treecuttersGroundDrops),
+        new Case("treecutters_pickup_around_train", RailwayAdditionsGameTest::treecuttersPickupAroundTrain),
         new Case("treecutters_cooperate", RailwayAdditionsGameTest::treecuttersCooperate),
         new Case("treecutters_ballast_clearance", RailwayAdditionsGameTest::treecuttersBallastClearance),
         new Case("treecutters_from_above", RailwayAdditionsGameTest::treecuttersFromAbove),
@@ -71,6 +83,8 @@ final class RailwayGameTests {
         new Case("railroad_roster", RailwayAdditionsGameTest::railroadRoster),
         new Case("track_manufacturing", RailwayAdditionsGameTest::trackManufacturing),
         new Case("steam_tender_controls", RailwayAdditionsGameTest::steamTenderControls),
+        new Case("model_60_tender_controls", RailwayAdditionsGameTest::model60TenderControls),
+        new Case("coupling_length_limit", RailwayAdditionsGameTest::couplingLengthLimit),
         new Case("touching_tender", RailwayAdditionsGameTest::touchingTender),
         new Case("powered_impact_and_crew", RailwayAdditionsGameTest::poweredImpactAndCrew),
         new Case("equal_locomotive_speeds", RailwayAdditionsGameTest::equalLocomotiveSpeeds),
@@ -94,6 +108,7 @@ final class RailwayGameTests {
         new Case("regulator_grade", RailwayAdditionsGameTest::regulatorGrade),
         new Case("bore_tickets", RailwayAdditionsGameTest::boreTickets),
         new Case("bridges_and_cabin", RailwayAdditionsGameTest::bridgesAndCabin),
+        new Case("passenger_station", PassengerStationGameTest::run),
         new Case("wide_steel_girder", RailwayAdditionsGameTest::wideGirder),
         new Case("coupled_movement", RailwayGameTests::coupledMovement),
         new Case("impact_coupling", RailwayGameTests::impactCoupling),
@@ -433,6 +448,116 @@ final class RailwayGameTests {
         test.succeed();
     }
 
+    private static void ballastBag(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos first = test.absolutePos(new BlockPos(0, 66, 0));
+        int capacity = TrackWork.BALLAST_PORTIONS;
+        for (int i = 0; i <= 2 * capacity; i++) {
+            piece(level, first.south(i), TrackGeometry.Kind.UNBALLASTED_STRAIGHT, 0, true);
+        }
+        var player = test.makeMockServerPlayerInLevel();
+        player.setGameMode(GameType.SURVIVAL);
+        player.setPos(Vec3.atBottomCenterOf(first.west(2)));
+        var sounds = new ArrayList<BlockPos>();
+        Consumer<PlayLevelSoundEvent.AtPosition> recordSound = event -> {
+            if (event.getLevel() == level && event.getSound() != null && event.getSound().value() == SoundEvents.GRAVEL_PLACE) {
+                sounds.add(BlockPos.containing(event.getPosition()));
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(recordSound);
+        try {
+            var inventory = player.getInventory();
+            int free = Inventory.SELECTION_SIZE;
+            for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) inventory.setItem(i, new ItemStack(Items.COBBLESTONE));
+            var ballast = Trainmod.BALLAST.get().asItem();
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ballast, 2));
+
+            useBallast(player, first, InteractionHand.MAIN_HAND);
+            test.assertTrue(TrackBlock.unballasted(level.getBlockState(first)) && level.isEmptyBlock(first.above())
+                && player.getMainHandItem().getCount() == 2 && sounds.isEmpty(),
+                "A full inventory leaves the rail and ballast stack untouched and makes no sound");
+            player.connection.getConnection().flushChannel();
+            test.assertTrue(overlayMessages(player).contains(net.minecraft.network.chat.Component.translatable(
+                "message.trainmod.ballast_bag_inventory_full")), "The full inventory warning tells the player to free a slot");
+
+            inventory.setItem(free, ItemStack.EMPTY);
+            int originalSlot = inventory.getSelectedSlot();
+            useBallast(player, first, InteractionHand.MAIN_HAND);
+            ItemStack bag = player.getMainHandItem();
+            ItemStack reserve = inventory.getItem(free);
+            test.assertTrue(bag.is(Trainmod.BALLAST_BAG.get()) && BallastBag.portions(bag) == capacity - 1
+                && bag.isBarVisible() && bag.getBarWidth() < 13 && reserve.is(ballast) && reserve.getCount() == 1
+                && inventory.getSelectedSlot() == originalSlot,
+                "With a full hotbar, the stack moves to inventory and the bag takes the selected slot");
+            test.assertTrue(level.getBlockState(first).is(Trainmod.TRACK.get(TrackGeometry.Kind.STRAIGHT).get())
+                && level.getBlockState(first.below()).is(Blocks.STONE) && sounds.equals(List.of(first)),
+                "Hand ballasting matches the regulator's Track Only result and plays the gravel sound");
+
+            useBallast(player, first, InteractionHand.MAIN_HAND);
+            test.assertTrue(BallastBag.portions(bag) == capacity - 1 && sounds.size() == 1,
+                "Using a bag on finished track stays quiet and leaves its contents alone");
+            useBallast(player, first.south(), InteractionHand.MAIN_HAND);
+            test.assertTrue(sounds.equals(List.of(first, first.south())), "Using the bag plays the gravel sound once at the clicked rail");
+            for (int i = 2; i < capacity - 1; i++) useBallast(player, first.south(i), InteractionHand.MAIN_HAND);
+            test.assertTrue(BallastBag.portions(bag) == 1 && inventory.getItem(free) == reserve,
+                "The bag spends the initial portions before taking more ballast from inventory");
+            useBallast(player, first.south(capacity - 1), InteractionHand.MAIN_HAND);
+            test.assertTrue(BallastBag.portions(bag) == capacity && inventory.getItem(free).isEmpty()
+                && bag.getBarWidth() == 13, "Spending the last portion refills the bag from one ballast block");
+
+            for (int i = capacity; i < 2 * capacity; i++) useBallast(player, first.south(i), InteractionHand.MAIN_HAND);
+            BlockPos last = first.south(2 * capacity);
+            useBallast(player, last, InteractionHand.MAIN_HAND);
+            test.assertTrue(BallastBag.portions(bag) == 0 && bag.getBarWidth() == 0
+                && TrackBlock.unballasted(level.getBlockState(last)), "An empty bag remains usable when more ballast becomes available");
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ballast));
+            useBallast(player, last, InteractionHand.MAIN_HAND);
+            test.assertTrue(TrackBlock.ballasted(level.getBlockState(last)) && player.getOffhandItem().isEmpty()
+                && BallastBag.portions(bag) == capacity - 1, "Using the empty bag refills from offhand ballast and spends one portion");
+
+            BlockPos fresh = first.east();
+            piece(level, fresh, TrackGeometry.Kind.UNBALLASTED_STRAIGHT, 0, true);
+            int openHotbarSlot = 6;
+            inventory.setItem(openHotbarSlot, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ballast, 3));
+            useBallast(player, fresh, InteractionHand.MAIN_HAND);
+            test.assertTrue(inventory.getSelectedSlot() == openHotbarSlot && player.getMainHandItem().is(Trainmod.BALLAST_BAG.get())
+                && inventory.getItem(originalSlot).is(ballast) && inventory.getItem(originalSlot).getCount() == 2,
+                "An open hotbar slot gets the selected bag and the ballast stays in its original slot");
+            var connection = player.connection.getConnection();
+            connection.flushChannel();
+            var channel = (io.netty.channel.embedded.EmbeddedChannel) connection.channel();
+            channel.runPendingTasks();
+            test.assertTrue(channel.outboundMessages().contains(new ClientboundSetHeldSlotPacket(openHotbarSlot)),
+                "The client receives the new hotbar selection");
+
+            BlockPos single = fresh.east();
+            piece(level, single, TrackGeometry.Kind.UNBALLASTED_STRAIGHT, 0, true);
+            inventory.setItem(originalSlot, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ballast));
+            useBallast(player, single, InteractionHand.MAIN_HAND);
+            test.assertTrue(inventory.getSelectedSlot() == openHotbarSlot && player.getMainHandItem().is(Trainmod.BALLAST_BAG.get())
+                && inventory.getItem(originalSlot).isEmpty() && TrackBlock.ballasted(level.getBlockState(single)),
+                "The final block becomes a bag in the same slot even with an open hotbar slot");
+
+            BlockPos offhand = single.east();
+            piece(level, offhand, TrackGeometry.Kind.UNBALLASTED_STRAIGHT, 0, true);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ballast));
+            useBallast(player, offhand, InteractionHand.OFF_HAND);
+            test.assertTrue(player.getOffhandItem().is(Trainmod.BALLAST_BAG.get()) && TrackBlock.ballasted(level.getBlockState(offhand)),
+                "The last ballast block in a hand can use its own slot for the new bag");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(recordSound);
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    private static void useBallast(ServerPlayer player, BlockPos track, InteractionHand hand) {
+        var hit = new BlockHitResult(TrackGeometry.origin(track), Direction.UP, track, false);
+        player.gameMode.useItemOn(player, player.level(), player.getItemInHand(hand), hand, hit);
+    }
+
     private static void crossovers(GameTestHelper test) {
         var level = test.getLevel();
         BlockPos site = test.absolutePos(new BlockPos(0, 117, 0));
@@ -632,6 +757,11 @@ final class RailwayGameTests {
         test.useBlock(test.relativePos(stand));
         var branch = RailNetwork.railAt(level, turnout);
         test.assertTrue(branch != null && branch.route() == 1, "The distant stand throws the diagonal turnout");
+        var standState = level.getBlockState(stand);
+        double standYaw = Math.toRadians(SwitchStandModel.yaw(standState));
+        test.assertTrue(standState.getValue(RailwayBlocks.Stand.DIAGONAL)
+            && new Vec3(0, 0, 1).yRot((float) standYaw).dot(entry.tangent()) > 0.99999,
+            "The diagonal stand's base heading follows the diagonal approach");
         Vec3 out = branch.path().tangent(branch.path().length);
         BlockPos landing = BlockPos.containing(branch.end(true).add(out.scale(0.15)));
         straight(level, landing, Math.abs(out.x) > 0.9 ? 12 : 0);
@@ -1114,12 +1244,14 @@ final class RailwayGameTests {
                 driver.setPos(bore.position().add(0, 1, 0));
                 test.assertTrue(driver.startRiding(bore), "Board the bore to drive it along the new test track");
                 var firstRail = root.offset(dx * 6, 0, 6);
-                boolean cutAhead = false, laidAtCenter = false, tiresUsed = false;
+                boolean cutAhead = false, laidAtCenter = false, tiresUsed = false, cutterOpened = false;
                 for (int tick = 0; tick < 95; tick++) {
                     bore.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.WORK));
                     bore.tick();
+                    if (tick == 0) test.assertTrue(!bore.boreCutting(), "The cutter stays folded when crossing laid track");
                     if (!RailNetwork.isRail(level.getBlockState(firstRail))) {
                         cutAhead |= level.getBlockState(firstRail).isAir();
+                        cutterOpened |= cutAhead && bore.boreCutting();
                     } else if (!laidAtCenter) {
                         laidAtCenter = true;
                         test.assertTrue(bore.position().subtract(TrackGeometry.origin(firstRail)).horizontalDistance() < 0.57
@@ -1129,10 +1261,10 @@ final class RailwayGameTests {
                     }
                     tiresUsed |= BoreDrive.tireExtension(level, bore.cursor()) > 0;
                 }
-                test.assertTrue(cutAhead && laidAtCenter && tiresUsed,
+                test.assertTrue(cutAhead && laidAtCenter && tiresUsed && cutterOpened,
                     "The nose cuts ahead, the tires support the bore, and the center lays rail"
                         + " (diagonal=" + diagonal + ", cut=" + cutAhead + ", laid=" + laidAtCenter
-                        + ", tires=" + tiresUsed + ", travel=" + (bore.getZ() - root.getZ())
+                        + ", tires=" + tiresUsed + ", cutter=" + cutterOpened + ", travel=" + (bore.getZ() - root.getZ())
                         + ", status=" + overlayMessages(driver) + ")");
                 for (int z = 6; z <= 11; z++) {
                     var cell = root.offset(dx * z, 0, z);
@@ -1159,6 +1291,8 @@ final class RailwayGameTests {
                     && RailNetwork.next(level, finished.rail(), true) != null,
                     "The regulator spends two gravel and preserves the connection to the next unballasted section");
                 driver.stopRiding();
+                bore.tick();
+                test.assertTrue(!bore.boreCutting(), "The cutter folds when the operator leaves the seat");
                 bore.discard();
                 for (int tick = 0; tick < 60; tick++) driver.baseTick();
             }
@@ -1257,6 +1391,8 @@ final class RailwayGameTests {
         BlockPos stand = root.west();
         level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
         straight(level, root.north(), 0);
+        var listener = test.makeMockServerPlayerInLevel();
+        listener.setPos(Vec3.atBottomCenterOf(stand.west(2)));
         test.assertTrue(RailNetwork.railAt(level, root).end(true).x > root.getX(), "Unpowered wye selects left");
 
         test.onEachTick(() -> {
@@ -1279,6 +1415,7 @@ final class RailwayGameTests {
                 && state.getValue(RailwayBlocks.Stand.PENDING), "An occupied turnout queues both the throw and the stand output");
             test.assertTrue(state.getValue(RailwayBlocks.Stand.TARGET) == RailwayBlocks.RouteTarget.LEFT,
                 "The stand indicates the actual locked route");
+            test.assertTrue(standSounds(listener, stand).isEmpty(), "A queued throw stays quiet while the points are locked");
             level.getEntitiesOfClass(TrainVehicle.class, new net.minecraft.world.phys.AABB(root).inflate(2))
                 .forEach(net.minecraft.world.entity.Entity::discard);
         });
@@ -1288,11 +1425,15 @@ final class RailwayGameTests {
                 "The pending throw completes after the car clears");
             test.assertTrue(state.getValue(RailwayBlocks.Stand.TARGET) == RailwayBlocks.RouteTarget.RIGHT,
                 "The stand turns to the right-hand arrow");
+            test.assertTrue(standSounds(listener, stand).equals(List.of(SoundEvents.PISTON_EXTEND)),
+                "Clearing the points plays one piston sound at the stand");
             test.useBlock(test.relativePos(stand));
             test.assertTrue(RailNetwork.railAt(level, root).route() == 0
                 && level.getSignal(stand, Direction.WEST) == 0
                 && level.getBlockState(stand).getValue(RailwayBlocks.Stand.TARGET) == RailwayBlocks.RouteTarget.LEFT,
                 "Clicking a clear turnout removes power and starts the return throw immediately");
+            test.assertTrue(standSounds(listener, stand).equals(List.of(SoundEvents.PISTON_EXTEND, SoundEvents.PISTON_CONTRACT)),
+                "Throwing the stand back plays one piston retraction sound");
         });
         test.runAtTickTime(34, () -> level.setBlockAndUpdate(root.east(), Blocks.REDSTONE_BLOCK.defaultBlockState()));
         test.runAtTickTime(37, () -> {
@@ -1301,8 +1442,25 @@ final class RailwayGameTests {
                 && state.getValue(RailwayBlocks.Stand.TARGET) == RailwayBlocks.RouteTarget.RIGHT
                 && level.getSignal(stand, Direction.WEST) == 0,
                 "The indicator follows external power without feeding the circuit");
+            test.assertTrue(standSounds(listener, stand).equals(
+                List.of(SoundEvents.PISTON_EXTEND, SoundEvents.PISTON_CONTRACT, SoundEvents.PISTON_EXTEND)),
+                "A redstone throw also plays one piston sound at the stand");
+            level.getServer().getPlayerList().remove(listener);
             test.succeed();
         });
+    }
+
+    private static List<SoundEvent> standSounds(ServerPlayer listener, BlockPos stand) {
+        var connection = listener.connection.getConnection();
+        connection.flushChannel();
+        var channel = (io.netty.channel.embedded.EmbeddedChannel) connection.channel();
+        channel.runPendingTasks();
+        Vec3 center = Vec3.atCenterOf(stand);
+        return channel.outboundMessages().stream().filter(ClientboundSoundPacket.class::isInstance)
+            .map(ClientboundSoundPacket.class::cast)
+            .filter(packet -> center.distanceToSqr(packet.getX(), packet.getY(), packet.getZ()) < 0.75)
+            .map(packet -> packet.getSound().value())
+            .filter(sound -> sound == SoundEvents.PISTON_EXTEND || sound == SoundEvents.PISTON_CONTRACT).toList();
     }
 
     private static void coupledMovement(GameTestHelper test) {
@@ -1482,6 +1640,14 @@ final class RailwayGameTests {
         }
         level.setBlock(slice.offset(-1, 1, 0), Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
         level.setBlock(slice.offset(1, 2, 0), Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
+        BlockPos lavaAhead = slice.south(3).above(2);
+        BlockPos lavaWall = slice.east(2).above(2);
+        BlockPos lavaRoof = slice.above(4);
+        BlockPos waterWall = slice.west(2).above(2);
+        level.setBlock(lavaAhead, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
+        level.setBlock(lavaWall, Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 3), Block.UPDATE_CLIENTS);
+        level.setBlock(lavaRoof, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
+        level.setBlock(waterWall, Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
         TrainVehicle bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, start);
         TrainVehicle freight = new TrainVehicle(Trainmod.VEHICLES.get(TrainVehicle.Kind.GONDOLA).get(), level,
             TrainVehicle.Kind.GONDOLA);
@@ -1506,8 +1672,9 @@ final class RailwayGameTests {
         }
         test.assertTrue("bore_full".equals(TrackWork.extendIfNeeded(level, driver, bore, origin, 0, List.of(freight)).key())
             && level.getBlockState(slice).is(Blocks.STONE)
+            && level.getBlockState(lavaAhead).is(Blocks.LAVA)
             && bore.supplies.getItem(TrainVehicle.RAIL_SUPPLY).getCount() == 4,
-            "A full train leaves the cut and the rail supply unchanged");
+            "A full train leaves the cut, the lava source, and the rail supply unchanged");
         freight.cargo.clearContent();
         bore.cargo.clearContent();
         bore.overflow.clearContent();
@@ -1522,6 +1689,11 @@ final class RailwayGameTests {
         test.assertTrue(RailNetwork.railAt(level, slice) != null, "The completed slice contains usable new track");
         test.assertTrue(level.getBlockState(slice).is(Trainmod.TRACK.get(TrackGeometry.Kind.UNBALLASTED_STRAIGHT).get())
             && level.getBlockState(slice.below()).is(Blocks.COBBLESTONE), "Cobblestone supports the bare ties");
+        test.assertTrue(level.getBlockState(lavaAhead).is(Blocks.COBBLESTONE)
+            && level.getBlockState(lavaWall).is(Blocks.COBBLESTONE)
+            && level.getBlockState(lavaRoof).is(Blocks.COBBLESTONE)
+            && level.getBlockState(waterWall).is(Blocks.WATER),
+            "Cobblestone seals lava beyond the cutting face, wall, and roof while adjacent water remains water");
         for (int x = -1; x <= 1; x++) {
             for (int y = 0; y < 4; y++) {
                 if (x != 0 || y != 0) {
