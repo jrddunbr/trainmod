@@ -15,6 +15,8 @@ neoForge.runs.named('gameTestServer') {
 
 def clientModes = [
     drive: 'TRAINMOD CLIENT SMOKE PASSED: forward and reverse',
+    traffic: 'TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board',
+    p5a: 'TRAINMOD P5A CLIENT PASSED speed keys, gauge, and overhead traction',
     additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
     railPower: 'TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview',
     brokenRails: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
@@ -27,6 +29,7 @@ def smokeMode = providers.gradleProperty('smokeMode').orElse('drive')
 def clientDirectory = layout.projectDirectory.dir('run/client-verification')
 def worldId = smokeMode.map { mode -> 'verification-' + (mode == 'reload' ? 'additions' : mode) }
 def smokeSave = providers.gradleProperty('smokeSave')
+def smokeTower = providers.gradleProperty('smokeTower')
 
 neoForge.runs.register('verificationClient') {
     client()
@@ -35,8 +38,15 @@ neoForge.runs.register('verificationClient') {
     environment 'ALSOFT_DRIVERS', 'pulse'
     programArguments.addAll '--username', 'jrddunbr'
     systemProperties.put('trainmod.clientFixture', worldId)
+    if (smokeMode.get() == 'traffic' && smokeSave.isPresent()) {
+        systemProperties.put('trainmod.clientSavedTraffic', 'true')
+        systemProperties.put('trainmod.clientTrafficTower', smokeTower.orElse(''))
+    }
     systemProperties.putAll(smokeMode.map { mode ->
-        mode == 'drive' ? ['trainmod.clientSmoke': 'true'] : ['trainmod.clientAdditionsSmoke': mode]
+        if (mode == 'drive') return ['trainmod.clientSmoke': 'true']
+        if (mode == 'traffic') return ['trainmod.clientTrafficSmoke': 'true']
+        if (mode == 'p5a') return ['trainmod.clientP5aSmoke': 'true']
+        return ['trainmod.clientAdditionsSmoke': mode]
     })
 }
 
@@ -84,10 +94,12 @@ runVerificationClient.configure {
             if (!new File(fixture, 'level.dat').isFile()) {
                 throw new GradleException('Run smokeTrainmod -PsmokeMode=additions first to create the restart fixture.')
             }
-        } else if (mode == 'existingTender') {
+        } else if (mode == 'existingTender' || mode == 'traffic' && smokeSave.isPresent()) {
             def source = smokeSave.map { value -> project.file(value) }.orNull
             if (source == null || !new File(source, 'level.dat').isFile()) {
-                throw new GradleException('Pass -PsmokeSave with the path to a world containing a nearby uncoupled E6s and 70P66 tender.')
+                throw new GradleException(mode == 'existingTender'
+                    ? 'Pass -PsmokeSave with the path to a world containing a nearby uncoupled E6s and 70P66 tender.'
+                    : 'Pass -PsmokeSave with the path to an existing world containing a CTC tower.')
             }
             if (source.canonicalFile.toPath().startsWith(fixture.canonicalFile.toPath())
                 || fixture.canonicalFile.toPath().startsWith(source.canonicalFile.toPath())) {
@@ -113,7 +125,8 @@ tasks.register('smokeTrainmod') {
         def latest = clientDirectory.file('logs/latest.log').asFile
         def mode = smokeMode.get()
         def output = latest.isFile() ? latest.getText('UTF-8') : ''
-        if (!output.contains(clientModes[mode]) || (output =~ /TRAINMOD .* FAILED/).find()) {
+        def passed = mode == 'traffic' && smokeSave.isPresent() ? 'TRAINMOD SAVED TRAFFIC CLIENT PASSED board capture' : clientModes[mode]
+        if (!output.contains(passed) || (output =~ /TRAINMOD .* FAILED/).find()) {
             throw new GradleException("Client smoke '${mode}' did not pass. See logs/client-smoke.log.")
         }
     }

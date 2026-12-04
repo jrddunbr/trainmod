@@ -103,12 +103,17 @@ final class TicketBooth extends DoublePlantBlock {
     protected InteractionResult useItemOn(ItemStack held, BlockState state, Level level, BlockPos pos,
                                            Player player, InteractionHand hand, BlockHitResult hit) {
         if (!held.is(Items.PAPER)) return InteractionResult.TRY_WITH_EMPTY_HAND;
-        if (!level.isClientSide()) {
-            held.consume(1, player);
-            ItemStack ticket = new ItemStack(Trainmod.PASSENGER_TICKET.get());
-            player.getInventory().placeItemBackInInventory(ticket, Prediction.SERVER_ONLY);
-        }
+        if (player instanceof net.minecraft.server.level.ServerPlayer server) RailwayConsole.ticket(server, pos, hand);
         return InteractionResult.SUCCESS;
+    }
+
+    static boolean purchase(net.minecraft.server.level.ServerLevel level, Player player, InteractionHand hand, java.util.UUID id) {
+        var station = StationDestinations.get(level).byId(id);
+        var held = player.getItemInHand(hand);
+        if (station == null || !held.is(Items.PAPER)) return false;
+        held.consume(1, player);
+        player.getInventory().placeItemBackInInventory(Timetable.ticket(level, station), Prediction.SERVER_ONLY);
+        return true;
     }
 
     @Override

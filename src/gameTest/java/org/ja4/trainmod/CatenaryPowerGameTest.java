@@ -685,6 +685,81 @@ final class CatenaryPowerGameTest {
         return output.buildResult().getIntOr("BatteryRemainder", 0);
     }
 
+    static void p5aSpeedControl(GameTestHelper test) {
+        var level = test.getLevel();
+        var p5aLine = test.absolutePos(new BlockPos(8, 12, 1));
+        var shunterLine = p5aLine.east(10);
+        for (var track : List.of(p5aLine, shunterLine)) {
+            straightLine(level, track, 0, 30);
+            for (int z : new int[]{0, 15, 30}) gantry(level, track.south(z));
+        }
+        var p5aBank = installBank(level, p5aLine.south(8).west(3), Direction.EAST);
+        var shunterBank = installBank(level, shunterLine.south(8).west(3), Direction.EAST);
+        p5aBank.energy.set(4000);
+        shunterBank.energy.set(8000);
+        var p5a = RailwayGameTests.vehicle(level, TrainVehicle.Kind.PRR_P5A, p5aLine.south(4));
+        var shunter = RailwayGameTests.vehicle(level, TrainVehicle.Kind.ELECTRIC_SHUNTER, shunterLine.south(4));
+        var engineer = test.makeMockServerPlayerInLevel();
+        var switcherDriver = test.makeMockServerPlayerInLevel();
+        board(engineer, p5a);
+        board(switcherDriver, shunter);
+        test.assertTrue(p5a.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.SPEED, 0))),
+            "The P5a shows its speed setting in the locomotive gauge");
+        test.onEachTick(() -> {
+            if (test.getTick() < 12 || test.getTick() > 87) return;
+            if (test.getTick() < 72) p5a.receiveControls(engineer, TrainControls.FORWARD);
+            else if (test.getTick() < 76) p5a.receiveControls(engineer, (byte) 0);
+            else p5a.receiveControls(engineer, TrainControls.REVERSE);
+            if (test.getTick() < 43) shunter.receiveControls(switcherDriver, TrainControls.FORWARD);
+        });
+        test.runAtTickTime(12, () -> {
+            test.assertTrue(p5aBank.energy.getAmountAsInt() == 4000, "The parked P5a draws no reserve charge");
+            p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
+            p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
+            test.assertTrue(p5a.fuelGauges().getFirst().value() == 1, "Holding D changes the setting once");
+            p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
+            test.assertTrue(p5a.fuelGauges().getFirst().value() == 0, "A decreases the speed setting");
+            for (int click = 0; click <= P5a.SPEED_STEPS; click++) {
+                p5a.receiveControls(engineer, TrainControls.FORWARD);
+                p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
+            }
+            test.assertTrue(p5a.fuelGauges().getFirst().value() == P5a.SPEED_STEPS, "The speed setting clamps at the top step");
+            var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            p5a.addAdditionalSaveData(output);
+            var restored = new TrainVehicle(Trainmod.VEHICLES.get(TrainVehicle.Kind.PRR_P5A).get(), level, TrainVehicle.Kind.PRR_P5A);
+            restored.readAdditionalSaveData(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), output.buildResult()));
+            test.assertTrue(restored.fuelGauges().equals(p5a.fuelGauges()), "The HUD shows the saved setting after reload");
+        });
+        test.runAtTickTime(42, () -> {
+            test.assertTrue(Math.abs(p5a.trafficSpeed() - P5a.TOP_SPEED) < 1e-5
+                    && Math.abs(shunter.trafficSpeed() - 0.24) < 1e-5,
+                "On live wire the P5a drives at 0.56 blocks per tick, compared with the shunter's 0.24"
+                    + ": P5a " + p5a.trafficSpeed() + ", shunter " + shunter.trafficSpeed());
+            for (int click = 0; click < P5a.SPEED_STEPS / 2; click++) {
+                p5a.receiveControls(engineer, TrainControls.FORWARD);
+                p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
+            }
+        });
+        test.runAtTickTime(54, () -> {
+            test.assertTrue(Math.abs(p5a.trafficSpeed() - P5a.TOP_SPEED / 2) < 1e-5,
+                "Lowering the setting slows the moving locomotive");
+            p5aBank.energy.set(0);
+        });
+        test.runAtTickTime(72, () -> {
+            test.assertTrue(p5a.trafficSpeed() == 0, "The locomotive comes to a stop when overhead power is lost");
+            p5aBank.energy.set(4000);
+        });
+        test.runAtTickTime(88, () -> {
+            test.assertTrue(Math.abs(p5a.trafficSpeed() + P5a.TOP_SPEED / 2) < 1e-5,
+                "The selected speed also applies in reverse");
+            p5a.discard();
+            shunter.discard();
+            level.getServer().getPlayerList().remove(engineer);
+            level.getServer().getPlayerList().remove(switcherDriver);
+            test.succeed();
+        });
+    }
+
     static void shunterDraws(GameTestHelper test) {
         var level = test.getLevel();
         var root = site(test, 237);

@@ -88,8 +88,8 @@ final class ClientRailPowerSmokeTest {
                 client.options.setCameraType(CameraType.FIRST_PERSON);
                 if (bank.live() || bank.meterFraction() != 0 || !hasColor(faces, CatenaryOverlayRenderer.CONNECTED)
                     || !hasColor(faces, CatenaryOverlayRenderer.MISSING) || hasColor(faces, CatenaryOverlayRenderer.POWERED)
-                    || Math.abs(train.pantographHeight(0, 1) - Pantographs.folded(0)) > 0.01
-                    || Math.abs(train.pantographHeight(1, 1) - Pantographs.folded(1)) > 0.01 || ++ticks < 10) return;
+                    || Math.abs(train.pantographHeight(0, 1) - Pantographs.folded(0, train.kind)) > 0.01
+                    || Math.abs(train.pantographHeight(1, 1) - Pantographs.folded(1, train.kind)) > 0.01 || ++ticks < 10) return;
                 capture(client, "rail-power-depleted.png");
                 LogUtils.getLogger().info("TRAINMOD RAIL POWER CLIENT PASSED depleted meter, dark lamp, orange wire and folded pantographs");
                 ticks = 0;
@@ -142,7 +142,7 @@ final class ClientRailPowerSmokeTest {
         var attachment = Catenary.attachments(client.level, mount, client.level.getBlockState(mount)).getFirst();
         var wire = Catenary.spansFrom(client.level, attachment, 1).getFirst().wire();
         for (int head = 0; head < 2; head++) {
-            var shoe = train.renderFrame(1).world(new Vec3(0, train.pantographHeight(head, 1), Pantographs.longitudinal(head)));
+            var shoe = train.renderFrame(1).world(new Vec3(0, train.pantographHeight(head, 1), Pantographs.longitudinal(head, train.kind)));
             double best = Double.POSITIVE_INFINITY;
             for (int i = 1; i < wire.size(); i++) {
                 Vec3 start = wire.get(i - 1), delta = wire.get(i).subtract(start);

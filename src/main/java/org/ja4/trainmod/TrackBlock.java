@@ -337,7 +337,12 @@ class TrackBlock extends Block {
             if (!state.is(this)) return;
             var panel = panel(state);
             if (panel == null) return;
-            boolean powered = level.hasNeighborSignal(pos)
+            var dispatch = TrafficControl.get(level);
+            Boolean command = dispatch.pointCommand(pos);
+            boolean powered;
+            if (command != null) powered = command;
+            else if (dispatch.holdsPoint(pos)) powered = state.getValue(BlockStateProperties.POWERED);
+            else powered = level.hasNeighborSignal(pos)
                 || ((state.getValue(ROTATION) & 2) != 0 && RailwayBlocks.Stand.hasRemotePower(level, pos));
             if (powered != state.getValue(BlockStateProperties.POWERED)) {
                 if (occupied(level, pos, state, panel)) {

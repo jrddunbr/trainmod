@@ -13,6 +13,9 @@ record TrainControls(int vehicleId, byte keys) implements CustomPacketPayload {
     static final byte WORK = 4;
     static final byte HORN = 8;
     static final byte BELL = 16;
+    static final byte DESTINATION = 32;
+    static final byte SPEED_DOWN = 64;
+    static final byte SPEED_UP = (byte) 128;
     static final Type<TrainControls> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "train_controls"));
 
     static void register(RegisterPayloadHandlersEvent event) {

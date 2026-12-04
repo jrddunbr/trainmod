@@ -151,6 +151,23 @@ public final class Trainmod {
     static final DeferredBlock<RailwayBlocks.Signal> SIGNAL =
         BLOCKS.registerBlock("signal", RailwayBlocks.Signal::new, p -> p.strength(1.5f).noOcclusion().noCollision());
 
+    static final DeferredBlock<TrafficBoard> CTC_BOARD = BLOCKS.registerBlock("ctc_board", TrafficBoard::new,
+        p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+    static final DeferredBlock<TrafficSignal> SEARCHLIGHT = BLOCKS.registerBlock("searchlight_signal", TrafficSignal::new,
+        p -> p.strength(1.5f).noOcclusion().noCollision()
+            .lightLevel(TrafficSignal::light));
+    static final DeferredBlock<TrafficSignal> POSITION_SIGNAL = BLOCKS.registerBlock("color_position_signal", TrafficSignal::new,
+        p -> p.strength(1.5f).noOcclusion().noCollision()
+            .lightLevel(TrafficSignal::light));
+    static final DeferredItem<TrafficTerminal> CTC_TERMINAL =
+        ITEMS.registerItem("ctc_config_terminal", TrafficTerminal::new, p -> p.stacksTo(1));
+    static final DeferredItem<Timetable> TIMETABLE =
+        ITEMS.registerItem("timetable", Timetable::new, p -> p.stacksTo(1));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Timetable.Route>> TIMETABLE_ROUTE =
+        DATA_COMPONENTS.registerComponentType("timetable", builder -> builder.persistent(Timetable.Route.CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Timetable.Ticket>> DESTINATION_TICKET =
+        DATA_COMPONENTS.registerComponentType("ticket_destination", builder -> builder.persistent(Timetable.Ticket.CODEC));
+
     static final DeferredBlock<SignalCabin> SIGNAL_CABIN =
         BLOCKS.registerBlock("signal_cabin", SignalCabin::new, p -> p.strength(2.5f).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM = BLOCKS.registerBlock("station_platform",
@@ -159,8 +176,10 @@ public final class Trainmod {
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
+    static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
+        p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationSign.Board>> STATION_SIGN_ENTITY =
-        BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new, STATION_SIGN.get()));
+        BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new, STATION_SIGN.get(), INTERLOCKING_SIGN.get()));
     static final DeferredBlock<StationFurniture> STATION_BENCH = BLOCKS.registerBlock("station_bench",
         p -> new StationFurniture(StationFurniture.Kind.BENCH, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
     static final DeferredHolder<EntityType<?>, EntityType<StationSeat>> STATION_SEAT =
@@ -236,6 +255,9 @@ public final class Trainmod {
         ITEMS.registerItem("transformer_bank", p -> new TransformerBank.Kit(TRANSFORMER_BANK.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("wide_steel_girder", p -> new WideGirder.Kit(WIDE_STEEL_GIRDER.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerSimpleBlockItem(STAND);
+        ITEMS.registerSimpleBlockItem(CTC_BOARD);
+        ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
+        ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
         var retiredSignal = ITEMS.registerSimpleBlockItem(SIGNAL);
         var retiredTrestle = ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
         var retiredStoneArch = ITEMS.registerSimpleBlockItem(STONE_ARCH);
@@ -244,7 +266,7 @@ public final class Trainmod {
         ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
             p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("station_lamp", p -> new StationLamp.Kit(STATION_LAMP.get(), p.useBlockDescriptionPrefix()));
-        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, STATION_BENCH)) {
+        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, INTERLOCKING_SIGN, STATION_BENCH)) {
             ITEMS.registerSimpleBlockItem(block);
         }
         for (var block : java.util.List.of(STEEL_GIRDER, CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY)) {
@@ -289,6 +311,10 @@ public final class Trainmod {
         NeoForge.EVENT_BUS.addListener(RosterImport::importWorld);
         bus.addListener(TrainControls::register);
         bus.addListener(BoreTickets::register);
+        bus.addListener(TrolleyTickets::register);
+        bus.addListener(RailwayConsole::register);
+        NeoForge.EVENT_BUS.addListener(RailwayConsole::loggedOut);
+        NeoForge.EVENT_BUS.addListener(TrainVehicle::interactWithTrolleyDriver);
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
         bus.addListener(BatteryPack::registerCapabilities);

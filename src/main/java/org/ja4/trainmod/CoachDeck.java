@@ -16,9 +16,22 @@ public final class CoachDeck {
     private static final double STANDING_TOLERANCE = 0.09;
     private static final int SLICES_PER_BLOCK = 6;
 
-    private final List<AABB> parts = VehicleHitboxes.of(TrainVehicle.Kind.OPEN_PASSENGER_CAR).body();
-    private final AABB deck = parts.stream().filter(box -> box.maxY == DECK_Y)
-        .reduce(AABB::minmax).orElseThrow();
+    private final List<AABB> parts;
+    private final AABB deck;
+
+    CoachDeck(TrainVehicle.Kind kind) {
+        parts = VehicleHitboxes.of(kind).body();
+        deck = parts.stream().filter(box -> box.maxY == DECK_Y).reduce(AABB::minmax).orElseThrow();
+    }
+
+    void enforceTickets(TrainVehicle car) {
+        for (var player : car.level().players()) {
+            if (!supports(car, player)) continue;
+            var exit = car.getDismountLocationForPassenger(player);
+            if (!car.level().noCollision(player, player.getBoundingBox().move(exit.subtract(player.position())))) continue;
+            player.teleportTo(exit.x, exit.y, exit.z);
+        }
+    }
     private VehicleHitboxes.Frame lastFrame;
     private List<VoxelShape> shapes = List.of();
     private List<AABB> slicedParts;
@@ -74,6 +87,7 @@ public final class CoachDeck {
     }
 
     void carry(TrainVehicle car, VehicleHitboxes.Frame before) {
+        if (car.ticketedConsist()) return;
         var after = car.currentFrame(car.position());
         if (before.equals(after) || before.origin().distanceToSqr(after.origin()) > 1) return;
         var search = before.worldBounds(deck).inflate(0.1, STANDING_TOLERANCE, 0.1);

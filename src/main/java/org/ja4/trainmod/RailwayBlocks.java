@@ -184,6 +184,8 @@ final class RailwayBlocks {
 
         @Override
         protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
+            TrafficControl.get(level).unpair(pos);
+            InterlockingSigns.get(level).removeStand(pos);
             if (state.getValue(BlockStateProperties.POWERED)) scheduleRemoteTurnouts(level, pos);
         }
 
@@ -247,6 +249,15 @@ final class RailwayBlocks {
         protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                     BlockHitResult hit) {
             if (level instanceof ServerLevel server) {
+                if (player.isSecondaryUseActive() && player instanceof net.minecraft.server.level.ServerPlayer dispatcher) {
+                    RailwayConsole.interlocking(dispatcher, pos);
+                    return InteractionResult.SUCCESS;
+                }
+                var track = connection(server, pos);
+                if (track != null && TrafficControl.get(server).holdsPoint(track.position)) {
+                    player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Turnout controlled by dispatch"));
+                    return InteractionResult.SUCCESS;
+                }
                 if (state.getValue(PENDING)) {
                     server.setBlock(pos, state.setValue(PENDING, false), UPDATE_CLIENTS);
                 } else if (!throwSwitch(server, pos, state)) {
@@ -268,7 +279,8 @@ final class RailwayBlocks {
                 if (track != null) turnouts.add(track);
             }
             for (Connection track : turnouts) {
-                if (track.turnout.occupied(level, track.position, track.state, track.panel)) return false;
+                if (TrafficControl.get(level).holdsPoint(track.position)
+                    || track.turnout.occupied(level, track.position, track.state, track.panel)) return false;
             }
 
             BlockState changed = state.cycle(BlockStateProperties.POWERED).setValue(PENDING, false);

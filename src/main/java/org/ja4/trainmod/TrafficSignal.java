@@ -1,0 +1,221 @@
+package org.ja4.trainmod;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.phys.Vec3;
+
+final class TrafficSignal extends HorizontalDirectionalBlock {
+    static final IntegerProperty SEGMENT = IntegerProperty.create("segment", 0, 2);
+    static final net.minecraft.world.level.block.state.properties.BooleanProperty TALL =
+        net.minecraft.world.level.block.state.properties.BooleanProperty.create("tall");
+    static final net.minecraft.world.level.block.state.properties.BooleanProperty DIAGONAL =
+        net.minecraft.world.level.block.state.properties.BooleanProperty.create("diagonal");
+    private static final List<Direction> FACINGS = List.of(Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST);
+    static final IntegerProperty LAMP = IntegerProperty.create("lamp", 0, 3);
+    static final IntegerProperty PAIR = IntegerProperty.create("pair", 0, 2);
+    static final IntegerProperty ANTENNA = IntegerProperty.create("antenna", 0, 7);
+
+    record Binding(BlockPos rail, int route, int direction, double distance, double offset,
+                   Vec3 point, Vec3 travel, boolean atExit) {
+        boolean sameTrack(Binding other) {
+            return travel.dot(other.travel) > 0.995 && point.distanceToSqr(other.point) < 0.035 * 0.035;
+        }
+
+        String description() {
+            String eastWest = travel.x < -0.35 ? "W" : travel.x > 0.35 ? "E" : "";
+            String northSouth = travel.z < -0.35 ? "N" : travel.z > 0.35 ? "S" : "";
+            return northSouth + eastWest + " at " + String.format(java.util.Locale.ROOT, "%.1f, %.1f, %.1f",
+                point.x, point.y, point.z);
+        }
+    }
+
+    TrafficSignal(Properties properties) {
+        super(properties);
+        registerDefaultState(defaultBlockState().setValue(FACING, Direction.NORTH)
+            .setValue(BlockStateProperties.HANGING, false).setValue(SEGMENT, 0).setValue(TALL, false)
+            .setValue(DIAGONAL, false).setValue(LAMP, 1).setValue(PAIR, 0).setValue(ANTENNA, 0));
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(FACING, BlockStateProperties.HANGING, SEGMENT, TALL, DIAGONAL, LAMP, PAIR, ANTENNA);
+    }
+
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        boolean hanging = context.getClickedFace() == Direction.DOWN;
+        int facing = Math.floorMod(Math.round(context.getRotation() / 45), 8);
+        var state = defaultBlockState().setValue(FACING, FACINGS.get(facing / 2))
+            .setValue(DIAGONAL, (facing & 1) != 0).setValue(BlockStateProperties.HANGING, hanging).setValue(TALL, !hanging);
+        BlockPos base = context.getClickedPos();
+        if (!hanging) for (int height = 1; height <= 2; height++) {
+            BlockPos part = base.above(height);
+            if (context.getLevel().isOutsideBuildHeight(part)
+                || !context.getLevel().getBlockState(part).canBeReplaced(context)
+                || context.getPlayer() != null && !context.getLevel().mayInteract(context.getPlayer(), part)) return null;
+        }
+        return state.canSurvive(context.getLevel(), base) ? state : null;
+    }
+
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state,
+                            net.minecraft.world.entity.@org.jspecify.annotations.Nullable LivingEntity placer,
+                            net.minecraft.world.item.ItemStack stack) {
+        if (state.getValue(TALL)) installMast(level, pos, state);
+    }
+
+    private static void installMast(Level level, BlockPos base, BlockState state) {
+        for (int part = 1; part <= 2; part++) level.setBlock(base.above(part), state.setValue(SEGMENT, part), UPDATE_ALL);
+    }
+
+    static BlockPos base(BlockPos pos, BlockState state) { return pos.below(state.getValue(SEGMENT)); }
+
+    static int light(BlockState state) {
+        return state.getValue(TALL) && state.getValue(SEGMENT) != 2 || state.getValue(LAMP) == 0 ? 0 : 5;
+    }
+
+    @Override
+    protected BlockState mirror(BlockState state, net.minecraft.world.level.block.Mirror mirror) {
+        if (mirror == net.minecraft.world.level.block.Mirror.NONE) return state;
+        var facing = state.getValue(FACING);
+        Direction reflected = mirror.getRotation(facing).rotate(facing);
+        return state.setValue(FACING, state.getValue(DIAGONAL) ? reflected.getCounterClockWise() : reflected);
+    }
+
+    @Override
+    protected net.minecraft.world.phys.shapes.VoxelShape getShape(BlockState state,
+            net.minecraft.world.level.BlockGetter level, BlockPos pos, net.minecraft.world.phys.shapes.CollisionContext context) {
+        return switch (state.getValue(SEGMENT)) {
+            case 1 -> box(7, 0, 7, 9, 16, 9);
+            case 2 -> box(2, 0, 2, 14, 16, 14);
+            default -> box(3.5, state.getValue(BlockStateProperties.HANGING) ? 1.5 : 0, 3.5, 12.5, 16, 12.5);
+        };
+    }
+
+    @Override
+    protected boolean canSurvive(BlockState state, LevelReader level, BlockPos pos) {
+        if (state.getValue(SEGMENT) != 0) {
+            var parent = level.getBlockState(base(pos, state));
+            return parent.is(this) && parent.getValue(SEGMENT) == 0 && parent.getValue(TALL);
+        }
+        Direction mount = state.getValue(BlockStateProperties.HANGING) ? Direction.UP : Direction.DOWN;
+        return level.getBlockState(pos.relative(mount)).isFaceSturdy(level, pos.relative(mount), mount.getOpposite());
+    }
+
+    @Override
+    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moved) {
+        if (level instanceof ServerLevel server && !previous.is(this) && state.getValue(SEGMENT) == 0) server.scheduleTick(pos, this, 1);
+    }
+
+    @Override
+    protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
+        BlockPos base = base(pos, state);
+        TrafficControl.get(level).unpair(base);
+        if (!state.getValue(TALL)) return;
+        for (int part = 0; part <= 2; part++) {
+            BlockPos at = base.above(part);
+            if (at.equals(pos)) continue;
+            var neighbor = level.getBlockState(at);
+            if (neighbor.is(this) && neighbor.getValue(TALL) && neighbor.getValue(SEGMENT) == part) level.removeBlock(at, false);
+        }
+    }
+
+    @Override
+    protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (!state.canSurvive(level, pos)) {
+            level.destroyBlock(pos, true);
+            return;
+        }
+        if (!state.getValue(BlockStateProperties.HANGING) && !state.getValue(TALL)
+            && level.getBlockState(pos.above()).isAir() && level.getBlockState(pos.above(2)).isAir()) {
+            state = state.setValue(TALL, true);
+            level.setBlock(pos, state, UPDATE_CLIENTS);
+            installMast(level, pos, state);
+        }
+        if (state.getValue(TALL)) {
+            for (int part = 1; part <= 2; part++) {
+                var above = level.getBlockState(pos.above(part));
+                if (!above.is(this) || !above.getValue(TALL) || above.getValue(SEGMENT) != part) {
+                    level.destroyBlock(pos, true);
+                    return;
+                }
+            }
+        }
+        var ctc = TrafficControl.get(level);
+        var device = ctc.device(pos);
+        var tower = device == null ? null : ctc.tower(device.tower());
+        var aspect = tower == null ? TrafficControl.Aspect.STOP : ctc.aspect(pos);
+        int lamp = switch (aspect) {
+            case STOP -> 1;
+            case APPROACH, ADVANCE_APPROACH -> 2;
+            case CLEAR, DIVERGING -> 3;
+        };
+        if (aspect.flashing && (level.getGameTime() / 10 & 1) != 0) lamp = 0;
+        int antenna = 0;
+        if (tower != null) {
+            double radians = Math.atan2(tower.pos().getX() - pos.getX(), pos.getZ() - tower.pos().getZ());
+            antenna = Math.floorMod((int) Math.round(radians * 4 / Math.PI), 8);
+        }
+        var updated = state.setValue(LAMP, lamp).setValue(PAIR, device == null ? 0 : tower != null ? 1 : 2)
+            .setValue(ANTENNA, antenna);
+        if (updated != state) {
+            level.setBlock(pos, updated, UPDATE_CLIENTS);
+            if (updated.getValue(TALL)) for (int part = 1; part <= 2; part++) {
+                var upper = updated.setValue(SEGMENT, part);
+                if (level.getBlockState(pos.above(part)) != upper) level.setBlock(pos.above(part), upper, UPDATE_CLIENTS);
+            }
+        }
+        level.scheduleTick(pos, this, 2);
+    }
+
+    static List<Binding> bindings(ServerLevel level, BlockPos pos) {
+        var state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof TrafficSignal)) return List.of();
+        Vec3 origin = Vec3.atCenterOf(pos);
+        int facing = FACINGS.indexOf(state.getValue(FACING)) * 2 + (state.getValue(DIAGONAL) ? 1 : 0);
+        Vec3 travel = Vec3.directionFromRotation(0, facing * 45);
+        boolean hanging = state.getValue(BlockStateProperties.HANGING);
+        List<Binding> bindings = new ArrayList<>();
+        var seen = new java.util.HashSet<RailRouting.Key>();
+        for (BlockPos cell : BlockPos.betweenClosed(pos.offset(-4, -8, -4), pos.offset(4, 0, 4))) {
+            if (!level.isLoaded(cell) || !RailNetwork.isRail(level.getBlockState(cell))) continue;
+            for (var rail : RailNetwork.physicalRailsAt(level, cell)) {
+                if (!seen.add(RailRouting.Key.of(rail))) continue;
+                double distance = rail.project(origin);
+                Vec3 tangent = rail.path().tangent(distance);
+                if (Math.abs(tangent.dot(travel)) < 0.70) continue;
+                int direction = tangent.dot(travel) > 0 ? 1 : -1;
+                Vec3 delta = origin.subtract(rail.point(distance));
+                double right = -delta.dot(SwitchLayout.lateral(tangent.scale(direction)));
+                double along = Math.abs(delta.dot(tangent));
+                if (along > 0.15 || (hanging ? Math.abs(right) > 0.5 || delta.y < 1.8
+                    : right < 0.55 || right > 3.5 || delta.y > 1.6)) continue;
+                var point = rail.point(distance);
+                boolean atExit = (direction > 0 ? rail.path().length - distance : distance) < 1e-5;
+                bindings.add(new Binding(rail.root(), rail.route(), direction, distance, delta.lengthSqr(),
+                    point, tangent.scale(direction), atExit));
+            }
+        }
+        bindings.sort(Comparator.comparingDouble(Binding::offset).thenComparing(Binding::atExit)
+            .thenComparing(Binding::rail).thenComparingInt(Binding::route));
+        List<Binding> unique = new ArrayList<>();
+        for (var candidate : bindings) {
+            if (unique.stream().noneMatch(candidate::sameTrack)) unique.add(candidate);
+        }
+        return List.copyOf(unique);
+    }
+}

@@ -54,7 +54,8 @@ import net.neoforged.neoforge.transfer.energy.ItemAccessEnergyHandler;
 final class RailwayGameTests {
     static final Component TEST_BATTERY = Component.literal("GameTest FE Battery");
     private static final Identifier TEST_PLOT = Identifier.fromNamespaceAndPath(Trainmod.ID, "verification_plot");
-    private record Case(String name, Consumer<GameTestHelper> function) {
+    private record Case(String name, Consumer<GameTestHelper> function, int timeout) {
+        Case(String name, Consumer<GameTestHelper> function) { this(name, function, 240); }
         Identifier id() { return Identifier.fromNamespaceAndPath(Trainmod.ID, name); }
     }
 
@@ -110,6 +111,7 @@ final class RailwayGameTests {
         new Case("overhead_feed_reach", CatenaryPowerGameTest::overheadReach),
         new Case("catenary_circuits", CatenaryPowerGameTest::circuits),
         new Case("shunter_draws", CatenaryPowerGameTest::shunterDraws),
+        new Case("p5a_speed_control", CatenaryPowerGameTest::p5aSpeedControl),
         new Case("battery_shunter", CatenaryPowerGameTest::batteryShunter),
         new Case("compact_45_turnouts", CatenaryPowerGameTest::compactTurnouts),
         new Case("regulator_cargo", RailwayAdditionsGameTest::regulatorCargo),
@@ -124,6 +126,17 @@ final class RailwayGameTests {
         new Case("bore_tickets", RailwayAdditionsGameTest::boreTickets),
         new Case("bridges_and_cabin", RailwayAdditionsGameTest::bridgesAndCabin),
         new Case("passenger_station", PassengerStationGameTest::run),
+        new Case("trolley_service", TrafficGameTest::trolley, 800),
+        new Case("trolley_bidirectional_platforms", TrafficGameTest::bidirectionalPlatforms, 1200),
+        new Case("trolley_consist", TrafficGameTest::trolleyConsist),
+        new Case("trolley_unreachable_station", TrafficGameTest::unavailableStation, 400),
+        new Case("ctc_towers", TrafficGameTest::towers),
+        new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
+        new Case("ctc_interlocking", TrafficGameTest::interlocking),
+        new Case("ctc_signal_masts", TrafficGameTest::signalMasts),
+        new Case("ctc_boundaries", TrafficGameTest::ctcBoundaries),
+        new Case("ctc_yard_connectivity", TrafficGameTest::yardConnectivity),
+        new Case("ctc_interlocking_names", TrafficGameTest::interlockingNames),
         new Case("wide_steel_girder", RailwayAdditionsGameTest::wideGirder),
         new Case("coupled_movement", RailwayGameTests::coupledMovement),
         new Case("impact_coupling", RailwayGameTests::impactCoupling),
@@ -163,7 +176,7 @@ final class RailwayGameTests {
             var environment = event.registerEnvironment(test.id());
             var function = ResourceKey.create(Registries.TEST_FUNCTION, test.id());
             event.registerTest(test.id(), new FunctionGameTestInstance(function,
-                new TestData<>(environment, TEST_PLOT, 240, 1, true)));
+                new TestData<>(environment, TEST_PLOT, test.timeout, 1, true)));
         }
     }
 

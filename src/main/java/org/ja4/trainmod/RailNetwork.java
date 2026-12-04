@@ -205,7 +205,7 @@ final class RailNetwork {
         return false;
     }
 
-    private static Iterable<BlockPos> portCells(Vec3 port) {
+    static Iterable<BlockPos> portCells(Vec3 port) {
         BlockPos base = BlockPos.containing(port.add(1e-6, 0, 1e-6));
         int minX = (int) Math.floor(port.x - 1e-6);
         int minZ = (int) Math.floor(port.z - 1e-6);

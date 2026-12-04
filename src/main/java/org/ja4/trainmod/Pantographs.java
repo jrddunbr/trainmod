@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
+import org.jspecify.annotations.Nullable;
 
 final class Pantographs {
     static final double HALF_HEAD = 0.41;
@@ -19,9 +20,18 @@ final class Pantographs {
 
     private Pantographs() {}
 
-    static double roof(int head) { return ROOF[head]; }
-    static double longitudinal(int head) { return LONGITUDINAL[head]; }
-    static float folded(int head) { return (float) (roof(head) + 0.19); }
+    static double roof(int head, TrainVehicle.@Nullable Kind kind) {
+        if (kind == TrainVehicle.Kind.PRR_P5A) return P5a.PANTOGRAPH_ROOF;
+        return kind == TrainVehicle.Kind.TROLLEY ? 2.50 : ROOF[head];
+    }
+
+    static double longitudinal(int head, TrainVehicle.@Nullable Kind kind) {
+        return kind == TrainVehicle.Kind.PRR_P5A ? (head == 0 ? -1 : 1) * P5a.PANTOGRAPH_OFFSET : LONGITUDINAL[head];
+    }
+
+    static float folded(int head, TrainVehicle.@Nullable Kind kind) {
+        return (float) (roof(head, kind) + (kind == TrainVehicle.Kind.TROLLEY ? 0.20 : 0.19));
+    }
 
     record Pickup(double height, CatenaryPower.Circuit circuit) {
         boolean draw(ServerLevel level, TransactionContext parent) {
@@ -34,9 +44,9 @@ final class Pantographs {
         }
     }
 
-    static Pickup pickup(ServerLevel level, RailNetwork.Position cursor, VehicleHitboxes.Frame frame, int head) {
+    static Pickup pickup(ServerLevel level, RailNetwork.Position cursor, VehicleHitboxes.Frame frame, int head, TrainVehicle.Kind kind) {
         if (cursor == null) return new Pickup(NOMINAL, null);
-        double z = longitudinal(head);
+        double z = longitudinal(head, kind);
         var routes = new LinkedHashSet<RailNetwork.Rail>();
         for (double offset : new double[]{0, -0.3, 0.3}) {
             var near = RailNetwork.advance(level, cursor, z + offset);
@@ -47,7 +57,7 @@ final class Pantographs {
         for (var route : routes) {
             for (var contact : CatenaryPower.headContacts(level, route, frame, z)) {
                 Vec3 local = frame.local(contact.point());
-                if (Math.abs(local.x) <= HALF_HEAD && local.y >= folded(head) && local.y <= MAXIMUM) {
+                if (Math.abs(local.x) <= HALF_HEAD && local.y >= folded(head, kind) && local.y <= MAXIMUM) {
                     candidates.add(new Pickup(local.y, contact.circuit()));
                 }
             }
@@ -56,11 +66,11 @@ final class Pantographs {
             .orElseGet(() -> new Pickup(NOMINAL, null));
     }
 
-    static float height(int head, float raised, Pickup pickup) {
-        return (float) net.minecraft.util.Mth.lerp(raised, folded(head), pickup.height);
+    static float height(int head, float raised, Pickup pickup, TrainVehicle.Kind kind) {
+        return (float) net.minecraft.util.Mth.lerp(raised, folded(head, kind), pickup.height);
     }
 
-    static boolean touches(int head, float raised, Pickup pickup) {
-        return Math.abs(height(head, raised, pickup) - pickup.height) <= CONTACT_TOLERANCE;
+    static boolean touches(int head, float raised, Pickup pickup, TrainVehicle.Kind kind) {
+        return Math.abs(height(head, raised, pickup, kind) - pickup.height) <= CONTACT_TOLERANCE;
     }
 }

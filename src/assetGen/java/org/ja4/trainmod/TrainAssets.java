@@ -34,6 +34,7 @@ public final class TrainAssets {
         assets.infrastructure();
         assets.vehicles();
         assets.station();
+        assets.trafficEquipment();
         assets.festive();
         assets.tools();
         assets.rosterItems();
@@ -814,6 +815,135 @@ public final class TrainAssets {
         item(id, "item/" + id);
     }
 
+    private void trafficEquipment() throws IOException {
+        for (var entry : Map.of("lamp_stop", 0xf34a3a, "lamp_approach", 0xffcf46, "lamp_clear", 0x60ec81,
+                "lamp_dark", 0x28292b, "ctc_panel", 0x203f43).entrySet())
+            texture("block/" + entry.getKey(), entry.getValue(), 16);
+        var textures = Map.of("iron", "trainmod:block/cast_iron", "particle", "trainmod:block/cast_iron",
+            "panel", "trainmod:block/ctc_panel", "silver", "minecraft:block/iron_block", "dark", "trainmod:block/lamp_dark",
+            "red", "trainmod:block/lamp_stop", "yellow", "trainmod:block/lamp_approach", "green", "trainmod:block/lamp_clear");
+        texture("block/ctc_enamel", 0x819084, 16);
+        texture("block/ctc_trim", 0x586860, 16);
+        var consoleTextures = new HashMap<>(textures);
+        consoleTextures.put("enamel", "trainmod:block/ctc_enamel");
+        consoleTextures.put("trim", "trainmod:block/ctc_trim");
+        consoleTextures.put("particle", "trainmod:block/ctc_enamel");
+        var console = new ArrayList<>(List.of(cube(1, 0, 3, 15, 1.5, 15, "trim"),
+            cube(2.5, 1.5, 5, 13.5, 8, 14, "enamel"), cube(0.5, 7.5, 2, 15.5, 9, 15, "trim"),
+            cube(1, 9, 6, 15, 15.8, 14, "enamel"), cube(1.6, 10, 5.82, 14.4, 15.2, 6, "panel"),
+            cube(1.8, 14.65, 5.72, 14.2, 14.85, 5.83, "silver"),
+            cube(2.2, 12.9, 5.61, 13.8, 13.1, 5.83, "silver"), cube(5, 11.8, 5.61, 11.5, 12, 5.83, "silver")));
+        for (double x : new double[]{3.3, 6.4, 9.6, 12.7}) {
+            console.add(cube(x - 0.45, 8.94, 3, x + 0.45, 9.25, 4, "dark"));
+            console.add(cube(x - 0.15, 9.24, 3.33, x + 0.15, 10.02, 3.66, "silver"));
+            console.add(cube(x - 0.3, 9.92, 3.11, x + 0.3, 10.21, 3.89, "dark"));
+            console.add(cube(x - 0.19, 13.25, 5.48, x + 0.19, 13.66, 5.81, x < 8 ? "yellow" : "green"));
+        }
+        model("ctc_board", consoleTextures, console);
+        write("assets/trainmod/blockstates/ctc_board.json",
+            Map.of("variants", stationFacing("ctc_board", "")));
+        item("ctc_board", "block/ctc_board");
+        loot("ctc_board", "trainmod:ctc_board");
+        trafficSignal("searchlight_signal", false, textures);
+        trafficSignal("color_position_signal", true, textures);
+        write("assets/trainmod/items/timetable.json", Map.of("model",
+            Map.of("type", "minecraft:model", "model", "minecraft:item/writable_book")));
+        model("ctc_config_terminal", textures, List.of(cube(3, 1, 6, 13, 13, 10, "iron"),
+            cube(4.3, 6, 5.8, 11.7, 11.5, 6, "panel"), cube(5, 3, 5.7, 7, 4.3, 6, "yellow"),
+            cube(9, 3, 5.7, 11, 4.3, 6, "green"), cube(10, 13, 7, 11, 16, 8, "silver")));
+        item("ctc_config_terminal", "block/ctc_config_terminal");
+    }
+
+    private void trafficSignal(String id, boolean position, Map<String, String> textures) throws IOException {
+        List<String> colors = List.of("dark", "red", "yellow", "green");
+        List<String> directions = List.of("north", "east", "south", "west");
+        List<Map<String, Object>> parts = new ArrayList<>();
+        for (String mount : List.of("compact", "hanging", "tall")) {
+            boolean hanging = mount.equals("hanging"), tall = mount.equals("tall");
+            var base = hanging ? List.of(cube(7.3, 9, 7.3, 8.7, 16, 8.7, "silver"),
+                cube(5.5, 14, 5.5, 10.5, 16, 10.5, "iron"))
+                : List.of(cube(7.3, 1, 7.3, 8.7, tall ? 16 : 12, 8.7, "silver"), cube(5.5, 0, 5.5, 10.5, 1.6, 10.5, "iron"));
+            var state = Map.of("hanging", "" + hanging, "tall", "" + tall);
+            String mast = id + "_mount_" + mount;
+            model(mast, textures, base);
+            parts.add(Map.of("when", signalState(state, "segment", "0"), "apply", ref(mast)));
+            if (tall) {
+                model(mast + "_middle", textures, List.of(cube(7.3, 0, 7.3, 8.7, 16, 8.7, "silver")));
+                model(mast + "_top", textures, List.of(cube(7.3, 0, 7.3, 8.7, 12, 8.7, "silver")));
+                parts.add(Map.of("when", signalState(state, "segment", "1"), "apply", ref(mast + "_middle")));
+                parts.add(Map.of("when", signalState(state, "segment", "2"), "apply", ref(mast + "_top")));
+            }
+            double center = hanging ? 6 : 11.4;
+            double panel = hanging ? 12.4 : 2.1;
+            for (int lamp = 0; lamp < 4; lamp++) {
+                var boxes = new ArrayList<Map<String, Object>>();
+                double radius = position ? 4.1 : 2.9;
+                boxes.add(cube(8 - radius + 1.05, center - radius, 5.8, 8 + radius - 1.05, center + radius, 8.5, "iron"));
+                boxes.add(cube(8 - radius, center - radius + 1.05, 5.8, 8 + radius, center + radius - 1.05, 8.5, "iron"));
+                if (position) {
+                    for (int row : new int[]{1, 2, 3}) for (int side : new int[]{-1, 1}) {
+                        double x = 8 + (row == 1 ? 2.55 * side : row == 2 ? 1.85 * side : 0);
+                        double y = center + (row == 1 ? 0 : row == 2 ? 1.85 : 2.55) * side;
+                        boxes.add(signalLens(x - 0.68, y - 0.68, 5.65, x + 0.68, y + 0.68, 5.81,
+                            row == lamp ? colors.get(lamp) : "dark"));
+                    }
+                } else {
+                    boxes.add(cube(6.1, center + 0.65, 4.5, 9.9, center + 2.1, 6.05, "iron"));
+                    boxes.add(signalLens(6.85, center - 1.15, 5.58, 9.15, center + 1.15, 5.81, colors.get(lamp)));
+                }
+                directionalSignalModel(parts, id + "_head_" + mount + "_" + lamp, textures, boxes, directions,
+                    signalState(state, "segment", tall ? "2" : "0", "lamp", "" + lamp));
+            }
+            for (int paired = 0; paired < 3; paired++) {
+                var boxes = List.of(cube(5.8, panel, 6.3, 10.2, panel + 2, 9.1, "iron"),
+                    cube(7.65, panel + 0.5, 6.12, 8.35, panel + 1.2, 6.32,
+                        paired == 0 ? "yellow" : paired == 1 ? "green" : "red"));
+                directionalSignalModel(parts, id + "_pair_" + mount + "_" + paired, textures, boxes, directions,
+                    signalState(state, "segment", "0", "pair", "" + paired));
+            }
+            for (int diagonal = 0; diagonal < 2; diagonal++) {
+                String antenna = id + "_antenna_" + mount + "_" + diagonal;
+                List<Map<String, Object>> wire = List.of(cube(7.88, panel + 2.05, 4.9, 8.12, panel + 2.3, 9.65, "silver"),
+                    cube(6.75, panel + 2.07, 5.35, 9.25, panel + 2.28, 5.55, "silver"),
+                    cube(6.18, panel + 2.07, 6.68, 9.82, panel + 2.28, 6.88, "silver"),
+                    cube(5.78, panel + 2.07, 8.35, 10.22, panel + 2.28, 8.55, "silver"));
+                if (diagonal != 0) wire.forEach(element -> element.put("rotation", Map.of("origin", vector(8, 8, 8), "y", 45)));
+                model(antenna, textures, wire);
+                for (int quarter = 0; quarter < 4; quarter++) parts.add(Map.of(
+                    "when", signalState(state, "segment", "0", "antenna", "" + (quarter * 2 + diagonal)),
+                    "apply", Map.of("model", "trainmod:block/" + antenna, "y", quarter * 90)));
+            }
+        }
+        write("assets/trainmod/blockstates/" + id + ".json", Map.of("multipart", parts));
+        item(id, "block/" + id + "_head_compact_1");
+        loot(id, "trainmod:" + id);
+    }
+
+    private static Map<String, Object> signalLens(double x1, double y1, double z1,
+            double x2, double y2, double z2, String texture) {
+        var geometry = cube(x1, y1, z1, x2, y2, z2, texture);
+        if (!texture.equals("dark")) geometry.put("light_emission", 15);
+        return geometry;
+    }
+
+    private void directionalSignalModel(List<Map<String, Object>> parts, String name, Map<String, String> textures,
+                                        List<Map<String, Object>> boxes, List<String> directions, Map<String, String> state)
+        throws IOException {
+        model(name, textures, boxes);
+        boxes.forEach(box -> box.put("rotation", Map.of("origin", vector(8, 8, 8), "y", -45)));
+        model(name + "_diagonal", textures, boxes);
+        for (int facing = 0; facing < 4; facing++) for (boolean diagonal : new boolean[]{false, true}) {
+            parts.add(Map.of("when", signalState(state, "facing", directions.get(facing), "diagonal", "" + diagonal),
+                "apply", Map.of("model", "trainmod:block/" + name + (diagonal ? "_diagonal" : ""), "y", facing * 90)));
+        }
+    }
+
+    private static Map<String, String> signalState(Map<String, String> base, String... properties) {
+        var result = new HashMap<>(base);
+        for (int i = 0; i < properties.length; i += 2) result.put(properties[i], properties[i + 1]);
+        return result;
+    }
+
     private void station() throws IOException {
         texture("block/station_cream", 0xe8d5a5, 16);
         texture("block/station_maroon", 0x713739, 16);
@@ -840,7 +970,7 @@ public final class TrainAssets {
         stationBooth(woodwork);
         stationTicket();
         write("data/minecraft/tags/block/mineable/axe.json",
-            Map.of("values", List.of("trainmod:station_sign", "trainmod:station_bench", "trainmod:ticket_booth")));
+            Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:station_bench", "trainmod:ticket_booth")));
     }
 
     private void stationConcrete() throws IOException {
@@ -946,6 +1076,9 @@ public final class TrainAssets {
             }
         }
         stationBlock("station_sign", variants);
+        write("assets/trainmod/blockstates/interlocking_sign.json", Map.of("variants", variants));
+        item("interlocking_sign", "block/station_sign");
+        loot("interlocking_sign", "trainmod:interlocking_sign");
     }
 
     private void stationBooth(Map<String, String> textures) throws IOException {
@@ -1072,6 +1205,14 @@ public final class TrainAssets {
     }
 
     private void recipes() throws IOException {
+        shapeless("trolley", 1, "trainmod:open_passenger_car", "minecraft:copper_block", "minecraft:redstone", "minecraft:lever");
+        shapeless("timetable", 1, "minecraft:book", "minecraft:paper", "minecraft:ink_sac");
+        shapeless("interlocking_sign", 1, "trainmod:station_sign", "minecraft:iron_nugget");
+        shapeless("ctc_board", 1, "minecraft:iron_block", "minecraft:redstone", "minecraft:glass_pane", "minecraft:lever");
+        shapeless("ctc_config_terminal", 1, "minecraft:copper_ingot", "minecraft:iron_ingot", "minecraft:redstone", "minecraft:compass");
+        shapeless("searchlight_signal", 1, "minecraft:iron_ingot", "minecraft:copper_ingot", "minecraft:redstone_torch", "minecraft:glass_pane");
+        shapeless("color_position_signal", 1, "trainmod:searchlight_signal", "minecraft:iron_ingot", "minecraft:glass_pane");
+
         recipe("railroad_watch", 1, List.of(" G ", "GRG", " G "), Map.of("R", "redstone", "G", "gold_nugget"));
         shapeless("roster", 1, "minecraft:writable_book", "trainmod:railroad_watch");
         shapeless("ballast", 2, "minecraft:gravel");
@@ -1128,6 +1269,8 @@ public final class TrainAssets {
         recipe("model_60_tender", 1, List.of("ITI"), Map.of("I", "iron_ingot", "T", "trainmod:tender"));
         recipe("electric_shunter", 1, List.of(" C ", "IRI", "MMM"),
             Map.of("C", "copper_ingot", "I", "iron_ingot", "R", "redstone_block", "M", "minecart"));
+        recipe("prr_p5a", 1, List.of("CGC", "IRI", "MMM"),
+            Map.of("C", "copper_block", "G", "glass_pane", "I", "iron_block", "R", "redstone_block", "M", "minecart"));
         recipe("battery_shunter", 1, List.of(" P ", "CRC", "IMI"),
             Map.of("P", "spruce_slab", "C", "copper_ingot", "R", "redstone_block", "I", "iron_ingot", "M", "minecart"));
         recipe("locomotive", 1, List.of(" F ", "IBI", "MMM"), Map.of("F", "furnace", "I", "iron_ingot", "B", "iron_block", "M", "minecart"));

@@ -215,13 +215,16 @@ final class VehicleModels {
 
     static List<Box> forKind(TrainVehicle.Kind kind) {
         var boxes = withBrakeMount(kind);
-        if (kind == TrainVehicle.Kind.ELECTRIC_SHUNTER) {
+        if (kind.overhead()) {
             var folded = new ArrayList<>(boxes);
             for (int head = 0; head < 2; head++) {
-                float z = (float) (16 * Pantographs.longitudinal(head));
-                float y = 16 * Pantographs.folded(head);
+                float z = (float) (16 * Pantographs.longitudinal(head, kind));
+                float y = 16 * Pantographs.folded(head, kind);
                 folded.add(new Box(WHEEL, -6.55f, y - 0.48f, z - 0.55f, 13.1f, 0.48f, 1.1f));
-                folded.add(new Box(STEEL, -3.5f, y - 1.7f, z - 1, 7, 1.2f, 2));
+                if (kind == TrainVehicle.Kind.TROLLEY) {
+                    float base = (float) (16 * Pantographs.roof(head, kind));
+                    for (float x : new float[]{-4, 2.7f}) folded.add(new Box(STEEL, x, base, z - 0.8f, 1.3f, y - base - 0.48f, 1.6f));
+                } else folded.add(new Box(STEEL, -3.5f, y - 1.7f, z - 1, 7, 1.2f, 2));
             }
             return folded;
         }
@@ -269,9 +272,9 @@ final class VehicleModels {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
-                || kind == TrainVehicle.Kind.OPEN_PASSENGER_CAR || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
+                || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
-                && kind != TrainVehicle.Kind.BATTERY_SHUNTER,
+                && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
             kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
@@ -283,10 +286,11 @@ final class VehicleModels {
             case STEAM_LOCOMOTIVE -> model.steam();
             case TENDER, MODEL_60_TENDER -> model.tender(kind);
             case ELECTRIC_SHUNTER -> model.shunter();
+            case PRR_P5A -> model.p5a();
             case BATTERY_SHUNTER -> model.batteryShunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
             case CATENARY_CAR -> model.catenaryCar();
-            case OPEN_PASSENGER_CAR -> model.openPassengerCar();
+            case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
         }
         return model;
     }
@@ -297,6 +301,7 @@ final class VehicleModels {
             case STEAM_LOCOMOTIVE -> -13;
             case TUNNEL_BORE -> -15;
             case BATTERY_SHUNTER -> -BATTERY_SHUNTER_AXLE;
+            case PRR_P5A -> -P5a.OUTER_AXLE;
             default -> -(TRUCK_CENTER + TRUCK_AXLE_OFFSET);
         };
         return axle * kind.length / 40;
@@ -308,6 +313,7 @@ final class VehicleModels {
             case STEAM_LOCOMOTIVE -> 14;
             case TUNNEL_BORE -> 13.5;
             case BATTERY_SHUNTER -> BATTERY_SHUNTER_AXLE;
+            case PRR_P5A -> P5a.OUTER_AXLE;
             default -> TRUCK_CENTER + TRUCK_AXLE_OFFSET;
         };
         return axle * kind.length / 40;
@@ -518,6 +524,59 @@ final class VehicleModels {
         box(WHEEL, -8, 15.4f, -14.5f, 16, 1.15f, 6.5f);
     }
 
+    private void p5a() {
+        int brunswick = 0x333c31;
+        int recessedGreen = 0x222c24;
+        int roof = 0x463732;
+        int glass = 0x456269;
+        var shell = box(brunswick, -14.6f, 8.2f, -18.35f, 29.2f, 15.7f, 36.7f);
+        carLettering(shell, -16.7f, 16.7f, Legend.SIDE_NUMBER, true);
+        box(roof, -14.1f, 23.9f, -18.35f, 28.2f, 1.8f, 36.7f);
+        box(roof, -11.8f, 25.7f, -16.9f, 23.6f, 0.85f, 33.8f);
+        box(roof, -7, 26.55f, -15.7f, 14, 0.73f, 31.4f);
+        box(recessedGreen, -15.1f, 7.8f, -18.55f, 30.2f, 1.35f, 37.1f);
+
+        for (int end : new int[]{-1, 1}) {
+            float face = end < 0 ? -18.64f : 18.34f;
+            float shoe = (float) (end * P5a.PANTOGRAPH_OFFSET * 40 / P5a.LENGTH);
+            box(STEEL, -7.8f, 26.1f, shoe - 1.25f, 15.6f, 0.95f, 2.5f);
+            float truckCenter = end * (P5a.OUTER_AXLE + 11.6f) / 2;
+            box(recessedGreen, -10.3f, 2, truckCenter - 3.6f, 20.6f, 3.9f, 7.2f);
+            box(recessedGreen, -3, 16.15f, face, 6, 7.3f, 0.32f);
+            for (int side : new int[]{-1, 1}) {
+                float x = side < 0 ? -11.5f : 4.45f;
+                box(WHEEL, x, 17.6f, face, 7.05f, 4.7f, 0.38f);
+                box(glass, x + 0.5f, 18.05f, face + (end < 0 ? -0.02f : 0.38f), 6.05f, 3.75f, 0.04f);
+                float sill = side < 0 ? -15.25f : 14.6f;
+                box(GOLD, sill, 11.3f, end * 8.4f - 8.4f, 0.65f, 0.37f, 16.8f);
+                box(GOLD, sill, 11.95f, end * 8.4f - 8.4f, 0.65f, 0.20f, 16.8f);
+                float sideWindow = end < 0 ? -16.75f : 13.6f;
+                box(WHEEL, sill, 17.65f, sideWindow, 0.65f, 4.5f, 3.15f);
+                box(glass, side < 0 ? sill - 0.05f : sill + 0.65f, 18.05f, sideWindow + 0.32f, 0.05f, 3.7f, 2.5f);
+                for (int vent = 0; vent < 5; vent++) {
+                    float z = end * 7.35f + (vent - 2) * 0.63f;
+                    box(recessedGreen, sill, 21.35f, z, 0.65f, 1.9f, 0.31f);
+                }
+            }
+            box(STEEL, -2.25f, 20.9f, end < 0 ? -19.17f : 18.35f, 4.5f, 2.5f, 0.82f);
+            box(0xcabb8a, -1.4f, 21.35f, end < 0 ? -19.24f : 19.16f, 2.8f, 1.52f, 0.1f);
+            p5aWheel(end * P5a.OUTER_AXLE, 2.05f);
+            p5aWheel(end * 11.6f, 2.05f);
+        }
+        for (float axle : new float[]{-6.3f, 0, 6.3f}) p5aWheel(axle, 4.1f);
+    }
+
+    private void p5aWheel(float axle, float radius) {
+        float halfLength = radius * 2.5f / P5a.LENGTH;
+        for (int side : new int[]{-1, 1}) {
+            float x = side < 0 ? -12.35f : 8.1f;
+            box(WHEEL, x, 0, axle - halfLength * 0.63f, 4.25f, 2 * radius, 1.26f * halfLength);
+            box(WHEEL, x, 0.37f * radius, axle - halfLength, 4.25f, 1.26f * radius, 2 * halfLength);
+            float face = side < 0 ? x - 0.38f : x + 4.25f;
+            box(STEEL, face, 0.48f * radius, axle - halfLength * 0.53f, 0.38f, 1.04f * radius, 1.06f * halfLength);
+        }
+    }
+
     private void batteryShunter() {
         int blue = 0x375f82;
         int lid = 0x29445a;
@@ -607,7 +666,7 @@ final class VehicleModels {
         box(0x45544b, -12, 38.5f, -17, 24, 0.7f, 34);
     }
 
-    private void openPassengerCar() {
+    private void openPassengerCar(boolean trolley) {
         int posts = 0x782e30, roof = 0x333c3a;
         flatDeck(posts);
         for (int end : new int[]{-1, 1}) {
@@ -620,9 +679,20 @@ final class VehicleModels {
             float seat = end * PASSENGER_SEAT_OFFSET * 40;
             box(WHEEL, -10, DECK_TOP, seat - 1.45f, 20, 3.5f, 2.9f);
             box(0xaa7847, -12, 10.5f, seat - 2.8f, 24, COACH_SEAT_TOP - 10.5f, 5.6f);
-            box(0x855133, -12, COACH_SEAT_TOP, seat + 2.25f * end - 0.65f, 24, 7.3f, 1.3f);
+            box(0x855133, -12, COACH_SEAT_TOP, seat + 2.25f * (trolley && end > 0 ? -1 : end) - 0.65f, 24, 7.3f, 1.3f);
             box(posts, -13.5f, 7, end < 0 ? -18 : 16.9f, 27, 7.7f, 1.1f);
             box(0xb68f53, -13.8f, 14.7f, end < 0 ? -18 : 16.5f, 27.6f, 0.8f, 1.5f);
+        }
+        if (trolley) {
+            box(STEEL, -1.1f, DECK_TOP, 16, 2.2f, 11, 1.4f);
+            box(WHEEL, -2.1f, 17.8f, 15.1f, 4.2f, 1.4f, 2.5f);
+            box(GOLD, -0.45f, 19.2f, 16, 0.9f, 2.9f, 0.8f);
+            var kind = TrainVehicle.Kind.TROLLEY;
+            for (int head = 0; head < 2; head++) {
+                float z = (float) (Pantographs.longitudinal(head, kind) * 40 / kind.length);
+                float base = (float) (Pantographs.roof(head, kind) * 16);
+                box(STEEL, -9, 39.2f, z - 2.4f, 18, base - 39.2f, 4.8f);
+            }
         }
         box(roof, -15.8f, 37, -18.75f, 31.6f, 1.1f, 37.5f);
         box(0x48534e, -12.25f, 38.1f, -18.1f, 24.5f, 0.5f, 36.2f);

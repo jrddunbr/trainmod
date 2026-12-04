@@ -132,7 +132,8 @@ final class PassengerStationGameTest {
             && upper.getValue(HorizontalDirectionalBlock.FACING) == level.getBlockState(booth).getValue(HorizontalDirectionalBlock.FACING),
             "The booth places the window with the same orientation as the counter");
         first.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER, 2));
-        upper.useItemOn(first.getMainHandItem(), level, first, InteractionHand.MAIN_HAND, hit(booth.above(), Direction.NORTH));
+        test.assertTrue(TicketBooth.purchase(level, first, InteractionHand.MAIN_HAND, stop.id()),
+            "The ticket booth accepts a valid station destination");
         test.assertTrue(first.getMainHandItem().getCount() == 1 && first.getInventory().countItem(Trainmod.PASSENGER_TICKET.get()) == 1,
             "The booth exchanges one paper for one passenger ticket");
 

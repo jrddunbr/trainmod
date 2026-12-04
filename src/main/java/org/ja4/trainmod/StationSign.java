@@ -60,7 +60,8 @@ final class StationSign extends StandingSignBlock {
 
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
-        StationDestinations.get(level).remove(pos);
+        if (state.is(Trainmod.INTERLOCKING_SIGN.get())) InterlockingSigns.get(level).removeSign(pos);
+        else StationDestinations.get(level).remove(pos);
         super.affectNeighborsAfterRemoval(state, level, pos, moved);
     }
 
@@ -71,6 +72,23 @@ final class StationSign extends StandingSignBlock {
     }
 
     static final class Board extends SignBlockEntity {
+        private java.util.UUID stationId = java.util.UUID.randomUUID();
+        private boolean idNeedsSave = true;
+
+        @Override
+        protected void loadAdditional(net.minecraft.world.level.storage.ValueInput input) {
+            super.loadAdditional(input);
+            var id = input.read("StationId", net.minecraft.core.UUIDUtil.CODEC);
+            stationId = id.orElse(stationId);
+            idNeedsSave = id.isEmpty();
+        }
+
+        @Override
+        protected void saveAdditional(net.minecraft.world.level.storage.ValueOutput output) {
+            super.saveAdditional(output);
+            output.store("StationId", net.minecraft.core.UUIDUtil.CODEC, stationId);
+        }
+
         Board(BlockPos pos, BlockState state) { super(Trainmod.STATION_SIGN_ENTITY.get(), pos, state); }
 
         static void tick(Level level, BlockPos pos, BlockState state, Board sign) {
@@ -87,10 +105,18 @@ final class StationSign extends StandingSignBlock {
         }
 
         void refresh(ServerLevel level) {
+            if (idNeedsSave) {
+                idNeedsSave = false;
+                setChanged();
+            }
             String name = getText(SignTextSlot.FRONT).getMessages(false).stream().map(Component::getString)
                 .map(String::strip).filter(line -> !line.isEmpty()).collect(Collectors.joining(" "));
+            if (getBlockState().is(Trainmod.INTERLOCKING_SIGN.get())) {
+                InterlockingSigns.get(level).update(getBlockPos(), stationId, name);
+                return;
+            }
             float yaw = ((StationSign) getBlockState().getBlock()).getYRotationDegrees(getBlockState());
-            StationDestinations.get(level).update(level, getBlockPos(), name, Vec3.directionFromRotation(0, yaw));
+            StationDestinations.get(level).update(level, getBlockPos(), name, Vec3.directionFromRotation(0, yaw), stationId);
         }
     }
 }

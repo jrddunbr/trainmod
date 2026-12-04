@@ -2,11 +2,18 @@ package org.ja4.trainmod;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.Comparator;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -17,14 +24,17 @@ import org.jspecify.annotations.Nullable;
 final class StationDestinations extends SavedData {
     private static final int REACH = 8;
     private static final double FRONT_MARGIN = 0.0001;
+    private static final double PLATFORM_STEP = 0.125;
+    private static final int PLATFORM_REACH = 256;
 
-    record Stop(BlockPos sign, String name, BlockPos rail, int route, double distance) {
+    record Stop(BlockPos sign, String name, BlockPos rail, int route, double distance, UUID id) {
         static final Codec<Stop> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             BlockPos.CODEC.fieldOf("sign").forGetter(Stop::sign),
             Codec.STRING.fieldOf("name").forGetter(Stop::name),
             BlockPos.CODEC.fieldOf("rail").forGetter(Stop::rail),
             Codec.INT.fieldOf("route").forGetter(Stop::route),
-            Codec.DOUBLE.fieldOf("distance").forGetter(Stop::distance)
+            Codec.DOUBLE.fieldOf("distance").forGetter(Stop::distance),
+            UUIDUtil.CODEC.optionalFieldOf("id", new UUID(0, 0)).forGetter(Stop::id)
         ).apply(instance, Stop::new));
     }
 
@@ -41,12 +51,20 @@ final class StationDestinations extends SavedData {
 
     @Nullable Stop at(BlockPos sign) { return stops.get(sign); }
 
+    List<Stop> all() {
+        return stops.values().stream().sorted(Comparator.comparing(Stop::name).thenComparing(Stop::sign)).toList();
+    }
+
+    @Nullable Stop byId(UUID id) {
+        return stops.values().stream().filter(stop -> stop.id().equals(id)).findFirst().orElse(null);
+    }
+
     void remove(BlockPos sign) {
         if (stops.remove(sign) != null) setDirty();
     }
 
-    void update(ServerLevel level, BlockPos sign, String name, Vec3 front) {
-        Stop stop = name.isBlank() ? null : nearest(level, sign, name, front);
+    void update(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id) {
+        Stop stop = name.isBlank() ? null : nearest(level, sign, name, front, id);
         if (stop == null) {
             remove(sign);
         } else if (!stop.equals(stops.put(stop.sign(), stop))) {
@@ -54,7 +72,98 @@ final class StationDestinations extends SavedData {
         }
     }
 
-    private static @Nullable Stop nearest(ServerLevel level, BlockPos sign, String name, Vec3 front) {
+    static List<RailRouting.Goal> berths(ServerLevel level, Stop stop, double engineLength, double trainLength) {
+        var key = new RailRouting.Key(stop.rail(), stop.route());
+        var marker = List.of(new RailRouting.Goal(key, stop.distance(), 0));
+        var rail = RailRouting.physical(level, key);
+        if (rail == null) return marker;
+        var at = new RailNetwork.Position(rail, stop.distance(), 1);
+        var towardSign = Vec3.atCenterOf(stop.sign()).subtract(at.point());
+        double lateral = towardSign.dot(SwitchLayout.lateral(at.tangent()));
+        if (Math.abs(lateral) < 0.1) return marker;
+        int side = lateral < 0 ? -1 : 1;
+        var base = stop.sign().below();
+        boolean mountedOnPlatform = StationFurniture.hasPlatformBelow(level, stop.sign());
+        var seed = mountedOnPlatform ? base : platformAt(level, at, side, Set.of());
+        if (seed == null && !mountedOnPlatform) {
+            side = -side;
+            seed = platformAt(level, at, side, Set.of());
+        }
+        if (seed == null) return marker;
+        var platform = platform(level, seed);
+        if (platformAt(level, at, side, platform) == null) return marker;
+        double start = platformEnd(level, at, -1, side, platform);
+        double end = platformEnd(level, at, 1, side, platform);
+        if (end - start < PLATFORM_STEP) return marker;
+        var goals = new ArrayList<RailRouting.Goal>(2);
+        for (int direction : new int[]{-1, 1}) {
+            double offset = trainLength <= end - start
+                ? (start + end + direction * (trainLength - engineLength)) / 2
+                : (direction > 0 ? end : start) - direction * engineLength / 2;
+            var berth = platformOffset(level, at, offset);
+            if (berth != null) goals.add(new RailRouting.Goal(RailRouting.Key.of(berth.rail()), berth.distance(), berth.forward() * direction));
+        }
+        return goals.isEmpty() ? marker : List.copyOf(goals);
+    }
+
+    private static RailNetwork.@Nullable Position platformOffset(ServerLevel level, RailNetwork.Position start, double offset) {
+        var at = start;
+        while (Math.abs(offset) > 16) {
+            double step = Math.copySign(16, offset);
+            at = RailNetwork.advance(level, at, step);
+            if (at == null) return null;
+            offset -= step;
+        }
+        return RailNetwork.advance(level, at, offset);
+    }
+
+    private static Set<BlockPos> platform(ServerLevel level, BlockPos seed) {
+        var blocks = new HashSet<BlockPos>();
+        var queue = new ArrayDeque<BlockPos>();
+        blocks.add(seed);
+        queue.add(seed);
+        while (!queue.isEmpty() && blocks.size() < 8192) {
+            var block = queue.removeFirst();
+            for (var direction : Direction.Plane.HORIZONTAL) {
+                var next = block.relative(direction);
+                if (level.isLoaded(next) && StationFurniture.isPlatform(level.getBlockState(next)) && blocks.add(next))
+                    queue.add(next);
+            }
+        }
+        return blocks;
+    }
+
+    private static @Nullable BlockPos platformAt(ServerLevel level, RailNetwork.Position position, int side, Set<BlockPos> platform) {
+        var lateral = SwitchLayout.lateral(position.tangent()).scale(side);
+        var point = position.point();
+        for (double across = 0.625; across <= 1.75; across += PLATFORM_STEP) {
+            var cell = BlockPos.containing(point.add(lateral.scale(across)));
+            if (platform.isEmpty() ? level.isLoaded(cell) && StationFurniture.isPlatform(level.getBlockState(cell))
+                : platform.contains(cell)) return cell;
+        }
+        return null;
+    }
+
+    private static double platformEnd(ServerLevel level, RailNetwork.Position start, int direction, int side, Set<BlockPos> platform) {
+        double offset = 0;
+        var at = start;
+        while (Math.abs(offset) < PLATFORM_REACH) {
+            var next = RailNetwork.advance(level, at, direction * PLATFORM_STEP);
+            if (next == null || platformAt(level, next, side, platform) == null) break;
+            offset += direction * PLATFORM_STEP;
+            at = next;
+        }
+        double lower = 0, upper = PLATFORM_STEP;
+        for (int i = 0; i < 8; i++) {
+            double step = (lower + upper) / 2;
+            var next = RailNetwork.advance(level, at, direction * step);
+            if (next != null && platformAt(level, next, side, platform) != null) lower = step;
+            else upper = step;
+        }
+        return offset + direction * lower;
+    }
+
+    private static @Nullable Stop nearest(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id) {
         // Compare the running rails one block below the sign, at the standard railhead elevation.
         BlockPos datum = sign.below();
         Vec3 origin = TrackGeometry.origin(datum);
@@ -71,7 +180,7 @@ final class StationDestinations extends SavedData {
                 double distance = rail.point(along).distanceToSqr(origin);
                 if (distance >= best) continue;
                 best = distance;
-                match = new Stop(sign.immutable(), name, rail.root(), rail.route(), along);
+                match = new Stop(sign.immutable(), name, rail.root(), rail.route(), along, id);
             }
         }
         return match;

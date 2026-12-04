@@ -26,9 +26,9 @@ final class FreightModelsTest {
             boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
-                case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
+                case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
-                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR -> VehicleModels.Legend.IDENTITY;
+                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR, TROLLEY -> VehicleModels.Legend.IDENTITY;
             };
             assertEquals(kind == TrainVehicle.Kind.MODEL_60 ? 2 : steam ? 3 : 4, surfaces.size(), kind.id());
             for (var direction : List.of(Direction.EAST, Direction.WEST)) {
@@ -243,11 +243,17 @@ final class FreightModelsTest {
             var frames = boxes.stream().filter(box -> box.y() == 2 && box.x() < 0 && box.x() + box.width() > 0)
                 .mapToDouble(box -> (box.z() + box.length() / 2) / 16).sorted().toArray();
             int truckCount = kind == TrainVehicle.Kind.BATTERY_SHUNTER ? 1 : 2;
-            assertEquals(2 * truckCount, wheels.length, kind.id());
+            boolean p5a = kind == TrainVehicle.Kind.PRR_P5A;
+            assertEquals(2 * truckCount + (p5a ? 3 : 0), wheels.length, kind.id());
+            if (p5a) {
+                assertEquals(0, wheels[3], 0.00001, "The P5a's middle driver sits at the chassis center");
+                assertEquals(-wheels[2], wheels[4], 0.00001, "The other P5a drivers flank the center axle");
+            }
             assertEquals(truckCount, frames.length, kind.id());
             assertEquals(-frames[0], frames[truckCount - 1], 0.00001, kind.id());
             for (int truck = 0; truck < truckCount; truck++) {
-                assertEquals(frames[truck], (wheels[2 * truck] + wheels[2 * truck + 1]) / 2, 0.00001, kind.id());
+                int firstWheel = truck == 0 ? 0 : wheels.length - 2;
+                assertEquals(frames[truck], (wheels[firstWheel] + wheels[firstWheel + 1]) / 2, 0.00001, kind.id());
             }
             assertEquals(wheels[0], VehicleModels.rearAxle(kind), 0.00001, kind.id());
             assertEquals(wheels[wheels.length - 1], VehicleModels.frontAxle(kind), 0.00001, kind.id());

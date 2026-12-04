@@ -25,7 +25,7 @@ This project uses the [MIT License](LICENSE).
 - Craft four half-block **Station Platforms** with sand, a water bucket, and sand across the top row and three dirt blocks below. Combine a platform slab with orange dye for a **Striped Platform Edge**. Face the orange lip toward the track. The lip ends at the block boundary and leaves room for the ties and ballast underneath.
 - Enter the station name on the front of a **Station Sign**. The sign registers the nearest track in front within eight blocks as a destination. Edit either side like a vanilla sign.
 - Place **Station Benches** side by side in the same orientation to join them. Right-click a bench segment to sit. The gooseneck **Station Lamp** needs four blocks of space and emits light from its shade.
-- Use a sheet of paper at a **Ticket Booth** to receive a **Passenger Ticket**. Tickets are optional and can be kept or handed to another player.
+- Use a sheet of paper at a **Ticket Booth** and choose a station to buy a single-use **Passenger Ticket**. Tickets are transferable. Automatic trolley service requires a ticket for a remaining stop.
 - The **P2 Open Passenger Car** is 3.25 blocks long. Walk in through an open side to stand on the deck. Right-click near either seat to sit, then press Shift to dismount onto a clear platform or trackside space. Craft the car from an **F70 Long Flatcar**, three spruce slabs, two spruce fences, and a spruce stair.
 
 ## Track crafting
@@ -72,12 +72,30 @@ New track is laid bare. An active ballast regulator with material aboard protect
 - Right-click the tender body to open its supplies. Put a water bucket in the left slot to fill the reservoir one bucket at a time. Take the empty bucket from the same slot. Store coal in the slots to the right. The 70P66 holds 16 buckets and three stacks of coal. The **Model 60 Steam Tender** holds 24 buckets and four stacks of coal. Craft it by placing a 70P66 between two iron ingots. A water bucket supplies 4,000 powered ticks, and a piece of coal supplies 400.
 - Hold **H** for the steam whistle or RS3 horn. Press **B** to start or stop the bell. Both keys can be rebound under Railway in the Controls menu.
 - The RS3 and electric shunter run equally fast in either direction. New **electric shunters** start with an empty reserve. Boarding raises both pantographs to the overhead wire. With a player aboard and a head touching live wire, the shunter spends 20 FE per traction tick or per reserve tick while parked. Traction takes priority. A full reserve provides 200 powered ticks away from the wire.
+- The **PRR P5a Electric Locomotive** is a boxcab mainline locomotive with two pantographs and a 2-C-2 wheel arrangement. It runs on live overhead wire and reaches 11.2 blocks per second at full setting, compared with the electric shunter's 4.8. Tap **A** to lower the speed setting or **D** to raise it. It starts at zero and remembers the setting when saved. Hold **W** or **S** to drive, and release to brake. The selected step appears in the usual gauge beside the hotbar. The speed keys use the left and right movement bindings.
 - The **BS1 Battery Shunter** is a small yard locomotive with a single two-axle truck and an open seat. Right-click it to see the reserve percentage and insert a Forge Energy battery. Sneak-right-click to board. Its reserve also charges while parked beside a fueled **Fuel Generator** at rail height. The BS1 uses 2 FE per powered tick, so a full 16,000 FE charge supplies up to 8,000 powered ticks.
 - Fuel gauges appear near the hotbar from the driver's seat and in Jade when inspecting the equipment. Diesel, water, and coal include both the active supply and the stock on board. Steam gauges also appear on the tender. The BS1 shows a second charge reading when it has a battery pack installed.
 
 ## Superelevation
 
 The smallest curve uses a 20 mph design reference and eases into cant over one block at either end. The medium and large curves use 40 mph at 1:8 longitudinal scale, capped at the equivalent of six inches of prototype cant, and ease over two blocks at either end. The ends ease to level for straight, diagonal, grade, or switch track. Curves that meet with the high rail on the same side carry the bank through their joint at the lower of their two design speeds. Opposing curves level out at the join. Vehicles lean with the rail.
+
+## MP26E motor coach service
+
+- Craft an **MP26E Motor Coach** from a P2 Open Passenger Car, a copper block, redstone dust, and a lever. It draws traction power from live overhead wire. Right-click the forward-facing seat to drive manually with **W** and **S**. The rear seat is for a passenger.
+- A single MP26E pulls up to three unpowered cars and runs forward in automatic mode. For automatic service in both directions, couple an outward-facing MP26E at each end, with up to three unpowered cars between them. The same villager changes cabs for the return leg.
+- Craft a **Timetable** from a book, paper, and an ink sac. Click a station on the right to append it, and use the arrows or × beside a stop on the left to reorder or delete that entry. A station can appear multiple times. Add the starting station again as the last stop before you save. Timetables default to **Loop forever**. Switch to **Run once** to end service after one circuit. Right-click the coach with the timetable and select the first stop, then click the control stalk lever while stopped to start automatic service. Right-click the villager to see their name and current activity.
+- Automatic service pauses for about 15 seconds at each stop. The train centers along the platform when it fits. For a longer train, the leading cab stops at the far platform edge. At a station without an adjacent platform, the sign marks the stop. Use a destination ticket to board and press sneak to leave anytime. Riders get off at their ticketed stops, and the last station clears the train. A looping service takes new riders there for the next circuit. If the next leg has no usable route, service ends at the current station. Use the cab lever to return to manual mode when you want to end automatic service.
+- Automatic runs load a bounded amount of track ahead and release their chunk tickets when service ends. After an en-route interruption the coach waits for a usable route or live wire. Under **Options → Controls → Trainmod**, the **Select cab destination** binding defaults to **G**. Drivers of manual trains can use it to tell dispatch where they are headed.
+
+## CTC towers
+
+- Place a **CTC Board** and give it a unique tower name. It starts in automatic mode. Right-click a switch stand or signal with the **CTC Config Terminal** and choose the tower. The track picker appears when the signal could govern more than one physical rail. Choose by the direction of travel and the listed rail coordinates. Routes that share the same rail at a turnout appear as one choice. If you break a board, its tower and links are saved. Use **Restore tower** on a replacement board before pairing any devices to it.
+- Place a **Searchlight Signal** or **Color Position-Light Signal** to the right of the governed track, or hang it from a ceiling directly above the track. Face the lamp toward approaching trains. Placement snaps in 45° steps and a ground mast needs three blocks of height. For a boundary that works in both directions, put one signal on each side at the same point along the rail, facing opposite ways, and pair both to the tower. The equipment box shows amber for unpaired, green for linked, and red for a missing tower. Its Yagi points toward the tower. The CTC equipment requires no external power.
+- The board shows the railroad left to right with horizontal, vertical, and 45° track segments. Branches join at their physical turnouts and stations are labeled on their sections. Yard sidings keep their order when their end signals are removed. Use the scrollbars when the diagram extends beyond the window. Matching ↔ numbers mark a continuous section that needs two stubs to fit the schematic. In a loop, the longer sequence of sections sets the spacing between the shared junctions. A known dead end within 32 blocks along the track from the boundary signal belongs to the tower. Hover over red track for the train number and destination. Switch to manual dispatch to operate the paired controls below the diagram. Block occupancy, exit length, and turnout locks still apply. A switch locked by a route stays locked until its tail clears.
+- Place an **Interlocking Sign** and write the name on its front. Sneak-right-click a switch stand, or open **Switch interlocking** through the Config Terminal, to see signs within 32 blocks. Check the interlocking the switch belongs to. The name appears above member switches on the board.
+- Automatic towers request routes up to three signals and 96 blocks ahead. A driver with no cab destination follows the already-lined track. A clear route can still show **Approach** if the next signal is at stop.
+- Steady red means **Stop**, steady yellow means **Approach**, flashing yellow means **Advance Approach**, steady green means **Clear**, and flashing green means **Diverging**. The circular signal uses a horizontal red pair, a diagonal yellow pair, and a vertical green pair. Automatic trolleys obey the signals. Manual train drivers read and obey them.
 
 ## Turnouts and signal cabins
 
@@ -150,6 +168,8 @@ Select a different fixture with `-PsmokeMode=<mode>`.
 
 | Mode | Checks and setup |
 | --- | --- |
+| `p5a` | Checks the P5a speed keys, HUD gauge, and mainline running under live wire. |
+| `traffic` | Checks timetable editing, cab mode, tower pairing, and the graphical CTC board. |
 | `drive` | Default. Ballast geometry, turnout joins, and driving forward and backward with client keys. |
 | `additions` | Steam tender coupling, supplies and boarding, steam and diesel sounds, bridge views, and an uphill curve with catenary. |
 | `railPower` | Rail power overlays, transformer previews, and animated pantographs. |
@@ -157,6 +177,8 @@ Select a different fixture with `-PsmokeMode=<mode>`.
 | `jeiExtruder`, `jeiAndBentTrack` | Rail extruder recipe display, optionally followed by the bent-track checks. Put the NeoForge JEI JAR in `run/client-verification/mods/`. |
 | `reload` | Checks parked bore coupling and chunk tickets across a restart. Run `additions` first and then run `reload` to reopen its fixture. |
 | `existingTender` | Tests held-sneak boarding in an existing layout. Pass `-PsmokeSave="path/to/world"` with the path to a closed save whose player is near an uncoupled E6s and 70P66 tender. Gradle opens a copy in `run/client-verification/saves/`. |
+
+To capture a CTC board from a saved world, run `./gradlew smokeTrainmod --offline -PsmokeMode=traffic -PsmokeSave="path/to/world" -PsmokeTower="Tower name"`. Gradle opens a copy of the world and captures `ctc-saved-board.png`. Omit `-PsmokeTower` to use the first tower found.
 
 Use `./gradlew runClient` for a regular development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
 

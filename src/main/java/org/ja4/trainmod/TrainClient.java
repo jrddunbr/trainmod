@@ -101,7 +101,7 @@ public final class TrainClient {
     static int controlColor(VehicleHitboxes.Component component) {
         return switch (component) {
             case FRONT_COUPLER, REAR_COUPLER -> 0xff56d5ff;
-            case HANDBRAKE -> 0xffffb942;
+            case HANDBRAKE, TROLLEY_LEVER -> 0xffffb942;
             case LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, CAB_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE, CRANE_LEVER -> 0xff68e580;
         };
     }
@@ -161,6 +161,7 @@ public final class TrainClient {
 
     @SubscribeEvent
     static void registerRosterPackets(RegisterClientPayloadHandlersEvent event) {
+        event.register(RailwayConsole.View.TYPE, (view, context) -> RailwayConsoleScreen.receive(view));
         event.register(RosterMenu.Page.TYPE, (page, context) -> {
             if (Minecraft.getInstance().gui.screen() instanceof RosterScreen screen && screen.getMenu().containerId == page.menuId()) {
                 screen.receive(page);
@@ -251,11 +252,15 @@ public final class TrainClient {
     private static final net.minecraft.client.KeyMapping BELL = new net.minecraft.client.KeyMapping(
         "key.trainmod.bell", com.mojang.blaze3d.platform.InputConstants.KEY_B, CONTROLS);
 
+    private static final net.minecraft.client.KeyMapping DESTINATION = new net.minecraft.client.KeyMapping(
+        "key.trainmod.destination", com.mojang.blaze3d.platform.InputConstants.KEY_G, CONTROLS);
+
     @SubscribeEvent
     static void registerKeys(net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent event) {
         event.registerCategory(CONTROLS);
         event.register(HORN);
         event.register(BELL);
+        event.register(DESTINATION);
     }
 
     private static int lastVehicle = -1;
@@ -267,6 +272,8 @@ public final class TrainClient {
         TrainAudio.update(client);
         boolean bellPressed = false;
         while (BELL.consumeClick()) bellPressed = true;
+        boolean destinationPressed = false;
+        while (DESTINATION.consumeClick()) destinationPressed = true;
         if (client.player == null || !(client.player.getVehicle() instanceof TrainVehicle vehicle) || vehicle.getControllingPassenger() != client.player) {
             lastVehicle = -1;
             return;
@@ -278,6 +285,11 @@ public final class TrainClient {
             if (client.options.keyJump.isDown()) keys |= TrainControls.WORK;
             if (HORN.isDown()) keys |= TrainControls.HORN;
             if (BELL.isDown() || bellPressed) keys |= TrainControls.BELL;
+            if (destinationPressed) keys |= TrainControls.DESTINATION;
+            if (vehicle.kind == TrainVehicle.Kind.PRR_P5A) {
+                if (client.options.keyLeft.isDown()) keys |= TrainControls.SPEED_DOWN;
+                if (client.options.keyRight.isDown()) keys |= TrainControls.SPEED_UP;
+            }
         }
         if (vehicle.getId() != lastVehicle || keys != lastKeys || client.player.tickCount % 4 == 0) {
             ClientPacketDistributor.sendToServer(new TrainControls(vehicle.getId(), keys));
@@ -375,6 +387,7 @@ public final class TrainClient {
         private final Map<Integer, ModelPart> borePetal;
         private final Map<Integer, ModelPart> boreBeltCleat;
         private final MetricEntityModel pantographArm;
+        private final TrainVehicle.@Nullable Kind overheadKind;
         private final Map<Integer, ModelPart> pantographHead;
         private final List<Map<Integer, ModelPart>> wheelParts;
         private final Map<Integer, ModelPart> rods;
@@ -408,9 +421,10 @@ public final class TrainClient {
             doorTravel = kind == TrainVehicle.Kind.BOXCAR ? VehicleModels.OPEN_DOOR_SHIFT * kind.length / 40 : 0;
             bulkSurface = kind == TrainVehicle.Kind.GONDOLA || kind == TrainVehicle.Kind.BALLAST_CAR ? bulkSurface(kind) : null;
             wheels = kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE ? VehicleModels.steamWheels(kind) : List.of();
-            pantographArm = kind == TrainVehicle.Kind.ELECTRIC_SHUNTER ? metric(bakeVehicleCubes(List.of(
+            overheadKind = kind;
+            pantographArm = kind != null && kind.overhead() ? metric(bakeVehicleCubes(List.of(
                 new VehicleModels.Box(0x9b9891, -0.36f, -0.36f, 0, 0.72f, 0.72f, 16))).get(0x9b9891)) : null;
-            pantographHead = kind == TrainVehicle.Kind.ELECTRIC_SHUNTER ? bakeVehicleCubes(List.of(
+            pantographHead = kind != null && kind.overhead() ? bakeVehicleCubes(List.of(
                 new VehicleModels.Box(0x3c3531, (float) (-16 * Pantographs.HALF_HEAD), -0.48f, -0.55f,
                     (float) (32 * Pantographs.HALF_HEAD), 0.48f, 1.1f),
                 new VehicleModels.Box(0x76736e, -3.7f, -0.95f, -1.15f, 7.4f, 0.47f, 2.3f))) : Map.of();
@@ -735,9 +749,10 @@ public final class TrainClient {
 
         private void submitPantographs(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
             for (int head = 0; head < 2; head++) {
-                double roof = Pantographs.roof(head) + 0.07;
+                double roof = Pantographs.roof(head, overheadKind);
+                if (overheadKind != TrainVehicle.Kind.TROLLEY) roof += 0.07;
                 double height = state.pantographHeights[head];
-                double z = Pantographs.longitudinal(head);
+                double z = Pantographs.longitudinal(head, overheadKind);
                 double fold = (head == 0 ? 1 : -1) * Math.clamp(0.42 - (height - roof) * 0.12, 0.08, 0.39);
                 for (double x : new double[]{-0.21, 0.21}) {
                     Vec3 base = new Vec3(x, roof, z);
