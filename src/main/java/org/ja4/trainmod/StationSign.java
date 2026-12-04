@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
@@ -22,9 +23,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.WoodType;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 final class StationSign extends StandingSignBlock {
+    private static final VoxelShape LOCATION_OUTLINE = Block.box(2, 0, 2, 14, 15, 14);
+
     StationSign(Properties properties) {
         super(WoodType.BIRCH, properties);
     }
@@ -49,6 +54,11 @@ final class StationSign extends StandingSignBlock {
     @Override
     protected boolean canSurvive(BlockState state, LevelReader level, BlockPos pos) {
         return StationFurniture.hasPlatformBelow(level, pos) || super.canSurvive(state, level, pos);
+    }
+
+    @Override
+    protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return state.is(Trainmod.TRACK_LOCATION_SIGN.get()) ? LOCATION_OUTLINE : super.getShape(state, level, pos, context);
     }
 
     @Override
@@ -116,7 +126,8 @@ final class StationSign extends StandingSignBlock {
                 return;
             }
             float yaw = ((StationSign) getBlockState().getBlock()).getYRotationDegrees(getBlockState());
-            StationDestinations.get(level).update(level, getBlockPos(), name, Vec3.directionFromRotation(0, yaw), stationId);
+            StationDestinations.get(level).update(level, getBlockPos(), name, Vec3.directionFromRotation(0, yaw), stationId,
+                getBlockState().is(Trainmod.TRACK_LOCATION_SIGN.get()));
         }
     }
 }

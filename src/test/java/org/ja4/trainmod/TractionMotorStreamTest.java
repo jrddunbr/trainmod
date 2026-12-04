@@ -7,6 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class TractionMotorStreamTest {
     @Test
+    void easesDownTheGainOnlyInTheHighSpeedRange() {
+        assertEquals(0.0, TractionMotorStream.volumeEnvelope(0));
+        assertEquals(0.5, TractionMotorStream.volumeEnvelope(0.035), 1e-9);
+        assertEquals(1.0, TractionMotorStream.volumeEnvelope(0.4));
+        assertEquals(1.0, TractionMotorStream.volumeEnvelope(0.65));
+        assertEquals(0.85, TractionMotorStream.volumeEnvelope(0.825), 1e-9);
+        assertEquals(0.70, TractionMotorStream.volumeEnvelope(1.0), 1e-9);
+    }
+
+    @Test
     void respondsToIntermediateSpeedsWithoutRestartingTheWaveform() {
         double[] speed = {0.4};
         var steady = new TractionMotorStream(() -> 0.4);

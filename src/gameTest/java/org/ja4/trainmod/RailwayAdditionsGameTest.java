@@ -746,7 +746,7 @@ final class RailwayAdditionsGameTest {
             driver.setPos(engine.position());
             driver.startRiding(engine);
             double forward = topSpeed(engine, driver, TrainControls.FORWARD);
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; i < 15; i++) {
                 engine.receiveControls(driver, (byte) 0);
                 engine.tick();
             }
@@ -762,7 +762,7 @@ final class RailwayAdditionsGameTest {
 
     private static double topSpeed(TrainVehicle engine, ServerPlayer driver, byte direction) {
         double travel = 0;
-        for (int i = 0; i < 22; i++) {
+        for (int i = 0; i < 29; i++) {
             double before = engine.getZ();
             engine.receiveControls(driver, direction);
             engine.tick();

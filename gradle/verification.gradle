@@ -17,6 +17,7 @@ def clientModes = [
     drive: 'TRAINMOD CLIENT SMOKE PASSED: forward and reverse',
     traffic: 'TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board',
     p5a: 'TRAINMOD P5A CLIENT PASSED speed keys, gauge, and overhead traction',
+    wheelAudio: 'TRAINMOD WHEEL AUDIO CLIENT PASSED',
     additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
     railPower: 'TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview',
     brokenRails: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
@@ -46,6 +47,7 @@ neoForge.runs.register('verificationClient') {
         if (mode == 'drive') return ['trainmod.clientSmoke': 'true']
         if (mode == 'traffic') return ['trainmod.clientTrafficSmoke': 'true']
         if (mode == 'p5a') return ['trainmod.clientP5aSmoke': 'true']
+        if (mode == 'wheelAudio') return ['trainmod.clientWheelAudioSmoke': 'true']
         return ['trainmod.clientAdditionsSmoke': mode]
     })
 }

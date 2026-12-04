@@ -968,11 +968,13 @@ public final class TrainAssets {
         stationBench(woodwork);
         stationLamp(woodwork);
         stationSign(woodwork);
+        trackLocationSign(woodwork);
         stationBooth(woodwork);
         stationTicket("passenger_ticket", 0x733c34, 0xffdb94, 0x93452f);
         stationTicket("golden_ticket", 0x99510e, 0xffff61, 0x9e4b12);
         write("data/minecraft/tags/block/mineable/axe.json",
-            Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:station_bench", "trainmod:ticket_booth")));
+            Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:track_location_sign",
+                "trainmod:station_bench", "trainmod:ticket_booth")));
     }
 
     private static BufferedImage concreteTexture() {
@@ -1086,6 +1088,28 @@ public final class TrainAssets {
     private void tracksideBoards() throws IOException {
         blueProtectionBoard();
         whistleStone();
+    }
+
+    private void trackLocationSign(Map<String, String> textures) throws IOException {
+        String id = "track_location_sign";
+        var variants = new LinkedHashMap<String, Object>();
+        for (boolean low : new boolean[]{false, true}) {
+            for (int i = 0; i < 4; i++) {
+                var boxes = List.of(cube(7.25, low ? -8 : 0, 7.25, 8.75, 11, 8.75, "iron"),
+                    cube(2, 10, 7.42, 14, 15, 8.58, "cream"),
+                    cube(2.3, 10.3, 7.36, 13.7, 14.7, 8.64, "iron"));
+                if (i != 0) {
+                    for (var box : boxes) box.put("rotation", Map.of("origin", vector(8, 0, 8), "y", -22.5 * i));
+                }
+                String name = i == 0 && !low ? id : id + "_" + (low ? "low_" : "") + i;
+                model(name, textures, boxes);
+                for (int quadrant = 0; quadrant < 4; quadrant++) {
+                    variants.put("low=" + low + ",rotation=" + (i + 4 * quadrant),
+                        Map.of("model", "trainmod:block/" + name, "y", 90 * quadrant));
+                }
+            }
+        }
+        stationBlock(id, variants);
     }
 
     private void blueProtectionBoard() throws IOException {
@@ -1257,6 +1281,7 @@ public final class TrainAssets {
         shapeless("trolley", 1, "trainmod:open_passenger_car", "minecraft:copper_block", "minecraft:redstone", "minecraft:lever");
         shapeless("timetable", 1, "minecraft:book", "minecraft:paper", "minecraft:ink_sac");
         shapeless("interlocking_sign", 1, "trainmod:station_sign", "minecraft:iron_nugget");
+        shapeless("track_location_sign", 1, "minecraft:birch_sign", "minecraft:iron_nugget");
         shapeless("blue_sign", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:blue_dye");
         shapeless("whistle_board", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:white_dye");
         shapeless("ctc_board", 1, "minecraft:iron_block", "minecraft:redstone", "minecraft:glass_pane", "minecraft:lever");

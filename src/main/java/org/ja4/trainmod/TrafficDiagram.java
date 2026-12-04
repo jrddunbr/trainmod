@@ -22,7 +22,11 @@ final class TrafficDiagram {
     static final int TRACE_UNITS_PER_BLOCK = 16;
     private static final int MAX_TRACE_POINTS = 16;
 
-    record Label(String name, double distance) {}
+    record Label(String name, double distance, double trackLength, @org.jspecify.annotations.Nullable UUID locationId) {
+        Label(String name, double distance) { this(name, distance, 0, null); }
+
+        boolean covers(double at) { return trackLength > 0 && Math.abs(at - distance) <= trackLength / 2; }
+    }
     record Terminal(int x, int z, int dx, int dz, boolean buffer) {}
     record Edge(int from, int to, double length, boolean unknown, String occupied,
                 boolean external, int outward, List<Label> stations, @org.jspecify.annotations.Nullable Terminal terminal,
@@ -110,9 +114,11 @@ final class TrafficDiagram {
             if (entity instanceof TrainVehicle car)
                 occupied.add(new Occupant(car.trafficLabel(level), RailOccupancy.train(level, car), car.maintenanceActive()));
         }
+        var destinations = StationDestinations.get(level).cabDestinations();
+        var trackNames = TrackLocationSections.index(level, destinations);
         Map<RailRouting.Key, List<StationDestinations.Stop>> stations = new HashMap<>();
-        for (var stop : StationDestinations.get(level).all()) stations.computeIfAbsent(
-            new RailRouting.Key(stop.rail(), stop.route()), key -> new ArrayList<>()).add(stop);
+        for (var stop : destinations) if (!stop.trackLocation()) stations.computeIfAbsent(
+            stop.key(), key -> new ArrayList<>()).add(stop);
         List<Edge> edges = new ArrayList<>();
         Set<Segment> signatures = new HashSet<>();
         for (int i = 0; i < devices.size() && edges.size() < MAX_LINKS; i++) {
@@ -122,8 +128,8 @@ final class TrafficDiagram {
             for (var rail : RailNetwork.physicalRailsAt(level, device.rail())) {
                 double start = anchorDistance(level, device, rail);
                 if (Double.isNaN(start)) continue;
-                walk(level, borders, devices, anchors, occupied, stations, edges, signatures, i, rail, start, -1);
-                walk(level, borders, devices, anchors, occupied, stations, edges, signatures, i, rail, start, 1);
+                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, i, rail, start, -1);
+                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, i, rail, start, 1);
             }
         }
         return new Diagram(devices, anchors, classify(devices, edges));
@@ -235,7 +241,8 @@ final class TrafficDiagram {
 
     private static void walk(ServerLevel level, Borders borders, List<TrafficControl.DeviceView> devices, List<Integer> anchors,
                              List<Occupant> occupied, Map<RailRouting.Key, List<StationDestinations.Stop>> stations,
-                             List<Edge> edges, Set<Segment> signatures, int from, RailNetwork.Rail start, double distance,
+                             Map<RailRouting.Key, List<TrackLocationSections.Name>> trackNames, List<Edge> edges, Set<Segment> signatures,
+                             int from, RailNetwork.Rail start, double distance,
                              int direction) {
         var queue = new ArrayDeque<Leg>();
         queue.add(new Leg(start, distance, direction, 0, List.of(), List.of(), List.of(), null));
@@ -258,7 +265,8 @@ final class TrafficDiagram {
                     track.add(RailOccupancy.range(level, leg.rail, leg.start, at));
                     if (signatures.add(new Segment(from, -1, Set.copyOf(track), endpoint))) {
                         var trace = new Trace(leg.rail, leg.start, at, leg.previous);
-                        edges.add(new Edge(from, -1, leg.length + boundary, false, "", true, direction, List.of(), terminal,
+                        double length = leg.length + boundary;
+                        edges.add(new Edge(from, -1, length, false, "", true, direction, trackLabels(trace, length, trackNames, List.of()), terminal,
                             unselectedFrom, false, encodeTrace(trace)));
                     }
                 }
@@ -284,7 +292,7 @@ final class TrafficDiagram {
                 // Keep both branches of a junction, while removing the reverse traversal of the same segment.
                 var signature = new Segment(Math.min(from, next.index), Math.max(from, next.index), Set.copyOf(track), null);
                 if (signatures.add(signature))
-                    edges.add(edge(level, occupied, from, next.index, length, false, ranges, 0, labels, null,
+                    edges.add(edge(level, occupied, from, next.index, length, false, ranges, 0, trackLabels(trace, length, trackNames, labels), null,
                         unselectedFrom, unselected(level, devices.get(next.index), leg.rail, -leg.direction), trace));
                 continue;
             }
@@ -297,13 +305,43 @@ final class TrafficDiagram {
                     var bearing = leg.rail.path().tangent(limit).scale(direction);
                     var pos = BlockPos.containing(endpoint);
                     var terminal = new Terminal(pos.getX(), pos.getZ(), compass(bearing.x), compass(bearing.z), !unloaded);
-                    edges.add(edge(level, occupied, from, -1, length, unloaded, ranges, direction, labels, terminal,
+                    edges.add(edge(level, occupied, from, -1, length, unloaded, ranges, direction,
+                        trackLabels(trace, length, trackNames, labels), terminal,
                         unselectedFrom, false, trace));
                 }
             }
             for (var after : connections)
                 queue.add(new Leg(after.rail(), after.distance(), after.forward(), length, ranges, track, labels, trace));
         }
+    }
+
+    private static List<Label> trackLabels(Trace trace, double length, Map<RailRouting.Key, List<TrackLocationSections.Name>> names,
+                                           List<Label> stations) {
+        if (names.isEmpty()) return stations;
+        var labels = new ArrayList<>(stations);
+        var last = new HashMap<TrackLocationSections.Name, Integer>();
+        double end = length;
+        for (var leg = trace; leg != null; leg = leg.previous) {
+            double start = end - Math.abs(leg.to - leg.from);
+            if (end - start > 1e-5) {
+                for (var name : names.getOrDefault(RailRouting.Key.of(leg.rail), List.of())) {
+                    Integer index = last.get(name);
+                    double extentEnd = end;
+                    if (index != null) {
+                        var following = labels.get(index);
+                        if (Math.abs(following.distance - following.trackLength / 2 - end) < 1e-5) {
+                            extentEnd = following.distance + following.trackLength / 2;
+                            labels.set(index, new Label(name.text(), (start + extentEnd) / 2, extentEnd - start, name.id()));
+                            continue;
+                        }
+                    }
+                    last.put(name, labels.size());
+                    labels.add(new Label(name.text(), (start + extentEnd) / 2, extentEnd - start, name.id()));
+                }
+            }
+            end = start;
+        }
+        return labels;
     }
 
     private static int compass(double component) { return Math.abs(component) < 0.25 ? 0 : (int) Math.signum(component); }
@@ -413,7 +451,8 @@ final class TrafficDiagram {
         }
         return edges.stream().map(edge -> {
             if (edge.to >= 0 || !edge.external && distance[edge.from] + edge.length <= TERMINAL_REACH + 1e-5) return edge;
-            return new Edge(edge.from, edge.to, edge.length, edge.unknown, "", true, edge.outward, List.of(), edge.terminal,
+            return new Edge(edge.from, edge.to, edge.length, edge.unknown, "", true, edge.outward,
+                edge.stations.stream().filter(label -> label.trackLength > 0).toList(), edge.terminal,
                 edge.unselectedFrom, edge.unselectedTo, edge.trace, edge.protection);
         }).toList();
     }

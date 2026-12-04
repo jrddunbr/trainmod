@@ -285,6 +285,8 @@
   "block.trainmod.station_platform": "Station Platform",
   "block.trainmod.station_platform_edge": "Striped Platform Edge",
   "block.trainmod.station_sign": "Station Sign",
+  "block.trainmod.track_location_sign": "Track Location Sign",
+  "menu.trainmod.named_track_destination": "Track · %s",
   "block.trainmod.station_bench": "Station Bench",
   "block.trainmod.station_lamp": "Station Lamp",
   "block.trainmod.ticket_booth": "Ticket Booth",
@@ -328,5 +330,10 @@
   "subtitles.trainmod.rs3_horn": "Locomotive horn sounds",
   "subtitles.trainmod.train_bell": "Train bell rings",
   "subtitles.trainmod.steam_chuff": "Steam exhaust chuffs",
-  "subtitles.trainmod.traction_motor": "Electric traction motor whines"
+  "subtitles.trainmod.traction_motor": "Electric traction motor whines",
+  "subtitles.trainmod.wheel_frog": "Wheels clack over a crossing",
+  "subtitles.trainmod.wheel_switch": "Wheels knock over a switch",
+  "subtitles.trainmod.wheel_rumble": "Rail wheels rumble",
+  "subtitles.trainmod.flange_squeal": "Wheel flanges squeal",
+  "subtitles.trainmod.station_chime": "Station arrival chime"
 }

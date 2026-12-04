@@ -19,15 +19,22 @@ import org.jspecify.annotations.Nullable;
 
 final class TrolleyOperation {
     private static final int DWELL = 15 * 20;
-    private static final double LOOK_AHEAD = 16;
-    private static final double SERVICE_BRAKE = 0.008;
-    private static final double BRAKE_RELEASE_DISTANCE = 0.112;
-    private static final double BRAKE_RELEASE_SPEED = 0.028;
+    private static final double LOOK_AHEAD = 24;
+    private static final double RESTRICTED_SPEED_LOOK_AHEAD = 16;
+    private static final double SERVICE_BRAKE = 0.0045;
+    private static final double BRAKE_RELEASE_SPEED = 0.025;
+    // Match the slope of the service braking curve where the final brake release begins.
+    private static final double BRAKE_RELEASE_DISTANCE = BRAKE_RELEASE_SPEED * (BRAKE_RELEASE_SPEED + SERVICE_BRAKE / 2) / SERVICE_BRAKE;
     private static final double STOP_TOLERANCE = 0.005;
+    private static final double ARRIVAL_CHIME_DISTANCE = 8;
     private static final Codec<Map<UUID, UUID>> RIDERS = Codec.unboundedMap(UUIDUtil.STRING_CODEC, UUIDUtil.CODEC);
 
-    record Movement(int direction, double distance, double speedLimit) {
+    record Movement(int direction, double distance, double speedLimit, StationDestinations.@Nullable Stop announcement) {
         private static final Movement STOP = new Movement(0, 0, 0);
+
+        Movement(int direction, double distance, double speedLimit) {
+            this(direction, distance, speedLimit, null);
+        }
 
         double nextSpeed(double speed, boolean powered) {
             if (distance < STOP_TOLERANCE) return 0;
@@ -37,7 +44,7 @@ final class TrolleyOperation {
                 : Math.sqrt(release * release + 2 * SERVICE_BRAKE * (distance - BRAKE_RELEASE_DISTANCE)) - SERVICE_BRAKE / 2;
             double target = powered ? Math.min(speedLimit, approach) : 0;
             double current = Math.abs(speed);
-            double acceleration = TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED);
+            double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED);
             double next = current + Math.clamp(target - current, -SERVICE_BRAKE, acceleration);
             return direction * Math.min(distance, Math.min(approach, next));
         }
@@ -48,6 +55,7 @@ final class TrolleyOperation {
     private int dwell;
     private String stationName = "";
     private boolean departed;
+    private boolean arrivalChimed;
     private boolean running;
     private boolean automatic;
     private final Map<UUID, UUID> riders = new HashMap<>();
@@ -66,6 +74,7 @@ final class TrolleyOperation {
         next = 0;
         dwell = 0;
         departed = false;
+        arrivalChimed = false;
         travel = 1;
         path = null;
         resetReversal();
@@ -80,6 +89,7 @@ final class TrolleyOperation {
         automatic = true;
         dwell = 0;
         departed = false;
+        arrivalChimed = false;
         travel = 1;
         path = null;
         resetReversal();
@@ -266,7 +276,12 @@ final class TrolleyOperation {
             return Movement.STOP;
         }
         status = reverseAt == null ? "Heading to " + station.name() : "Pulling clear of the turnout to reverse for " + station.name();
-        return movementAuthority(level, trolley, authority(level, trolley, remaining), remaining.length());
+        var movement = movementAuthority(level, trolley, authority(level, trolley, remaining), remaining.length());
+        if (!arrivalChimed && reverseAt == null && level.isLoaded(station.sign()) && remaining.length() <= ARRIVAL_CHIME_DISTANCE
+            && movement.distance >= remaining.length() - STOP_TOLERANCE) {
+            return new Movement(movement.direction, movement.distance, movement.speedLimit, station);
+        }
+        return movement;
     }
 
     private RailRouting.Path authority(ServerLevel level, TrainVehicle trolley, RailRouting.Path leg) {
@@ -335,6 +350,7 @@ final class TrolleyOperation {
             if (route.loop()) next = 1;
         }
         departed = false;
+        arrivalChimed = false;
         path = null;
         resetReversal();
         berths = null;
@@ -403,7 +419,8 @@ final class TrolleyOperation {
                     return new Movement(travel, Math.max(0, Math.min(stopDistance, boundary - nose - 0.15)), speedLimit);
                 }
                 var aspect = traffic.aspect(signal.pos());
-                if (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH) {
+                if (boundary <= RESTRICTED_SPEED_LOOK_AHEAD
+                    && (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH)) {
                     speedLimit = 0.10;
                 }
             }
@@ -451,7 +468,14 @@ final class TrolleyOperation {
         return running && path != null && path.spans().stream().limit(8).anyMatch(span -> span.rail().root().equals(root));
     }
 
-    void moved() { departed = true; }
+    void moved(ServerLevel level, Movement movement) {
+        departed = true;
+        if (arrivalChimed || movement.announcement == null) return;
+        var speaker = StationDestinations.announcementOrigin(level, movement.announcement);
+        level.playSound(null, speaker.x, speaker.y, speaker.z, Trainmod.STATION_CHIME.get(),
+            net.minecraft.sounds.SoundSource.BLOCKS, 0.82f, 1);
+        arrivalChimed = true;
+    }
 
     private void updateTickets(ServerLevel level, TrainVehicle trolley, Set<Long> routeChunks) {
         Set<Long> desired = new LinkedHashSet<>();
@@ -481,6 +505,7 @@ final class TrolleyOperation {
         stationName = input.getStringOr("StationName", "the station");
         status = input.getStringOr("ServiceStatus", "");
         departed = input.getBooleanOr("Departed", false);
+        arrivalChimed = input.getBooleanOr("ArrivalChimed", false);
         travel = input.getBooleanOr("Reversing", false) ? -1 : 1;
         reverseAt = input.read("TimetableReverseAt", RailRouting.Goal.CODEC).orElse(null);
         changedEnds = input.getBooleanOr("TimetableChangedEnds", false);
@@ -497,6 +522,7 @@ final class TrolleyOperation {
         output.putString("StationName", stationName);
         output.putString("ServiceStatus", status);
         output.putBoolean("Departed", departed);
+        output.putBoolean("ArrivalChimed", arrivalChimed);
         output.putBoolean("Reversing", travel < 0);
         if (reverseAt != null) output.store("TimetableReverseAt", RailRouting.Goal.CODEC, reverseAt);
         if (changedEnds) output.putBoolean("TimetableChangedEnds", true);

@@ -323,6 +323,22 @@ final class VehicleModels {
         return -10 * TrainVehicle.Kind.TUNNEL_BORE.length / 40;
     }
 
+    static double[] runningAxles(TrainVehicle.Kind kind) {
+        if (kind == TrainVehicle.Kind.MODEL_60) {
+            return Model60.AXLE_Z.stream().mapToDouble(Model60::longitudinal).sorted().toArray();
+        }
+        double[] modelOffsets = switch (kind) {
+            case STEAM_LOCOMOTIVE -> new double[]{-13, -5, 1, 9, 14};
+            case PRR_P5A -> new double[]{-P5a.OUTER_AXLE, -11.6, -6.3, 0, 6.3, 11.6, P5a.OUTER_AXLE};
+            case BATTERY_SHUNTER -> new double[]{-BATTERY_SHUNTER_AXLE, BATTERY_SHUNTER_AXLE};
+            case TUNNEL_BORE -> new double[]{-15, -10};
+            default -> new double[]{-TRUCK_CENTER - TRUCK_AXLE_OFFSET, -TRUCK_CENTER + TRUCK_AXLE_OFFSET,
+                TRUCK_CENTER - TRUCK_AXLE_OFFSET, TRUCK_CENTER + TRUCK_AXLE_OFFSET};
+        };
+        for (int i = 0; i < modelOffsets.length; i++) modelOffsets[i] *= kind.length / 40;
+        return modelOffsets;
+    }
+
     static Vec3 batteryShunterSeat() {
         return new Vec3(0, BATTERY_SHUNTER_SEAT_TOP / 16, BATTERY_SHUNTER_SEAT_Z * TrainVehicle.Kind.BATTERY_SHUNTER.length / 40);
     }

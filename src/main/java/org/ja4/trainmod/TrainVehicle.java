@@ -218,6 +218,8 @@ final class TrainVehicle extends VehicleEntity {
     private static final net.minecraft.network.syncher.EntityDataAccessor<Byte> AUDIO =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Byte> FLANGE_LOAD =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BYTE);
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> PANTOGRAPH_FRONT =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
@@ -289,6 +291,7 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(BORE_CUTTING, false);
         builder.define(HEADLIGHT, 0);
         builder.define(AUDIO, (byte) 0);
+        builder.define(FLANGE_LOAD, (byte) 0);
         builder.define(PANTOGRAPH_FRONT, Pantographs.folded(0, null));
         builder.define(PANTOGRAPH_REAR, Pantographs.folded(1, null));
         builder.define(RAILCAR_IDENTITY, Optional.empty());
@@ -343,6 +346,7 @@ final class TrainVehicle extends VehicleEntity {
     private long boardingOrder;
     private long lastAudioTick = Long.MIN_VALUE;
     private long lastMoveTick = Long.MIN_VALUE;
+    private float flangeLoad;
     private UUID lastMoveLeader;
     private byte controlKeys;
     private int lastControlTick = -100;
@@ -422,6 +426,8 @@ final class TrainVehicle extends VehicleEntity {
     boolean hornActive() { return (entityData.get(AUDIO) & TrainControls.HORN) != 0; }
 
     boolean bellActive() { return (entityData.get(AUDIO) & TrainControls.BELL) != 0; }
+
+    float flangeLoad() { return entityData.get(FLANGE_LOAD) / 100f; }
 
     private void setAudio(boolean horn, boolean bell) {
         entityData.set(AUDIO, (byte) ((horn ? TrainControls.HORN : 0) | (bell ? TrainControls.BELL : 0)));
@@ -604,6 +610,7 @@ final class TrainVehicle extends VehicleEntity {
         lastSyncedRailMove = lastMoveTick;
         setDeltaMovement(displacement.lengthSqr() <= trackingLimit * trackingLimit ? displacement : Vec3.ZERO);
         if (level() instanceof ServerLevel server) {
+            entityData.set(FLANGE_LOAD, displacement.lengthSqr() > 1e-6 ? (byte) Math.round(flangeLoad * 100) : (byte) 0);
             entityData.set(FUEL_LEVELS, fuelLevels(server));
             if (cargoSummaryDirty) {
                 entityData.set(CARGO_SUMMARY, CargoSummary.from(cargo, overflow, supplies));
@@ -1362,7 +1369,7 @@ final class TrainVehicle extends VehicleEntity {
             }
             if (moveConsist(level, null, train, Set.of())) {
                 if (drawingPower) energy.commit();
-                trolley.moved();
+                trolley.moved(level, movement);
             } else trolley.held("Waiting for clearance ahead");
         }
     }
@@ -1436,7 +1443,8 @@ final class TrainVehicle extends VehicleEntity {
             .min(java.util.Comparator.comparing((TrainVehicle car) -> !(car.trolleyAutomatic() || car.activeDriver != null))
                 .thenComparing(TrainVehicle::getUUID)).orElse(this);
         var stationId = engine.trolleyAutomatic() ? engine.trolley.terminus() : engine.destination;
-        var station = stationId == null ? null : StationDestinations.get(level).byId(stationId);
+        var station = stationId == null ? null : engine.trolleyAutomatic()
+            ? StationDestinations.get(level).byId(stationId) : StationDestinations.get(level).cabById(stationId);
         var number = engine.railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(engine::getDisplayName);
         String heading = station != null ? station.name()
             : !engine.trolleyAutomatic() && engine.trackDestination != null
@@ -1484,12 +1492,11 @@ final class TrainVehicle extends VehicleEntity {
         var position = cursor();
         if (position == null) return;
         var reverse = new RailNetwork.Position(position.rail(), position.distance(), -position.forward());
-        var stop = destination == null ? null : StationDestinations.get(level).byId(destination);
-        var goal = trackDestination != null ? trackDestination.goal(level)
-            : stop == null ? null : new RailRouting.Goal(new RailRouting.Key(stop.rail(), stop.route()), stop.distance(), 0);
+        var stop = destination == null ? null : StationDestinations.get(level).cabById(destination);
+        var goal = trackDestination != null ? trackDestination.goal(level) : stop == null ? null : stop.cabGoal(level);
         if (goal == null) {
             lastRouteDirection = direction;
-            if (trackDestination == null && controller.hasSignals())
+            if (trackDestination == null && (stop == null || !stop.trackLocation()) && controller.hasSignals())
                 pendingSignals = controller.reserveAhead(level, this,
                     RailRouting.lined(level, direction < 0 ? reverse : position, 3 * TrafficControl.DISPATCH_LOOKAHEAD));
             return;
@@ -1497,7 +1504,8 @@ final class TrainVehicle extends VehicleEntity {
         if (direction == 0) direction = lastRouteDirection;
         if (direction != 0 && lastRouteDirection != 0 && direction != lastRouteDirection)
             controller.cancelCabApproach(level, this);
-        var workSite = trackDestination != null ? trackDestination.cell() : RailRouting.cell(level, goal);
+        var workSite = trackDestination != null ? trackDestination.cell()
+            : stop != null && stop.trackLocation() ? null : RailRouting.cell(level, goal);
         var forwardPath = direction < 0 ? null : RailRouting.findForCab(level, position, goal, workSite);
         var reversePath = direction > 0 ? null : RailRouting.findForCab(level, reverse, goal, workSite);
         boolean backing = reversePath != null && (forwardPath == null || reversePath.length() < forwardPath.length());
@@ -1629,16 +1637,23 @@ final class TrainVehicle extends VehicleEntity {
         double target = Math.copySign(power * maxSpeed, throttle);
         if (target * speed < 0) target = 0;
         double acceleration = switch (kind) {
-            case PRR_P5A, TROLLEY -> mainlineAcceleration(speed, electricTopSpeed);
-            case ELECTRIC_SHUNTER -> 0.012;
-            case BATTERY_SHUNTER -> 0.010;
+            case PRR_P5A, TROLLEY -> 0.75 * mainlineAcceleration(speed, electricTopSpeed);
+            case ELECTRIC_SHUNTER -> 0.009;
+            case BATTERY_SHUNTER -> 0.008;
             default -> 0.025;
         };
+        double braking = switch (kind) {
+            case PRR_P5A -> 0.014;
+            case TROLLEY -> 0.011;
+            case ELECTRIC_SHUNTER -> 0.018;
+            case BATTERY_SHUNTER -> 0.015;
+            default -> 0.04;
+        };
         if (symmetric) {
-            double step = Math.abs(target) < Math.abs(speed) ? 0.04 : acceleration;
+            double step = Math.abs(target) < Math.abs(speed) ? braking : acceleration;
             speed += Math.clamp(target - speed, -step, step);
         } else {
-            speed += Math.clamp(target - speed, -0.04, acceleration);
+            speed += Math.clamp(target - speed, -braking, acceleration);
         }
         if (Math.abs(speed) < 1e-5) {
             speed = 0;
@@ -1879,7 +1894,7 @@ final class TrainVehicle extends VehicleEntity {
             var before = vehicle.kind == Kind.BALLAST_CAR && vehicle.working ? vehicle.cursor() : null;
             double movement = travel * consist.get(i).movement;
             if (vehicle.kind == Kind.TUNNEL_BORE) BoreDrive.pushMobs(level, vehicle, next, movement);
-            vehicle.moveToRail(next);
+            vehicle.runAlongRail(level, next, movement);
             if (vehicle.kind.overhead() && vehicle != this) vehicle.updatePantographs(level);
             vehicle.lastMoveTick = level.getGameTime();
             vehicle.lastMoveLeader = getUUID();
@@ -2091,7 +2106,11 @@ final class TrainVehicle extends VehicleEntity {
         impact.waitingConsist.forEach(member -> both.add(member.vehicle.getUUID()));
         var positions = plannedPositions(level, incomingConsist, impact.contact);
         if (positions == null || blockedPosition(level, incomingConsist, positions, both) >= 0) return false;
-        for (int i = 0; i < incomingConsist.size(); i++) incomingConsist.get(i).vehicle.moveToRail(positions.get(i));
+        for (int i = 0; i < incomingConsist.size(); i++) {
+            var member = incomingConsist.get(i);
+            double movement = Math.max(0, impact.travel) * (impact.incomingEnd == 0 ? 1 : -1) * member.movement;
+            member.vehicle.runAlongRail(level, positions.get(i), movement);
+        }
         impact.incoming.linkPair(impact.incomingEnd, impact.waiting, impact.waitingEnd);
         Vec3 joint = impact.incoming.couplerTip(impact.incomingEnd).lerp(impact.waiting.couplerTip(impact.waitingEnd), 0.5);
         for (ServerPlayer player : level.getPlayers(player ->
@@ -2159,7 +2178,17 @@ final class TrainVehicle extends VehicleEntity {
         return Vec3.directionFromRotation(0, getYRot());
     }
 
+    private void runAlongRail(ServerLevel level, RailNetwork.Position next, double movement) {
+        var before = cursor();
+        moveToRail(next);
+        if (before == null || movement == 0) return;
+        RailRunningSounds.playImpacts(level, kind, before, next, movement);
+        double speed = before.point().distanceTo(next.point());
+        flangeLoad = RailRunningSounds.flangeLoad(level, kind, next, speed, entityData.get(BANK));
+    }
+
     void moveToRail(RailNetwork.Position position) {
+        flangeLoad = 0;
         var before = coachDeck != null && railRoot != null ? currentFrame(position()) : null;
         railRoot = position.rail().root();
         railRoute = position.rail().route();

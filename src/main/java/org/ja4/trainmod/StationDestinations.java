@@ -27,16 +27,29 @@ final class StationDestinations extends SavedData {
     private static final double PLATFORM_STEP = 0.125;
     private static final int PLATFORM_REACH = 256;
 
-    record Stop(BlockPos sign, String name, BlockPos rail, int route, double distance, UUID id) {
+    record Stop(BlockPos sign, String name, BlockPos rail, int route, double distance, UUID id, boolean trackLocation) {
         static final Codec<Stop> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             BlockPos.CODEC.fieldOf("sign").forGetter(Stop::sign),
             Codec.STRING.fieldOf("name").forGetter(Stop::name),
             BlockPos.CODEC.fieldOf("rail").forGetter(Stop::rail),
             Codec.INT.fieldOf("route").forGetter(Stop::route),
             Codec.DOUBLE.fieldOf("distance").forGetter(Stop::distance),
-            UUIDUtil.CODEC.optionalFieldOf("id", new UUID(0, 0)).forGetter(Stop::id)
+            UUIDUtil.CODEC.optionalFieldOf("id", new UUID(0, 0)).forGetter(Stop::id),
+            Codec.BOOL.optionalFieldOf("track_location", false).forGetter(Stop::trackLocation)
         ).apply(instance, Stop::new));
+
+        RailRouting.Key key() { return new RailRouting.Key(rail, route); }
+
+        RailRouting.@Nullable Goal cabGoal(ServerLevel level) {
+            if (trackLocation) {
+                var target = RailRouting.physical(level, key());
+                if (!TrackLocationSections.isStraight(level, target) || distance > target.path().length) return null;
+            }
+            return new RailRouting.Goal(key(), distance, 0);
+        }
     }
+
+    private record PlatformAccess(RailNetwork.Position at, int side, Set<BlockPos> blocks) {}
 
     private static final SavedDataType<StationDestinations> TYPE = new SavedDataType<>(
         Identifier.fromNamespaceAndPath(Trainmod.ID, "station_destinations"),
@@ -52,10 +65,19 @@ final class StationDestinations extends SavedData {
     @Nullable Stop at(BlockPos sign) { return stops.get(sign); }
 
     List<Stop> all() {
+        return cabDestinations().stream().filter(stop -> !stop.trackLocation()).toList();
+    }
+
+    List<Stop> cabDestinations() {
         return stops.values().stream().sorted(Comparator.comparing(Stop::name).thenComparing(Stop::sign)).toList();
     }
 
     @Nullable Stop byId(UUID id) {
+        var stop = cabById(id);
+        return stop != null && !stop.trackLocation() ? stop : null;
+    }
+
+    @Nullable Stop cabById(UUID id) {
         return stops.values().stream().filter(stop -> stop.id().equals(id)).findFirst().orElse(null);
     }
 
@@ -64,7 +86,11 @@ final class StationDestinations extends SavedData {
     }
 
     void update(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id) {
-        Stop stop = name.isBlank() ? null : nearest(level, sign, name, front, id);
+        update(level, sign, name, front, id, false);
+    }
+
+    void update(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id, boolean trackLocation) {
+        Stop stop = name.isBlank() ? null : nearest(level, sign, name, front, id, trackLocation);
         if (stop == null) {
             remove(sign);
         } else if (!stop.equals(stops.put(stop.sign(), stop))) {
@@ -77,42 +103,60 @@ final class StationDestinations extends SavedData {
             var at = upgrade.relocate(level, stop.rail(), stop.route(), stop.distance(), 1);
             if (at == null) return stop;
             setDirty();
-            return new Stop(sign, stop.name(), at.rail().root(), at.rail().route(), at.distance(), stop.id());
+            return new Stop(sign, stop.name(), at.rail().root(), at.rail().route(), at.distance(), stop.id(), stop.trackLocation());
         });
     }
 
     static List<RailRouting.Goal> berths(ServerLevel level, Stop stop, double engineLength, double trainLength) {
         var key = new RailRouting.Key(stop.rail(), stop.route());
         var marker = List.of(new RailRouting.Goal(key, stop.distance(), 0));
-        var rail = RailRouting.physical(level, key);
-        if (rail == null) return marker;
-        var at = new RailNetwork.Position(rail, stop.distance(), 1);
-        var towardSign = Vec3.atCenterOf(stop.sign()).subtract(at.point());
-        double lateral = towardSign.dot(SwitchLayout.lateral(at.tangent()));
-        if (Math.abs(lateral) < 0.1) return marker;
-        int side = lateral < 0 ? -1 : 1;
-        var base = stop.sign().below();
-        boolean mountedOnPlatform = StationFurniture.hasPlatformBelow(level, stop.sign());
-        var seed = mountedOnPlatform ? base : platformAt(level, at, side, Set.of());
-        if (seed == null && !mountedOnPlatform) {
-            side = -side;
-            seed = platformAt(level, at, side, Set.of());
-        }
-        if (seed == null) return marker;
-        var platform = platform(level, seed);
-        if (platformAt(level, at, side, platform) == null) return marker;
-        double start = platformEnd(level, at, -1, side, platform);
-        double end = platformEnd(level, at, 1, side, platform);
+        var access = platformAccess(level, stop);
+        if (access == null) return marker;
+        double start = platformEnd(level, access.at, -1, access.side, access.blocks);
+        double end = platformEnd(level, access.at, 1, access.side, access.blocks);
         if (end - start < PLATFORM_STEP) return marker;
         var goals = new ArrayList<RailRouting.Goal>(2);
         for (int direction : new int[]{-1, 1}) {
             double offset = trainLength <= end - start
                 ? (start + end + direction * (trainLength - engineLength)) / 2
                 : (direction > 0 ? end : start) - direction * engineLength / 2;
-            var berth = platformOffset(level, at, offset);
+            var berth = platformOffset(level, access.at, offset);
             if (berth != null) goals.add(new RailRouting.Goal(RailRouting.Key.of(berth.rail()), berth.distance(), berth.forward() * direction));
         }
         return goals.isEmpty() ? marker : List.copyOf(goals);
+    }
+
+    static Vec3 announcementOrigin(ServerLevel level, Stop stop) {
+        var access = platformAccess(level, stop);
+        if (access == null) return Vec3.atCenterOf(stop.sign());
+        Vec3 sum = Vec3.ZERO;
+        for (BlockPos block : access.blocks) sum = sum.add(Vec3.atCenterOf(block));
+        var center = sum.scale(1.0 / access.blocks.size());
+        if (!access.blocks.contains(BlockPos.containing(center))) {
+            var target = center;
+            center = access.blocks.stream().min(Comparator.comparingDouble((BlockPos block) -> Vec3.atCenterOf(block).distanceToSqr(target))
+                .thenComparing(Comparator.naturalOrder())).map(Vec3::atCenterOf).orElseThrow();
+        }
+        return center.add(0, 0.65, 0);
+    }
+
+    private static @Nullable PlatformAccess platformAccess(ServerLevel level, Stop stop) {
+        var rail = RailRouting.physical(level, new RailRouting.Key(stop.rail(), stop.route()));
+        if (rail == null) return null;
+        var at = new RailNetwork.Position(rail, stop.distance(), 1);
+        var towardSign = Vec3.atCenterOf(stop.sign()).subtract(at.point());
+        double lateral = towardSign.dot(SwitchLayout.lateral(at.tangent()));
+        if (Math.abs(lateral) < 0.1) return null;
+        int side = lateral < 0 ? -1 : 1;
+        boolean mountedOnPlatform = StationFurniture.hasPlatformBelow(level, stop.sign());
+        var seed = mountedOnPlatform ? stop.sign().below() : platformAt(level, at, side, Set.of());
+        if (seed == null && !mountedOnPlatform) {
+            side = -side;
+            seed = platformAt(level, at, side, Set.of());
+        }
+        if (seed == null) return null;
+        var blocks = platform(level, seed);
+        return platformAt(level, at, side, blocks) == null ? null : new PlatformAccess(at, side, blocks);
     }
 
     private static RailNetwork.@Nullable Position platformOffset(ServerLevel level, RailNetwork.Position start, double offset) {
@@ -172,14 +216,15 @@ final class StationDestinations extends SavedData {
         return offset + direction * lower;
     }
 
-    private static @Nullable Stop nearest(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id) {
+    private static @Nullable Stop nearest(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id, boolean trackLocation) {
         // Compare the running rails one block below the sign, at the standard railhead elevation.
         BlockPos datum = sign.below();
         Vec3 origin = TrackGeometry.origin(datum);
         var seen = new HashSet<BlockPos>();
-        double best = REACH * REACH + 1e-7;
+        int reach = trackLocation ? 2 : REACH;
+        double best = reach * reach + 1e-7;
         Stop match = null;
-        for (BlockPos cell : BlockPos.betweenClosed(datum.offset(-REACH, -REACH, -REACH), datum.offset(REACH, REACH, REACH))) {
+        for (BlockPos cell : BlockPos.betweenClosed(datum.offset(-reach, -reach, -reach), datum.offset(reach, reach, reach))) {
             if (seen.contains(cell) || !level.isLoaded(cell) || !RailNetwork.isRail(level.getBlockState(cell))) continue;
             for (var rail : RailNetwork.physicalRailsAt(level, cell)) {
                 seen.addAll(rail.cells());
@@ -189,7 +234,8 @@ final class StationDestinations extends SavedData {
                 double distance = rail.point(along).distanceToSqr(origin);
                 if (distance >= best) continue;
                 best = distance;
-                match = new Stop(sign.immutable(), name, rail.root(), rail.route(), along, id);
+                match = !trackLocation || TrackLocationSections.isStraight(level, rail)
+                    ? new Stop(sign.immutable(), name, rail.root(), rail.route(), along, id, trackLocation) : null;
             }
         }
         return match;

@@ -281,8 +281,13 @@ final class RailwayConsole {
                 page.note = car.trafficLabel(level);
                 page.choice("Track coordinates…", ignored -> trackDestination(player, car));
                 page.choice("Clear destination", ignored -> car.setDestination(null));
-                for (var station : StationDestinations.get(level).all()) {
-                    page.choice(station.name(), ignored -> car.setDestination(station.id()));
+                var destinations = StationDestinations.get(level);
+                for (var stop : destinations.cabDestinations()) {
+                    var label = stop.trackLocation()
+                        ? Component.translatable("menu.trainmod.named_track_destination", stop.name()).getString() : stop.name();
+                    page.choice(label, ignored -> {
+                        if (destinations.cabById(stop.id()) != null) car.setDestination(stop.id());
+                    });
                 }
                 return page;
             });

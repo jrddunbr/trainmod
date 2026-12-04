@@ -22,5 +22,71 @@
     "sounds": [
       "trainmod:steam_chuff"
     ]
+  },
+  "wheel_frog": {
+    "subtitle": "subtitles.trainmod.wheel_frog",
+    "sounds": [
+      {
+        "name": "trainmod:wheel_frog_1",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_frog_2",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_frog_3",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_frog_4",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "wheel_switch": {
+    "subtitle": "subtitles.trainmod.wheel_switch",
+    "sounds": [
+      {
+        "name": "trainmod:wheel_switch_1",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_switch_2",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_switch_3",
+        "attenuation_distance": 16
+      },
+      {
+        "name": "trainmod:wheel_switch_4",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "wheel_rumble": {
+    "subtitle": "subtitles.trainmod.wheel_rumble",
+    "sounds": [
+      {
+        "name": "trainmod:wheel_rumble",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "flange_squeal": {
+    "subtitle": "subtitles.trainmod.flange_squeal",
+    "sounds": [
+      {
+        "name": "trainmod:flange_squeal",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "station_chime": {
+    "subtitle": "subtitles.trainmod.station_chime",
+    "sounds": [
+      { "name": "trainmod:station_chime", "attenuation_distance": 28 }
+    ]
   }
 }

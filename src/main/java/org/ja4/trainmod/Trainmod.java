@@ -184,8 +184,11 @@ public final class Trainmod {
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
+    static final DeferredBlock<StationSign> TRACK_LOCATION_SIGN = BLOCKS.registerBlock("track_location_sign", StationSign::new,
+        p -> p.strength(1).sound(SoundType.WOOD).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationSign.Board>> STATION_SIGN_ENTITY =
-        BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new, STATION_SIGN.get(), INTERLOCKING_SIGN.get()));
+        BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new,
+            STATION_SIGN.get(), INTERLOCKING_SIGN.get(), TRACK_LOCATION_SIGN.get()));
     static final DeferredBlock<StationFurniture> STATION_BENCH = BLOCKS.registerBlock("station_bench",
         p -> new StationFurniture(StationFurniture.Kind.BENCH, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
     static final DeferredHolder<EntityType<?>, EntityType<StationSeat>> STATION_SEAT =
@@ -222,6 +225,13 @@ public final class Trainmod {
     static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> HORN = sound("rs3_horn");
     static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> BELL = sound("train_bell");
     static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> CHUFF = sound("steam_chuff");
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> FROG_IMPACT = sound("wheel_frog");
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> SWITCH_HEEL_IMPACT = sound("wheel_switch");
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> WHEEL_RUMBLE = sound("wheel_rumble");
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> FLANGE_SQUEAL = sound("flange_squeal");
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> STATION_CHIME =
+        SOUNDS.register("station_chime", () -> net.minecraft.sounds.SoundEvent.createFixedRangeEvent(
+            net.minecraft.resources.Identifier.fromNamespaceAndPath(ID, "station_chime"), 28));
 
     private static DeferredBlock<BridgeBlock> bridge(String id, BridgeBlock.Kind kind, net.minecraft.world.level.block.SoundType sound) {
         return BLOCKS.registerBlock(id, p -> new BridgeBlock(kind, p), p -> p.strength(2.5f).sound(sound).noOcclusion().dynamicShape());
@@ -276,7 +286,8 @@ public final class Trainmod {
         ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
             p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("station_lamp", p -> new StationLamp.Kit(STATION_LAMP.get(), p.useBlockDescriptionPrefix()));
-        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, INTERLOCKING_SIGN, STATION_BENCH)) {
+        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, INTERLOCKING_SIGN,
+            TRACK_LOCATION_SIGN, STATION_BENCH)) {
             ITEMS.registerSimpleBlockItem(block);
         }
         for (var block : java.util.List.of(STEEL_GIRDER, CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY)) {

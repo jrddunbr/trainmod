@@ -25,6 +25,10 @@ final class StationSignRenderer extends StandingSignRenderer {
         new FontDescription.Resource(Identifier.fromNamespaceAndPath(Trainmod.ID, "railroad_lettering")));
     private final Font font;
 
+    private static final class State extends StandingSignRenderState {
+        boolean trackLocation;
+    }
+
     StationSignRenderer(BlockEntityRendererProvider.Context context) {
         super(context);
         font = context.font();
@@ -33,6 +37,16 @@ final class StationSignRenderer extends StandingSignRenderer {
     @Override
     public AABB getRenderBoundingBox(SignBlockEntity sign) {
         return super.getRenderBoundingBox(sign).inflate(0.4, 0, 0.4);
+    }
+
+    @Override
+    public StandingSignRenderState createRenderState() { return new State(); }
+
+    @Override
+    public void extractRenderState(SignBlockEntity sign, StandingSignRenderState state, float partial, net.minecraft.world.phys.Vec3 camera,
+                                   net.minecraft.client.renderer.feature.ModelFeatureRenderer.@Nullable CrumblingOverlay breaking) {
+        super.extractRenderState(sign, state, partial, camera, breaking);
+        ((State) state).trackLocation = sign.getBlockState().is(Trainmod.TRACK_LOCATION_SIGN.get());
     }
 
     @Override
@@ -51,11 +65,14 @@ final class StationSignRenderer extends StandingSignRenderer {
         float spacing = font.lineHeight + 2;
         float width = lines.stream().mapToInt(font::width).max().orElse(1);
         float height = spacing * lines.size();
-        float scale = Math.min(1.85f, Math.min(130 / width, 34 / height));
+        boolean trackLocation = ((State) state).trackLocation;
+        float scale = trackLocation ? Math.min(1.15f, Math.min(64 / width, 24 / height))
+            : Math.min(1.85f, Math.min(130 / width, 34 / height));
         int color = text.getColor() == DyeColor.BLACK ? 0xffeee2c7 : text.getColor().getTextColor();
         int light = text.hasGlowingText() ? LightCoordsUtil.FULL_BRIGHT : state.lightCoords;
         pose.pushPose();
         pose.mulPose(transform);
+        if (trackLocation) pose.translate(0, 5, 0);
         pose.scale(scale, scale, scale);
         for (int i = 0; i < lines.size(); i++) {
             var line = lines.get(i);

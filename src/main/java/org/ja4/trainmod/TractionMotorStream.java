@@ -19,6 +19,8 @@ final class TractionMotorStream implements AudioStream {
     private static final int BUFFER_FRAMES = SAMPLE_RATE / 20;
     private static final int CONTROL_FRAMES = 32;
     private static final double SPEED_RESPONSE_SECONDS = 0.075;
+    private static final double HIGH_SPEED_FADE_START = 0.65;
+    private static final double FULL_SPEED_GAIN = 0.70;
     private static final double RADIANS_PER_HZ = Math.TAU / SAMPLE_RATE;
     private static final AudioFormat FORMAT = new AudioFormat(SAMPLE_RATE, 16, 1, true, false);
     private static final @Nullable Preset PRESET = loadPreset();
@@ -59,14 +61,20 @@ final class TractionMotorStream implements AudioStream {
         float to = (float) (0.08 + 0.77 * nextSpeed);
         Arrays.fill(mix, 0, frames, 0);
         for (int i = 0; i < phases.length; i++) mixOscillator(i, frames, from, to);
-        double envelope = Math.min(1, speed / 0.07);
-        double envelopeStep = (Math.min(1, nextSpeed / 0.07) - envelope) / frames;
+        double envelope = volumeEnvelope(speed);
+        double envelopeStep = (volumeEnvelope(nextSpeed) - envelope) / frames;
         for (int frame = 0; frame < frames; frame++) {
             envelope += envelopeStep;
             long pcm = Math.round(mix[frame] * preset.gain * envelope * Short.MAX_VALUE);
             buffer.putShort((short) Math.clamp(pcm, Short.MIN_VALUE, Short.MAX_VALUE));
         }
         speed = nextSpeed;
+    }
+
+    static double volumeEnvelope(double speed) {
+        double fade = Math.clamp((speed - HIGH_SPEED_FADE_START) / (1 - HIGH_SPEED_FADE_START), 0, 1);
+        double easedFade = fade * fade * (3 - 2 * fade);
+        return Math.min(1, speed / 0.07) * Mth.lerp(easedFade, 1, FULL_SPEED_GAIN);
     }
 
     private void mixOscillator(int index, int frames, float from, float to) {

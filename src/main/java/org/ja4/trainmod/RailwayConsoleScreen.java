@@ -602,6 +602,8 @@ final class RailwayConsoleScreen extends Screen {
         String hover = "";
         var labels = new java.util.HashSet<String>();
         var captions = new ArrayList<Caption>();
+        record LocationCaption(String name, Point center, double width) {}
+        var locationCaptions = new java.util.LinkedHashMap<java.util.UUID, LocationCaption>();
         BoardControl hovered = null;
         BoardControl focused = null;
         for (var control : boardControls) {
@@ -622,6 +624,7 @@ final class RailwayConsoleScreen extends Screen {
             int travel = 0;
             int length = trackLength(track.points());
             int grayLength = Math.min(10, length / 2);
+            int hoverOffset = -1;
             for (int j = 1; j < track.points().size(); j++) {
                 Point a = track.points().get(j - 1), b = track.points().get(j);
                 int steps = trackLength(List.of(a, b));
@@ -634,16 +637,32 @@ final class RailwayConsoleScreen extends Screen {
                         || edge.unselectedTo() && length - offset < grayLength;
                     if (!edge.unknown() && !edge.external() || (travel + i) % 7 < 4)
                         graphics.fill(x, y, x + 2, y + 2, unselected && !closed ? 0xff787878 : color);
-                    if (Math.abs(mouseX - x) < 5 && Math.abs(mouseY - y) < 5)
+                    if (Math.abs(mouseX - x) < 5 && Math.abs(mouseY - y) < 5) {
+                        hoverOffset = offset;
                         hover = closed ? edge.protection().description + (edge.occupied().isEmpty() ? "" : " · " + edge.occupied())
                             : !edge.occupied().isEmpty() ? edge.occupied() : unselected ? "Turnout not aligned"
                             : edge.external() ? "Outside CTC territory"
                             : edge.unknown() ? "Occupancy unknown" : "Clear track";
+                    }
                 }
                 travel += steps;
             }
             if (edge.to() < 0) drawTrackEnd(graphics, track, color);
-            var stations = edge.stations().stream().sorted(java.util.Comparator.comparingDouble(TrafficDiagram.Label::distance)
+            if (length > 0 && edge.length() > 0) {
+                double hoveredDistance = edge.length() * hoverOffset / length;
+                var trackNames = new ArrayList<String>();
+                for (var location : edge.stations()) {
+                    if (location.locationId() == null) continue;
+                    var center = along(track.points(), (int) Math.round(length * location.distance() / edge.length()));
+                    var caption = new LocationCaption(location.name(), center, length * location.trackLength() / edge.length());
+                    locationCaptions.merge(location.locationId(), caption, (first, second) -> first.width >= second.width ? first : second);
+                    if (hoverOffset >= 0 && location.covers(hoveredDistance) && !trackNames.contains(location.name()))
+                        trackNames.add(location.name());
+                }
+                if (!trackNames.isEmpty()) hover = String.join(" / ", trackNames) + " · " + hover;
+            }
+            var stations = edge.stations().stream().filter(label -> label.trackLength() == 0)
+                .sorted(java.util.Comparator.comparingDouble(TrafficDiagram.Label::distance)
                 .thenComparing(TrafficDiagram.Label::name)).toList();
             for (int i = 0; i < stations.size(); i++) {
                 var station = stations.get(i);
@@ -651,6 +670,9 @@ final class RailwayConsoleScreen extends Screen {
                 var label = along(track.points(), length * (i + 1) / (stations.size() + 1));
                 caption(captions, station.name(), label.x(), label.y() + 4, 0xffe9dab3);
             }
+        }
+        for (var marker : locationCaptions.values()) {
+            caption(captions, marker.name, marker.center.x(), marker.center.y() + 4, 0xffb6d6ed);
         }
         for (int i = 0; i < page.nodes().size(); i++) {
             var node = page.nodes().get(i);

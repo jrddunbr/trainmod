@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -174,25 +175,31 @@ final class TrafficGameTest {
             test.assertTrue(RailRouting.findForService(level, trolley.cursor(), List.of(goal)).path() == null,
                 "An automatic route cannot cross the unballasted section");
         });
-        test.runAtTickTime(375, () -> {
+        test.runAtTickTime(405, () -> {
             test.assertTrue(trolley.trolleyRunning() && trolley.trafficSpeed() == 0
                 && trolley.getZ() + VehicleModels.frontAxle(trolley.kind) <= workSite.getZ(),
                 "In-flight service waits short of the unballasted track. Position " + trolley.position()
                     + ", speed " + trolley.trafficSpeed() + ", status " + trolley.trolleyDriverStatus());
+            test.assertTrue(soundsHeard(observer, Trainmod.STATION_CHIME.get()).isEmpty(),
+                "A coach held short of an obstructed approach does not trigger the station speaker");
             level.setBlockAndUpdate(workSite, level.getBlockState(workSite).setValue(TrackBlock.CONDITION, TrackBlock.Condition.BALLASTED));
         });
-        test.runAtTickTime(460, () -> {
+        test.runAtTickTime(430, () -> {
+            var sounds = soundsHeard(observer, Trainmod.STATION_CHIME.get());
+            var sign = Vec3.atCenterOf(StationDestinations.get(level).byId(last).sign());
+            test.assertTrue(trolley.trafficSpeed() > 0 && sounds.size() == 1 && soundAt(sounds.getFirst(), sign),
+                "The sign plays one arrival chime before the moving coach reaches an unplatformed stop");
+        });
+        test.runAtTickTime(525, () -> {
             test.assertTrue(trolley.trolleyRunning() && trolley.trolleyAutomatic() && passenger.getVehicle() == null
                     && Math.abs(trolley.getZ() - RailwayGameTests.at(level, root.south(12)).point().z) < 0.01,
                 "The trolley reaches a scheduled stop and unloads the ticketed rider. Position " + trolley.position());
-            observer.connection.getConnection().flushChannel();
-            var channel = (io.netty.channel.embedded.EmbeddedChannel) observer.connection.getConnection().channel();
-            channel.runPendingTasks();
-            long horns = channel.outboundMessages().stream().filter(packet -> packet instanceof ClientboundSoundPacket sound
-                && sound.getSound().value() == Trainmod.HORN.get()).count();
-            test.assertTrue(horns == 1, "The automatic MP26E sounds its horn once as it passes the W board");
+            test.assertTrue(soundsHeard(observer, Trainmod.HORN.get()).size() == 1,
+                "The automatic MP26E sounds its horn once as it passes the W board");
+            test.assertTrue(soundsHeard(observer, Trainmod.STATION_CHIME.get()).size() == 1,
+                "The arrival chime plays once per scheduled visit");
         });
-        test.runAtTickTime(795, () -> {
+        test.runAtTickTime(850, () -> {
             test.assertTrue(!trolley.trolleyRunning() && Math.abs(trolley.getZ() - (root.getZ() + 12.5)) < 0.01,
                 "A single forward-facing cab waits at the last reachable station");
             clickLever(trolley, operator);
@@ -239,13 +246,18 @@ final class TrafficGameTest {
         double[] previousSpeed = {0};
         test.onEachTick(() -> {
             double speed = Math.abs(front.trafficSpeed());
-            test.assertTrue(Math.abs(speed - previousSpeed[0]) < 0.01, "Routine station moves ease into motion and brake progressively");
+            double change = speed - previousSpeed[0];
+            test.assertTrue(change < 0.006 && change > -0.0047,
+                "The villager uses gradual traction and service braking between platforms. Speed change " + change);
             peakSpeed[0] = Math.max(peakSpeed[0], speed);
             previousSpeed[0] = speed;
         });
         UUID first = station(test, root.south(4), "Long platform");
         UUID last = station(test, root.south(20), "Short platform");
         var destinations = StationDestinations.get(level);
+        var speaker = StationDestinations.announcementOrigin(level, destinations.byId(last));
+        test.assertTrue(Math.abs(speaker.x - (root.getX() - 1)) < 0.01 && Math.abs(speaker.z - (root.getZ() + 21)) < 0.01,
+            "The announcement comes from the center of the concrete platform");
         var outbound = StationDestinations.berths(level, destinations.byId(last), front.kind.length, front.kind.length + back.kind.length);
         test.assertTrue(outbound.size() == 2 && outbound.stream().anyMatch(goal -> {
             var rail = RailRouting.physical(level, goal.rail());
@@ -253,6 +265,7 @@ final class TrafficGameTest {
         }), "An overlength consist places its leading nose at the far platform edge");
 
         operator.setItemInHand(InteractionHand.MAIN_HAND, net.minecraft.world.item.ItemStack.EMPTY);
+        operator.setPos(Vec3.atBottomCenterOf(root.south(17).east(4)));
         front.installService(new Timetable.Route(level.dimension().identifier(), List.of(first, last, first)), 0);
         clickLever(front, operator);
         test.runAtTickTime(75, () -> {
@@ -268,16 +281,20 @@ final class TrafficGameTest {
             test.assertTrue(RailwayGameTests.overlayMessages(operator).stream().anyMatch(message -> message.getString().startsWith(
                 crew.getName().getString() + ": Stopped at Long platform")), "Right-clicking the driver gives their name and station activity");
         });
-        test.runAtTickTime(460, () -> test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
-            "Outbound arrival uses the short platform's far edge. Position " + front.position()));
-        test.runAtTickTime(830, () -> {
+        test.runAtTickTime(520, () -> {
+            test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
+                "Outbound arrival uses the short platform's far edge. Position " + front.position());
+            test.assertTrue(soundsHeard(operator, Trainmod.STATION_CHIME.get()).stream().filter(sound -> soundAt(sound, speaker)).count() == 1,
+                "The inbound consist triggers one chime from the short platform's center");
+        });
+        test.runAtTickTime(965, () -> {
             test.assertTrue(back.getPassengers().stream().anyMatch(crew -> crew.hasCustomName() && crew.entityTags().contains("trainmod_trolley_driver")),
                 "The named driver changes to the outward-facing cab for the return leg");
             test.assertTrue(Math.abs((front.getZ() + back.getZ()) / 2 - (root.getZ() + 7.5)) < 0.01,
                 "The paired MP26E returns to the starting platform");
         });
-        test.runAtTickTime(1170, () -> {
-            test.assertTrue(peakSpeed[0] > 0.25 && peakSpeed[0] < TrainVehicle.TROLLEY_TOP_SPEED,
+        test.runAtTickTime(1285, () -> {
+            test.assertTrue(peakSpeed[0] > 0.20 && peakSpeed[0] < 0.29,
                 "The MP26E brakes before reaching line speed on the short station approaches");
             test.assertTrue(front.trolleyRunning() && front.getZ() > root.getZ() + 10,
                 "The default timetable starts another circuit after one dwell at its origin");
@@ -815,10 +832,10 @@ final class TrafficGameTest {
         double[] previousSpeed = {0};
         test.onEachTick(() -> {
             double speed = coach.trafficSpeed();
-            test.assertTrue(Math.abs(speed - previousSpeed[0]) < 0.01, "The MP26E brakes progressively for a parked train");
+            test.assertTrue(speed - previousSpeed[0] > -0.0047, "The MP26E uses gradual service braking for a parked train");
             previousSpeed[0] = speed;
         });
-        test.runAtTickTime(110, () -> {
+        test.runAtTickTime(135, () -> {
             double gap = parked.getZ() - coach.getZ() - (parked.kind.length + coach.kind.length) / 2;
             test.assertTrue(coach.trolleyRunning() && coach.trafficSpeed() == 0 && gap >= 0.49 && gap < 1,
                 "The automatic coach stops with clearance from the parked train even on unsignalled track. Gap " + gap);
@@ -1617,6 +1634,19 @@ final class TrafficGameTest {
         test.assertTrue(trace.length > 4 && (east > 0) == startsAtFirst && (south > 0) == startsAtFirst,
             "The shared wye leg carries its physical bends and direction into the board layout");
         test.succeed();
+    }
+
+    private static List<ClientboundSoundPacket> soundsHeard(ServerPlayer player, net.minecraft.sounds.SoundEvent event) {
+        var connection = player.connection.getConnection();
+        connection.flushChannel();
+        var channel = (io.netty.channel.embedded.EmbeddedChannel) connection.channel();
+        channel.runPendingTasks();
+        return channel.outboundMessages().stream().filter(ClientboundSoundPacket.class::isInstance)
+            .map(ClientboundSoundPacket.class::cast).filter(sound -> sound.getSound().value() == event).toList();
+    }
+
+    private static boolean soundAt(ClientboundSoundPacket sound, Vec3 position) {
+        return new Vec3(sound.getX(), sound.getY(), sound.getZ()).distanceToSqr(position) < 0.23 * 0.23;
     }
 
     private static UUID station(GameTestHelper test, BlockPos rail, String name) {

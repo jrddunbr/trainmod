@@ -161,6 +161,8 @@ final class ClientTrafficSmokeTest {
                     delay = 5;
                 } else if (screen.page().refresh() && screen.page().nodes().size() == 3
                     && screen.page().nodes().stream().anyMatch(node -> node.interlocking().equals("Summit"))
+                    && screen.page().edges().stream().flatMap(edge -> edge.stations().stream())
+                        .anyMatch(label -> label.name().equals("Yard Lead") && label.trackLength() > 0)
                     && screen.page().edges().stream().flatMap(edge -> edge.stations().stream()).anyMatch(label -> label.name().equals("Depot")))
                     choose(screen, "Switch to manual");
             }
@@ -214,7 +216,13 @@ final class ClientTrafficSmokeTest {
                     player.teleportTo(player.level(), camera.x, camera.y, camera.z, Set.of(), 0, 2, true);
                 });
             }
-            case 14 -> choose(screen, "Track coordinates…");
+            case 14 -> {
+                if (screen.page().note().endsWith("Yard Lead")) {
+                    choose(screen, "Track coordinates…");
+                } else if (choose(screen, "Track · Yard Lead")) {
+                    phase = 14;
+                }
+            }
             case 15 -> {
                 if (!screen.page().title().equals("Track destination")) return;
                 var route = screen.page().choices().stream().filter(choice -> choice.label().startsWith("Route 2")).findFirst();
@@ -433,6 +441,14 @@ final class ClientTrafficSmokeTest {
         CatenaryPowerGameTest.straightLine(level, root, 0, 5);
         RailwayGameTests.piece(level, root.south(6), TrackGeometry.Kind.TURNOUT_45, 0, true);
         CatenaryPowerGameTest.straightLine(level, root, 11, 16);
+        var location = root.south(2).east().above();
+        level.setBlockAndUpdate(location.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(location, Trainmod.TRACK_LOCATION_SIGN.get().defaultBlockState()
+            .setValue(net.minecraft.world.level.block.StandingSignBlock.ROTATION, 4));
+        var label = (StationSign.Board) level.getBlockEntity(location);
+        var front = net.minecraft.world.level.block.entity.SignTextSlot.FRONT;
+        label.setText(label.getText(front).asMutable().setLine(0, net.minecraft.network.chat.Component.literal("Yard Lead")).asImmutable(),
+            front);
         var destinations = StationDestinations.get(level);
         destinations.update(level, root.south(3).west(2).above(), "Quarry", new Vec3(1, 0, 0), UUID.randomUUID());
         destinations.update(level, root.south(12).west(2).above(), "Depot", new Vec3(1, 0, 0), UUID.randomUUID());

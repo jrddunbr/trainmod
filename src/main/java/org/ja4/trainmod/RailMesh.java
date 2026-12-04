@@ -3,6 +3,7 @@ package org.ja4.trainmod;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.DoubleBinaryOperator;
 import net.minecraft.core.BlockPos;
@@ -20,6 +21,7 @@ final class RailMesh {
     private static final DoubleBinaryOperator FLAT = (distance, lateral) -> 0;
     private static final DoubleUnaryOperator SAME_HEIGHT = distance -> 0;
     private static final RailProfile.Section[] RAIL = RailProfile.SECTIONS;
+    private static final ConcurrentHashMap<TrackGeometry.Shape, List<Frog>> FROGS = new ConcurrentHashMap<>();
 
     private RailMesh() {}
 
@@ -35,7 +37,7 @@ final class RailMesh {
     static void fixed(TrackGeometry.Kind kind, TrackGeometry.Shape shape, int banking, List<Tie> ties, QuadSink sink) {
         var layout = SwitchLayout.of(kind, shape);
         List<Lane> lanes = lanes(shape, layout);
-        List<Frog> frogs = shape.routes().size() > 1 ? frogs(shape, lanes) : List.of();
+        List<Frog> frogs = frogs(shape, lanes);
         for (Lane lane : lanes) {
             var path = shape.routes().get(lane.route);
             var bank = bank(kind, path, banking);
@@ -152,6 +154,17 @@ final class RailMesh {
 
     private record RailEdge(double from, double to, Vec3 start, Vec3 end) {}
 
+    record FrogContact(int route, double distance, Vec3 point) {}
+
+    static List<FrogContact> frogContacts(TrackGeometry.Kind kind, TrackGeometry.Shape shape) {
+        var contacts = new ArrayList<FrogContact>();
+        for (var frog : frogs(shape, lanes(shape, SwitchLayout.of(kind, shape)))) {
+            contacts.add(new FrogContact(frog.first.lane.route, frog.first.distance, frog.point));
+            contacts.add(new FrogContact(frog.second.lane.route, frog.second.distance, frog.point));
+        }
+        return contacts;
+    }
+
     private static List<Lane> lanes(TrackGeometry.Shape shape, SwitchLayout layout) {
         List<Lane> rails = new ArrayList<>();
         for (int route = 0; route < shape.routes().size(); route++) {
@@ -177,6 +190,11 @@ final class RailMesh {
     }
 
     private static List<Frog> frogs(TrackGeometry.Shape shape, List<Lane> lanes) {
+        if (shape.routes().size() < 2) return List.of();
+        return FROGS.computeIfAbsent(shape, key -> findFrogs(key, lanes));
+    }
+
+    private static List<Frog> findFrogs(TrackGeometry.Shape shape, List<Lane> lanes) {
         List<Frog> frogs = new ArrayList<>();
         var edges = lanes.stream().map(lane -> edges(shape, lane)).toList();
         for (int i = 0; i < lanes.size(); i++) {
@@ -193,7 +211,7 @@ final class RailMesh {
                 }
             }
         }
-        return frogs;
+        return List.copyOf(frogs);
     }
 
     private static Frog intersection(Lane first, Lane second, RailEdge a, RailEdge b) {
