@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -9,6 +10,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.gametest.framework.TestData;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
@@ -44,12 +46,14 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 import net.neoforged.neoforge.transfer.energy.ItemAccessEnergyHandler;
 
 @EventBusSubscriber(modid = Trainmod.ID)
 final class RailwayGameTests {
     static final Component TEST_BATTERY = Component.literal("GameTest FE Battery");
+    private static final Identifier TEST_PLOT = Identifier.fromNamespaceAndPath(Trainmod.ID, "verification_plot");
     private record Case(String name, Consumer<GameTestHelper> function) {
         Identifier id() { return Identifier.fromNamespaceAndPath(Trainmod.ID, name); }
     }
@@ -128,6 +132,16 @@ final class RailwayGameTests {
         new Case("worldedit", WorldEditGameTest::run));
 
     @SubscribeEvent
+    static void seedTestGrid(ServerTickEvent.Post event) {
+        if (!(event.getServer() instanceof GameTestServer server) || server.getTickCount() != 1) return;
+        String seed = System.getProperty("trainmod.gameTestSeed", "random");
+        if (seed.equals("random")) return;
+        // GameTestServer chooses the grid immediately after the first base server tick.
+        server.overworld().getRandom().setSeed(Long.parseLong(seed));
+        LogUtils.getLogger().info("Trainmod GameTest grid seed: {}", seed);
+    }
+
+    @SubscribeEvent
     static void registerTestBattery(RegisterCapabilitiesEvent event) {
         event.registerItem(Capabilities.Energy.ITEM, (stack, access) -> TEST_BATTERY.equals(stack.get(DataComponents.CUSTOM_NAME))
             ? new ItemAccessEnergyHandler(access, DataComponents.REPAIR_COST, 1000, 13) : null, Items.AMETHYST_SHARD);
@@ -149,7 +163,7 @@ final class RailwayGameTests {
             var environment = event.registerEnvironment(test.id());
             var function = ResourceKey.create(Registries.TEST_FUNCTION, test.id());
             event.registerTest(test.id(), new FunctionGameTestInstance(function,
-                new TestData<>(environment, Identifier.withDefaultNamespace("empty"), 240, 1, true)));
+                new TestData<>(environment, TEST_PLOT, 240, 1, true)));
         }
     }
 

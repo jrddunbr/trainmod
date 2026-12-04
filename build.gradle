@@ -92,7 +92,6 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
-            programArguments.addAll '--tests', 'trainmod:*'
             gameDirectory = project.file('run/game-test')
         }
     }
@@ -166,3 +165,5 @@ tasks.named('jar') {
         manifest.attributes('Git-Commit': commit)
     }
 }
+
+apply from: 'gradle/verification.gradle'

@@ -127,9 +127,40 @@ Select the entire piece, including its support blocks, when copying track. Paste
 
 ## Development
 
-`./gradlew build` runs the geometry tests and builds the JAR in `build/libs/`. Use `./gradlew runClient` for a development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
+### Verification
 
-Use `./gradlew runGameTestServer` for the in-world tests. Place the NeoForge WorldEdit 7.4.6 JAR in `run/game-test/mods/` to include the WorldEdit compatibility test.
+From the repository root, run the same command for routine verification after the dependencies and game assets are cached.
+
+```sh
+./gradlew verifyTrainmod --offline
+```
+
+This builds the JAR in `build/libs/`, runs the JUnit tests, and launches the headless Minecraft GameTest server. The command exits unsuccessfully if any of those steps fail. On a fresh machine, run `./gradlew verifyTrainmod` with network access to populate the Gradle and Minecraft caches.
+
+- JUnit writes its HTML report to `build/reports/tests/test/index.html`.
+- The GameTest run writes its text log to `logs/game-test.log` and its XML report to `logs/game-test.xml`. Gradle replaces these files on each GameTest launch. The repository ignores `logs/`.
+- The headless fixture lives in `run/game-test/gametestserver/` and is recreated on launch. Each test receives a 32-by-32 plot so track built outside its starting block has room. Keep optional server mods in `run/game-test/mods/`. Add the NeoForge WorldEdit 7.4.6 JAR there to include the WorldEdit compatibility test.
+- Use `./gradlew runGameTestServer --offline -PgameTests='trainmod:tender*' -PgameTestRepeats=3` to repeat a subset using Minecraft's test ID selector. The default grid seed keeps the fixture at a repeatable location near the origin. Use `-PgameTestSeed=random` to exercise random coordinates or pass a numeric seed to reuse a particular grid. The text log records the grid origin and any fixed seed.
+
+### Client smoke tests
+
+Run `./gradlew smokeTrainmod --offline` with a graphical session for the driving and ballast smoke test. The task opens a disposable flat world and closes Minecraft when the test finishes. It reports failure if the client fails a check or exits before reaching the expected completion message. The run writes `logs/client-smoke.log`, with screenshots in `run/client-verification/screenshots/` when a fixture captures them.
+
+Select a different fixture with `-PsmokeMode=<mode>`.
+
+| Mode | Checks and setup |
+| --- | --- |
+| `drive` | Default. Ballast geometry, turnout joins, and driving forward and backward with client keys. |
+| `additions` | Steam tender coupling, supplies and boarding, steam and diesel sounds, bridge views, and an uphill curve with catenary. |
+| `railPower` | Rail power overlays, transformer previews, and animated pantographs. |
+| `brokenRails` | Bent rails, rotated track models, and the procedural track cache. |
+| `jeiExtruder`, `jeiAndBentTrack` | Rail extruder recipe display, optionally followed by the bent-track checks. Put the NeoForge JEI JAR in `run/client-verification/mods/`. |
+| `reload` | Checks parked bore coupling and chunk tickets across a restart. Run `additions` first and then run `reload` to reopen its fixture. |
+| `existingTender` | Tests held-sneak boarding in an existing layout. Pass `-PsmokeSave="path/to/world"` with the path to a closed save whose player is near an uncoupled E6s and 70P66 tender. Gradle opens a copy in `run/client-verification/saves/`. |
+
+Use `./gradlew runClient` for a regular development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
+
+### Releases
 
 A clean checkout at a version tag such as `v0.2.18` builds `trainmod-0.2.18.jar` and reports `0.2.18` in NeoForge. Development builds append the number of commits since the nearest reachable version tag, the branch, and the short commit hash, as in `0.2.17-dev.1.feature-build.g675da8b79061`. Uncommitted changes add `.dirty`.
 

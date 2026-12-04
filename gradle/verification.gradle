@@ -1,0 +1,120 @@
+def logs = layout.projectDirectory.dir('logs')
+def gameTestDirectory = layout.projectDirectory.dir('run/game-test')
+def gameTestReport = logs.file('game-test.xml').asFile
+def gameTests = providers.gradleProperty('gameTests').orElse('trainmod:*')
+def gameTestRepeats = providers.gradleProperty('gameTestRepeats').orElse('1')
+// This seed starts Minecraft's test grid near the origin. Keep random placement available for stress runs.
+def gameTestSeed = providers.gradleProperty('gameTestSeed').orElse('218543447249456')
+
+neoForge.runs.named('gameTestServer') {
+    programArguments.addAll(gameTests.zip(gameTestRepeats) { selector, repeats ->
+        ['--tests', selector, '--repeatCount', repeats, '--report', gameTestReport.absolutePath]
+    })
+    systemProperties.put('trainmod.gameTestSeed', gameTestSeed)
+}
+
+def clientModes = [
+    drive: 'TRAINMOD CLIENT SMOKE PASSED: forward and reverse',
+    additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
+    railPower: 'TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview',
+    brokenRails: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
+    jeiExtruder: 'TRAINMOD JEI EXTRUDER CLIENT PASSED',
+    jeiAndBentTrack: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
+    reload: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets after restart',
+    existingTender: 'TRAINMOD ADDITIONS CLIENT PASSED tender couplers, supplies menu and held-sneak boarding'
+]
+def smokeMode = providers.gradleProperty('smokeMode').orElse('drive')
+def clientDirectory = layout.projectDirectory.dir('run/client-verification')
+def worldId = smokeMode.map { mode -> 'verification-' + (mode == 'reload' ? 'additions' : mode) }
+def smokeSave = providers.gradleProperty('smokeSave')
+
+neoForge.runs.register('verificationClient') {
+    client()
+    disableIdeRun()
+    gameDirectory = clientDirectory
+    environment 'ALSOFT_DRIVERS', 'pulse'
+    programArguments.addAll '--username', 'jrddunbr'
+    systemProperties.put('trainmod.clientFixture', worldId)
+    systemProperties.putAll(smokeMode.map { mode ->
+        mode == 'drive' ? ['trainmod.clientSmoke': 'true'] : ['trainmod.clientAdditionsSmoke': mode]
+    })
+}
+
+def publishRunLog = { runTask, runDirectory, fileName ->
+    def source = runDirectory.file('logs/latest.log').asFile
+    def destination = logs.file(fileName).asFile
+    def publish = tasks.register("collect${runTask.name.capitalize()}Log", Copy) {
+        from source
+        into logs
+        rename { fileName }
+    }
+    runTask.configure {
+        doFirst {
+            logs.asFile.mkdirs()
+            // A launch failure must not publish the previous run's log.
+            project.delete(source, destination)
+        }
+        finalizedBy publish
+    }
+}
+
+def runGameTestServer = tasks.named('runGameTestServer')
+runGameTestServer.configure {
+    mustRunAfter tasks.named('build')
+    doFirst { project.delete(gameTestReport) }
+}
+publishRunLog(runGameTestServer, gameTestDirectory, 'game-test.log')
+
+tasks.register('verifyTrainmod') {
+    group = 'verification'
+    description = 'Builds Trainmod and runs the unit tests and Minecraft GameTests.'
+    dependsOn tasks.named('build'), runGameTestServer
+}
+
+def runVerificationClient = tasks.named('runVerificationClient')
+runVerificationClient.configure {
+    timeout = java.time.Duration.ofMinutes(3)
+    doFirst {
+        def mode = smokeMode.get()
+        if (!clientModes.containsKey(mode)) {
+            throw new GradleException("Unknown smokeMode '${mode}'. Choose ${clientModes.keySet().join(', ')}.")
+        }
+        def fixture = clientDirectory.dir('saves/' + worldId.get()).asFile
+        if (mode == 'reload') {
+            if (!new File(fixture, 'level.dat').isFile()) {
+                throw new GradleException('Run smokeTrainmod -PsmokeMode=additions first to create the restart fixture.')
+            }
+        } else if (mode == 'existingTender') {
+            def source = smokeSave.map { value -> project.file(value) }.orNull
+            if (source == null || !new File(source, 'level.dat').isFile()) {
+                throw new GradleException('Pass -PsmokeSave with the path to a world containing a nearby uncoupled E6s and 70P66 tender.')
+            }
+            if (source.canonicalFile.toPath().startsWith(fixture.canonicalFile.toPath())
+                || fixture.canonicalFile.toPath().startsWith(source.canonicalFile.toPath())) {
+                throw new GradleException('Choose a source save outside the managed smoke fixture.')
+            }
+            project.sync {
+                from source
+                into fixture
+                exclude 'session.lock'
+            }
+        } else {
+            project.delete(fixture)
+        }
+    }
+}
+publishRunLog(runVerificationClient, clientDirectory, 'client-smoke.log')
+
+tasks.register('smokeTrainmod') {
+    group = 'verification'
+    description = 'Runs the selected Trainmod smoke fixture in a graphical Minecraft client.'
+    dependsOn runVerificationClient
+    doLast {
+        def latest = clientDirectory.file('logs/latest.log').asFile
+        def mode = smokeMode.get()
+        def output = latest.isFile() ? latest.getText('UTF-8') : ''
+        if (!output.contains(clientModes[mode]) || (output =~ /TRAINMOD .* FAILED/).find()) {
+            throw new GradleException("Client smoke '${mode}' did not pass. See logs/client-smoke.log.")
+        }
+    }
+}

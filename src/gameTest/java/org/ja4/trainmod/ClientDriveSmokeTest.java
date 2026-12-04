@@ -44,8 +44,7 @@ final class ClientDriveSmokeTest {
                 if (client.player.getVehicle() instanceof TrainVehicle engine && engine.getId() == engineId
                     && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())) {
                     if (!checkBallast(client)) {
-                        stage = Stage.DONE;
-                        LogUtils.getLogger().error("TRAINMOD CLIENT SMOKE FAILED: ballast ends or three-block join");
+                        finish(client, "ballast ends or three-block join");
                         return;
                     }
                     LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout joins");
@@ -173,7 +172,7 @@ final class ClientDriveSmokeTest {
 
     private static void drive(Minecraft client) {
         if (++drivingTicks > 220 || !(client.player.getVehicle() instanceof TrainVehicle engine)) {
-            finish(client, false);
+            finish(client, "expected forward and reverse cab movement");
             return;
         }
         client.options.keyUp.setDown(stage == Stage.FORWARD);
@@ -182,18 +181,19 @@ final class ClientDriveSmokeTest {
             turnaround = engine.getZ();
             stage = Stage.BACKWARD;
         } else if (stage == Stage.BACKWARD && engine.getZ() < turnaround - 1.5) {
-            finish(client, true);
+            finish(client, null);
         }
     }
 
-    private static void finish(Minecraft client, boolean passed) {
+    private static void finish(Minecraft client, @org.jspecify.annotations.Nullable String failure) {
         client.options.keyUp.setDown(false);
         client.options.keyDown.setDown(false);
         stage = Stage.DONE;
-        if (passed) {
+        if (failure == null) {
             LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: forward and reverse via normal client key mappings");
         } else {
-            LogUtils.getLogger().error("TRAINMOD CLIENT SMOKE FAILED: expected forward and reverse cab movement");
+            LogUtils.getLogger().error("TRAINMOD CLIENT SMOKE FAILED: {}", failure);
         }
+        if (System.getProperty("trainmod.clientFixture") != null) client.stop();
     }
 }

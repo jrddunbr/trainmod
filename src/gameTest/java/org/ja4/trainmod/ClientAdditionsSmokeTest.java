@@ -189,7 +189,10 @@ final class ClientAdditionsSmokeTest {
         if (ticks == 200) {
             done = true;
             client.getSoundManager().removeListener(LISTENER);
-            client.stop();
+            server.execute(() -> {
+                checkBoreFixture(server.overworld(), "before restart");
+                client.execute(client::stop);
+            });
         }
     }
 
@@ -500,20 +503,26 @@ final class ClientAdditionsSmokeTest {
         bore.setUUID(BORE_ID);
         bore.moveToRail(RailwayGameTests.at(level, BORE_TRACK.south()));
         level.addFreshEntity(bore);
-        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BOXCAR, BORE_TRACK.north(2));
+        // Leave enough room for the bore and the boxcar's couplers to face each other.
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BOXCAR, BORE_TRACK.north(3));
         boreCarId = car.getUUID();
     }
 
     private static void checkRestart(ServerLevel level, Minecraft client) {
+        checkBoreFixture(level, "after restart");
+        client.execute(client::stop);
+    }
+
+    private static void checkBoreFixture(ServerLevel level, String phase) {
         var expected = ChunkPos.containing(BORE_TRACK);
         var ahead = new ChunkPos(expected.x(), expected.z() + 1);
         var behind = new ChunkPos(expected.x(), expected.z() - 1);
-        boolean passed = level.getEntity(BORE_ID) instanceof TrainVehicle bore && bore.kind == TrainVehicle.Kind.TUNNEL_BORE
-            && bore.trailingConsist(level).size() == 1
-            && BoreTickets.chunks(level, BORE_ID).containsAll(Set.of(expected.pack(), ahead.pack(), behind.pack()));
-        LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} parked bore and owned chunk tickets after restart",
-            passed ? "PASSED" : "FAILED");
-        client.execute(client::stop);
+        var bore = level.getEntity(BORE_ID) instanceof TrainVehicle car && car.kind == TrainVehicle.Kind.TUNNEL_BORE ? car : null;
+        int trailing = bore == null ? 0 : bore.trailingConsist(level).size();
+        var tickets = BoreTickets.chunks(level, BORE_ID);
+        boolean passed = trailing == 1 && tickets.containsAll(Set.of(expected.pack(), ahead.pack(), behind.pack()));
+        LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} parked bore and owned chunk tickets {} (bore present {}, trailing cars {}, chunks {})",
+            passed ? "PASSED" : "FAILED", phase, bore != null, trailing, tickets.stream().map(ChunkPos::unpack).toList());
     }
 
     private static void placeBridge(ServerLevel level, BlockPos pos, BridgeBlock bridge, boolean pier) {
