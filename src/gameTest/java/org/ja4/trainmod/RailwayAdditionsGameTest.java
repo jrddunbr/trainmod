@@ -762,7 +762,7 @@ final class RailwayAdditionsGameTest {
 
     private static double topSpeed(TrainVehicle engine, ServerPlayer driver, byte direction) {
         double travel = 0;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 22; i++) {
             double before = engine.getZ();
             engine.receiveControls(driver, direction);
             engine.tick();

@@ -19,8 +19,29 @@ import org.jspecify.annotations.Nullable;
 
 final class TrolleyOperation {
     private static final int DWELL = 15 * 20;
-    private static final double LOOK_AHEAD = 12;
+    private static final double LOOK_AHEAD = 16;
+    private static final double SERVICE_BRAKE = 0.008;
+    private static final double BRAKE_RELEASE_DISTANCE = 0.112;
+    private static final double BRAKE_RELEASE_SPEED = 0.028;
+    private static final double STOP_TOLERANCE = 0.005;
     private static final Codec<Map<UUID, UUID>> RIDERS = Codec.unboundedMap(UUIDUtil.STRING_CODEC, UUIDUtil.CODEC);
+
+    record Movement(int direction, double distance, double speedLimit) {
+        private static final Movement STOP = new Movement(0, 0, 0);
+
+        double nextSpeed(double speed, boolean powered) {
+            if (distance < STOP_TOLERANCE) return 0;
+            // Leave room for service braking, then ease off the brake at walking speed.
+            double release = BRAKE_RELEASE_SPEED + SERVICE_BRAKE / 2;
+            double approach = distance < BRAKE_RELEASE_DISTANCE ? BRAKE_RELEASE_SPEED * distance / BRAKE_RELEASE_DISTANCE
+                : Math.sqrt(release * release + 2 * SERVICE_BRAKE * (distance - BRAKE_RELEASE_DISTANCE)) - SERVICE_BRAKE / 2;
+            double target = powered ? Math.min(speedLimit, approach) : 0;
+            double current = Math.abs(speed);
+            double acceleration = TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED);
+            double next = current + Math.clamp(target - current, -SERVICE_BRAKE, acceleration);
+            return direction * Math.min(distance, Math.min(approach, next));
+        }
+    }
 
     private Timetable.@Nullable Route route;
     private int next;
@@ -153,20 +174,20 @@ final class TrolleyOperation {
 
     void held(String reason) { if (running && dwell == 0) status = reason; }
 
-    double limit(ServerLevel level, TrainVehicle trolley, RailNetwork.Position front,
-                 RailNetwork.@Nullable Position rear, double trainLength) {
-        if (!running) return 0;
+    Movement movement(ServerLevel level, TrainVehicle trolley, RailNetwork.Position front,
+                      RailNetwork.@Nullable Position rear, double trainLength) {
+        if (!running) return Movement.STOP;
         if (dwell > 0) {
             dwell--;
-            return 0;
+            return Movement.STOP;
         }
         var destination = destination();
         if (destination == null) {
             stop(level, trolley, "Service finished at " + stationName);
-            return 0;
+            return Movement.STOP;
         }
-        if (TrolleyTickets.restoring(level, trolley.getUUID())) return 0;
-        if (searchingChunks.stream().anyMatch(chunk -> !level.areEntitiesLoaded(chunk))) return 0;
+        if (TrolleyTickets.restoring(level, trolley.getUUID())) return Movement.STOP;
+        if (searchingChunks.stream().anyMatch(chunk -> !level.areEntitiesLoaded(chunk))) return Movement.STOP;
         var station = StationDestinations.get(level).byId(destination);
         if (station == null) return unavailable(level, trolley, "Next station is unavailable");
         if (berths == null) {
@@ -190,17 +211,17 @@ final class TrolleyOperation {
                 nextSearch = 0;
                 status = "Changing ends for " + station.name();
             }
-            return 0;
+            return Movement.STOP;
         }
         if (reverseAt == null && trolley.trafficSpeed() == 0 && (atGoal(level, cursor, goals)
             || canChangeDirection && (atGoal(level, front, goals) || atGoal(level, rear, goals)))) {
             arrive(level, trolley, station);
-            return 0;
+            return Movement.STOP;
         }
 
         var remaining = cursor == null ? null : remainder(cursor);
         if (remaining == null || level.getGameTime() >= nextSearch) {
-            if (remaining == null && level.getGameTime() < nextSearch) return 0;
+            if (remaining == null && level.getGameTime() < nextSearch) return Movement.STOP;
             nextSearch = level.getGameTime() + 10;
             if (!canChangeDirection && cursor == null) return unavailable(level, trolley, "Waiting for the opposite Motor Coach cab");
             var routeGoals = reverseAt == null ? goals : List.of(reverseAt);
@@ -211,7 +232,8 @@ final class TrolleyOperation {
                 // A train with no clear alternative can still approach its next signal and wait for traffic.
                 result = findRoute(level, front, rear, routeGoals, canChangeDirection, reversalLength, trolley.kind.length, List.of());
             }
-            if (result.path() == null) {
+            // If work or a failure closes our lined route, keep it for braking up to the obstruction.
+            if (result.path() == null && remaining == null) {
                 if (!result.unloaded().isEmpty() && searchingChunks.size() < TrolleyTickets.MAX_CHUNKS) {
                     for (long chunk : result.unloaded()) {
                         if (searchingChunks.size() == TrolleyTickets.MAX_CHUNKS) break;
@@ -220,29 +242,31 @@ final class TrolleyOperation {
                     updateTickets(level, trolley, searchingChunks);
                     status = "Checking unloaded track";
                     path = null;
-                    return 0;
+                    return Movement.STOP;
                 }
                 return unavailable(level, trolley, (rear == null ? "No forward route to " : "No route to ") + station.name());
             }
-            path = result.path();
-            remaining = path;
-            searchingChunks.clear();
-            if (result.afterReversal() != null) {
-                var last = path.spans().getLast();
-                reverseAt = new RailRouting.Goal(last.key(), last.to(), last.direction());
-                returnChunks = result.afterReversal().chunks();
-            } else if (reverseAt == null) returnChunks = Set.of();
-            var chunks = path.chunks();
-            chunks.addAll(returnChunks);
-            updateTickets(level, trolley, chunks);
-            TrafficControl.get(level).reserveAhead(level, trolley, authority(level, trolley, path));
+            if (result.path() != null) {
+                path = result.path();
+                remaining = path;
+                searchingChunks.clear();
+                if (result.afterReversal() != null) {
+                    var last = path.spans().getLast();
+                    reverseAt = new RailRouting.Goal(last.key(), last.to(), last.direction());
+                    returnChunks = result.afterReversal().chunks();
+                } else if (reverseAt == null) returnChunks = Set.of();
+                var chunks = path.chunks();
+                chunks.addAll(returnChunks);
+                updateTickets(level, trolley, chunks);
+                TrafficControl.get(level).reserveAhead(level, trolley, authority(level, trolley, path));
+            }
         }
-        if (remaining.length() < 0.005) {
+        if (remaining.length() < STOP_TOLERANCE) {
             if (reverseAt == null && berths != null && trolley.trafficSpeed() == 0) arrive(level, trolley, station);
-            return 0;
+            return Movement.STOP;
         }
         status = reverseAt == null ? "Heading to " + station.name() : "Pulling clear of the turnout to reverse for " + station.name();
-        return travel * Math.min(remaining.length(), signalLimit(level, trolley, authority(level, trolley, remaining)));
+        return movementAuthority(level, trolley, authority(level, trolley, remaining), remaining.length());
     }
 
     private RailRouting.Path authority(ServerLevel level, TrainVehicle trolley, RailRouting.Path leg) {
@@ -320,11 +344,11 @@ final class TrolleyOperation {
         updateTickets(level, trolley, Set.of());
     }
 
-    private double unavailable(ServerLevel level, TrainVehicle trolley, String why) {
+    private Movement unavailable(ServerLevel level, TrainVehicle trolley, String why) {
         status = why;
         path = null;
         if (!departed) stop(level, trolley, why);
-        return 0;
+        return Movement.STOP;
     }
 
     private RailRouting.@Nullable Path remainder(RailNetwork.Position cursor) {
@@ -342,30 +366,45 @@ final class TrolleyOperation {
         return null;
     }
 
-    private double signalLimit(ServerLevel level, TrainVehicle trolley, RailRouting.Path remaining) {
+    private Movement movementAuthority(ServerLevel level, TrainVehicle trolley, RailRouting.Path remaining,
+                                       double stopDistance) {
         double distance = 0;
-        double limit = remaining.length();
+        double speedLimit = TrainVehicle.TROLLEY_TOP_SPEED;
+        double nose = trolley.kind.length / 2;
         var traffic = TrafficControl.get(level);
         var work = TrackProtection.activeWork(level);
+        var own = trolley.loadedTrain(level);
+        var lead = remaining.spans().getFirst();
+        var nearby = trolley.getBoundingBox().move(lead.rail().point(lead.from()).subtract(trolley.position()))
+            .inflate(LOOK_AHEAD + nose + 2);
+        var occupied = level.getEntitiesOfClass(TrainVehicle.class, nearby, car -> !own.contains(car)).stream()
+            .flatMap(car -> RailOccupancy.train(level, car).stream()).toList();
+        double clearance = nose + TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE;
         for (var span : remaining.spans()) {
             if (distance > LOOK_AHEAD) break;
+            double occupiedAt = firstOccupied(level, span, occupied);
+            double occupiedLimit = distance + occupiedAt - clearance;
+            if (occupiedLimit < stopDistance) {
+                stopDistance = occupiedLimit;
+                status = "Waiting for clearance ahead";
+            }
             var fresh = RailRouting.physical(level, span.key());
-            if (fresh == null || fresh.blocks(span.from(), span.to())) return Math.max(0, distance - trolley.kind.length / 2);
-            if (TrackProtection.status(level, fresh, span.from(), span.to()) != TrackProtection.Status.OPEN
+            if (fresh == null || TrackProtection.status(level, fresh, span.from(), span.to()) != TrackProtection.Status.OPEN
                 || TrackProtection.worksOn(level, span, work)) {
                 status = "Waiting for track to reopen";
-                return Math.max(0, distance - trolley.kind.length / 2);
+                stopDistance = Math.min(stopDistance, distance - nose);
+                break;
             }
             for (var encounter : traffic.encounters(level, span)) {
                 var signal = encounter.device();
                 double boundary = distance + Math.abs(encounter.distance() - span.from());
                 if (!traffic.authorize(level, trolley, signal, remaining, work)) {
                     status = traffic.signalHold(level, trolley, signal);
-                    return Math.min(limit, Math.max(0, boundary - trolley.kind.length / 2 - 0.15));
+                    return new Movement(travel, Math.max(0, Math.min(stopDistance, boundary - nose - 0.15)), speedLimit);
                 }
                 var aspect = traffic.aspect(signal.pos());
                 if (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH) {
-                    limit = Math.min(limit, 0.10);
+                    speedLimit = 0.10;
                 }
             }
             if (distance < 4) {
@@ -373,12 +412,30 @@ final class TrolleyOperation {
                     new RailRouting.Span(fresh, span.from(), span.to(), span.direction()), changedEnds);
                 if (!obstruction.isEmpty()) {
                     status = obstruction;
-                    return Math.max(0, distance - trolley.kind.length / 2 - 0.15);
+                    stopDistance = Math.min(stopDistance, distance - nose - 0.15);
+                    break;
                 }
             }
             distance += span.length();
         }
-        return limit;
+        return new Movement(travel, Math.max(0, stopDistance), speedLimit);
+    }
+
+    private static double firstOccupied(ServerLevel level, RailRouting.Span span, List<RailOccupancy.Range> occupied) {
+        if (occupied.isEmpty()) return Double.POSITIVE_INFINITY;
+        var range = RailOccupancy.exactRange(level, span);
+        double first = Double.POSITIVE_INFINITY;
+        for (var other : occupied) {
+            if (!range.root().equals(other.root())) continue;
+            if (range.route() != other.route()) {
+                if (RailOccupancy.intersects(level, List.of(range), List.of(other))) return 0;
+                continue;
+            }
+            if (other.last() <= range.first() || other.first() >= range.last()) continue;
+            double entry = span.direction() > 0 ? other.first() - range.first() : range.last() - other.last();
+            first = Math.min(first, Math.max(0, entry));
+        }
+        return first;
     }
 
     boolean approaching(ServerLevel level, TrafficControl.Device signal) {

@@ -113,6 +113,16 @@ final class TrainVehicle extends VehicleEntity {
 
         boolean overhead() { return this == ELECTRIC_SHUNTER || this == TROLLEY || this == PRR_P5A; }
 
+        double electricTopSpeed() {
+            return switch (this) {
+                case PRR_P5A -> P5a.TOP_SPEED;
+                case TROLLEY -> TROLLEY_TOP_SPEED;
+                case ELECTRIC_SHUNTER -> 0.24;
+                case BATTERY_SHUNTER -> 0.12;
+                default -> 0;
+            };
+        }
+
         boolean showsLoad() { return showsFreight() || this == BALLAST_CAR; }
 
         boolean flatcar() { return this == FLATCAR || this == LONG_FLATCAR; }
@@ -155,7 +165,7 @@ final class TrainVehicle extends VehicleEntity {
     private static final double COUPLING_NOTICE_RADIUS = 16;
     private static final int MAX_CONSIST_VEHICLES = 24;
     static final double TROLLEY_TOP_SPEED = P5a.TOP_SPEED * 2 / 3;
-    private static final double AUTOMATIC_TRAIN_CLEARANCE = 0.5;
+    static final double AUTOMATIC_TRAIN_CLEARANCE = 0.5;
     private static final int BALLAST_RECHECK_DISTANCE = 32;
     private static final int BALLAST_RECHECK_BATCH = 4;
 
@@ -1325,27 +1335,25 @@ final class TrainVehicle extends VehicleEntity {
         var last = train.getLast();
         TrainVehicle opposite = last.vehicle != this && last.vehicle.trolley != null && last.movement < 0 ? last.vehicle : null;
         double length = train.stream().mapToDouble(member -> member.vehicle.kind.length).sum();
-        double limit = trolley.limit(level, this, front, opposite == null ? null : opposite.cursor(), length);
+        var movement = trolley.movement(level, this, front, opposite == null ? null : opposite.cursor(), length);
         var cab = trolley.reversing() && opposite != null ? opposite : this;
         var driver = placeCrew(level, cab, opposite);
-        if (Math.abs(limit) < 1e-5 || driver == null) {
-            if (driver == null) trolley.held("Waiting for a driver");
-            speed = 0;
-            return;
-        }
         if (train.stream().anyMatch(member -> member.vehicle.handbrakeApplied())) {
             trolley.held("Waiting for a handbrake to be released");
             speed = 0;
             return;
         }
-        try (var energy = Transaction.openRoot()) {
-            var traction = cab.traction(level, cab, 1, energy);
-            if (traction == null) {
+        double next = movement.nextSpeed(speed, driver != null);
+        if (driver == null) trolley.held("Waiting for a driver");
+        boolean drawingPower = next != 0 && driver != null && Math.abs(next) >= Math.abs(speed);
+        try (var energy = drawingPower ? Transaction.openRoot() : null) {
+            if (drawingPower && cab.traction(level, cab, 1, energy) == null) {
                 trolley.held("Waiting for live overhead power");
-                speed = 0;
-                return;
+                next = movement.nextSpeed(speed, false);
+                drawingPower = false;
             }
-            speed = Math.copySign(Math.min(Math.min(TROLLEY_TOP_SPEED, Math.abs(speed) + 0.025), Math.abs(limit)), limit);
+            speed = Math.abs(next) < 1e-5 ? 0 : next;
+            if (speed == 0) return;
             if (crossesTrack(level, train, speed, cell -> TrackProtection.signed(level, cell)
                 || TrackBlock.unballasted(level.getBlockState(cell)))) {
                 trolley.held("Waiting for track to reopen");
@@ -1353,7 +1361,7 @@ final class TrainVehicle extends VehicleEntity {
                 return;
             }
             if (moveConsist(level, null, train, Set.of())) {
-                energy.commit();
+                if (drawingPower) energy.commit();
                 trolley.moved();
             } else trolley.held("Waiting for clearance ahead");
         }
@@ -1614,20 +1622,23 @@ final class TrainVehicle extends VehicleEntity {
         }
         double power = powered.stream().mapToDouble(draw -> Math.abs(draw.power)).max().orElse(0);
         boolean batteryShunter = kind == Kind.BATTERY_SHUNTER;
-        boolean symmetric = kind == Kind.LOCOMOTIVE || kind.overhead() || batteryShunter;
-        double maxSpeed = switch (kind) {
-            case PRR_P5A -> P5a.TOP_SPEED * speedStep / P5a.SPEED_STEPS;
-            case TROLLEY -> TROLLEY_TOP_SPEED;
-            case BATTERY_SHUNTER -> 0.12;
-            default -> throttle >= 0 || symmetric ? 0.24 : 0.14;
-        };
+        double electricTopSpeed = kind.electricTopSpeed();
+        boolean symmetric = kind == Kind.LOCOMOTIVE || electricTopSpeed > 0;
+        double maxSpeed = electricTopSpeed > 0 ? electricTopSpeed : throttle >= 0 || symmetric ? 0.24 : 0.14;
+        if (kind == Kind.PRR_P5A) maxSpeed *= (double) speedStep / P5a.SPEED_STEPS;
         double target = Math.copySign(power * maxSpeed, throttle);
         if (target * speed < 0) target = 0;
+        double acceleration = switch (kind) {
+            case PRR_P5A, TROLLEY -> mainlineAcceleration(speed, electricTopSpeed);
+            case ELECTRIC_SHUNTER -> 0.012;
+            case BATTERY_SHUNTER -> 0.010;
+            default -> 0.025;
+        };
         if (symmetric) {
-            double step = Math.abs(target) < Math.abs(speed) ? 0.04 : 0.025;
+            double step = Math.abs(target) < Math.abs(speed) ? 0.04 : acceleration;
             speed += Math.clamp(target - speed, -step, step);
         } else {
-            speed += Math.clamp(target - speed, -0.04, 0.025);
+            speed += Math.clamp(target - speed, -0.04, acceleration);
         }
         if (Math.abs(speed) < 1e-5) {
             speed = 0;
@@ -1659,6 +1670,12 @@ final class TrainVehicle extends VehicleEntity {
             if (energy != null) energy.commit();
             for (Traction draw : powered) draw.engine.consumeTraction(level, draw);
         }
+    }
+
+    static double mainlineAcceleration(double speed, double topSpeed) {
+        // Ease out of the station, then ease off traction as the train approaches line speed.
+        double fraction = Math.min(1, Math.abs(speed) / topSpeed);
+        return topSpeed * (0.0067 + 0.0147 * Math.min(1, fraction / 0.24)) * (1 - 0.25 * fraction);
     }
 
     private void toggleTrainBell(ServerLevel level) {

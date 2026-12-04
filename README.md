@@ -72,7 +72,7 @@ New track is laid bare. An active ballast regulator with material aboard protect
 - Right-click the tender body to open its supplies. Put a water bucket in the left slot to fill the reservoir one bucket at a time. Take the empty bucket from the same slot. Store coal in the slots to the right. The 70P66 holds 16 buckets and three stacks of coal. The **Model 60 Steam Tender** holds 24 buckets and four stacks of coal. Craft it by placing a 70P66 between two iron ingots. A water bucket supplies 4,000 powered ticks, and a piece of coal supplies 400.
 - Hold **H** for the steam whistle or RS3 horn. Press **B** to start or stop the bell. Both keys can be rebound under Railway in the Controls menu.
 - The RS3 and electric shunter run equally fast in either direction. New **electric shunters** start with an empty reserve. Boarding raises both pantographs to the overhead wire. With a player aboard and a head touching live wire, the shunter spends 20 FE per traction tick or per reserve tick while parked. Traction takes priority. A full reserve provides 200 powered ticks away from the wire.
-- The **PRR P5a Electric Locomotive** is a boxcab mainline locomotive with two pantographs and a 2-C-2 wheel arrangement. It runs on live overhead wire and reaches 11.2 blocks per second at full setting, compared with the electric shunter's 4.8. Tap **A** to lower the speed setting or **D** to raise it. It starts at zero and remembers the setting when saved. Hold **W** or **S** to drive, and release to brake. The selected step appears in the usual gauge beside the hotbar. The speed keys use the left and right movement bindings.
+- The **PRR P5a Electric Locomotive** is a boxcab mainline locomotive with two pantographs and a 2-C-2 wheel arrangement. It runs on live overhead wire and accelerates to 11.2 blocks per second in about three seconds at full setting. The electric shunter tops out at 4.8 blocks per second. Tap **A** to lower the speed setting or **D** to raise it. It starts at zero and remembers the setting when saved. Hold **W** or **S** to drive, and release to brake. The selected step appears in the usual gauge beside the hotbar. The speed keys use the left and right movement bindings.
 - The **BS1 Battery Shunter** is a small yard locomotive with a single two-axle truck and an open seat. Right-click it to see the reserve percentage and insert a Forge Energy battery. Sneak-right-click to board. Its reserve also charges while parked beside a fueled **Fuel Generator** at rail height. The BS1 uses 2 FE per powered tick, so a full 16,000 FE charge supplies up to 8,000 powered ticks.
 - Fuel gauges appear near the hotbar from the driver's seat and in Jade when inspecting the equipment. Diesel, water, and coal include both the active supply and the stock on board. Steam gauges also appear on the tender. The BS1 shows a second charge reading when it has a battery pack installed.
 
@@ -84,6 +84,7 @@ The smallest curve uses a 20 mph design reference and eases into cant over one b
 
 - Craft an **MP26E Motor Coach** from a P2 Open Passenger Car, a copper block, redstone dust, and a lever. It draws traction power from live overhead wire. Right-click the forward-facing seat to drive manually with **W** and **S**. The rear seat is for a passenger.
 - The MP26E tops out at about 7.5 blocks per second in either cab mode, two-thirds of the P5a’s speed. A single MP26E pulls up to three unpowered cars and runs forward in automatic mode. For automatic service in both directions, couple an outward-facing MP26E at each end, with up to three unpowered cars between them. The same villager changes cabs at a scheduled turnaround or on a clear lead beyond a turnout when a station requires an intermediate reversal.
+- Automatic MP26E crews ease the train out of a stop and begin braking on approach to stations, red signals, and occupied track. The MP26E, P5a, and both electric shunters use a synthesized Japanese traction motor sound that follows their speed.
 - Craft a **Timetable** from a book, paper, and an ink sac. Edit its name at the top, or leave the field blank to generate a name at save. Click a station on the right to append it, and use the arrows or × beside a stop on the left to reorder or delete it. A station can appear multiple times. Add the starting station again as the last stop before you save. Timetables default to **Loop forever**. Switch to **Run once** to end service after one circuit. Right-click the coach with the timetable and select the first stop, then click the control stalk lever while stopped to start automatic service. Right-click any car with a timetable that has no stops to copy the train’s timetable. Look at a motor coach or passenger car to see its next stop. Jade also shows the timetable name. Right-click the villager to see their name and current activity.
 - Automatic service pauses for about 15 seconds at each stop. The train centers along the platform when it fits. For a longer train, the leading cab stops at the far platform edge. At a station without an adjacent platform, the sign marks the stop. Use a destination ticket to board and press sneak to leave anytime. Riders get off at their ticketed stops, and the last station clears the train. A looping service takes new riders there for the next circuit. If the next leg has no usable route, service ends at the current station. Use the cab lever to return to manual mode when you want to end automatic service.
 - In Creative mode, right-click a train with the **Golden Ticket** from the railway tab to take an available seat at any point in its run. The ticket is reusable, and you can stay aboard through station stops.
@@ -153,6 +154,8 @@ Select the entire piece, including its support blocks, when copying track. Paste
 
 ## Development
 
+The client synthesizes electric traction audio in real time from the train’s speed. The motor curves come from audioproc’s `japanese_traction_motor.v1.json` preset. To update the curves, put `audioproc` alongside Trainmod and run `python tools/export_traction_preset.py`.
+
 ### Verification
 
 From the repository root, run the same command for routine verification after the dependencies and game assets are cached.
@@ -176,7 +179,7 @@ Select a different fixture with `-PsmokeMode=<mode>`.
 
 | Mode | Checks and setup |
 | --- | --- |
-| `p5a` | Checks the P5a speed keys, HUD gauge, and mainline running under live wire. |
+| `p5a` | Checks the P5a speed keys, HUD gauge, mainline running under live wire, and speed-dependent traction sound. |
 | `traffic` | Checks timetable editing, cab mode, tower pairing, and the graphical CTC board. |
 | `drive` | Default. Ballast geometry, turnout joins, and driving forward and backward with client keys. |
 | `additions` | Steam tender coupling, supplies and boarding, steam and diesel sounds, bridge views, and an uphill curve with catenary. |

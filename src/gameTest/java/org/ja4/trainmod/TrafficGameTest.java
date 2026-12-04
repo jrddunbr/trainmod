@@ -174,13 +174,14 @@ final class TrafficGameTest {
             test.assertTrue(RailRouting.findForService(level, trolley.cursor(), List.of(goal)).path() == null,
                 "An automatic route cannot cross the unballasted section");
         });
-        test.runAtTickTime(350, () -> {
+        test.runAtTickTime(375, () -> {
             test.assertTrue(trolley.trolleyRunning() && trolley.trafficSpeed() == 0
                 && trolley.getZ() + VehicleModels.frontAxle(trolley.kind) <= workSite.getZ(),
-                "In-flight service waits with its leading axle short of the unballasted track");
+                "In-flight service waits short of the unballasted track. Position " + trolley.position()
+                    + ", speed " + trolley.trafficSpeed() + ", status " + trolley.trolleyDriverStatus());
             level.setBlockAndUpdate(workSite, level.getBlockState(workSite).setValue(TrackBlock.CONDITION, TrackBlock.Condition.BALLASTED));
         });
-        test.runAtTickTime(410, () -> {
+        test.runAtTickTime(460, () -> {
             test.assertTrue(trolley.trolleyRunning() && trolley.trolleyAutomatic() && passenger.getVehicle() == null
                     && Math.abs(trolley.getZ() - RailwayGameTests.at(level, root.south(12)).point().z) < 0.01,
                 "The trolley reaches a scheduled stop and unloads the ticketed rider. Position " + trolley.position());
@@ -191,7 +192,7 @@ final class TrafficGameTest {
                 && sound.getSound().value() == Trainmod.HORN.get()).count();
             test.assertTrue(horns == 1, "The automatic MP26E sounds its horn once as it passes the W board");
         });
-        test.runAtTickTime(740, () -> {
+        test.runAtTickTime(795, () -> {
             test.assertTrue(!trolley.trolleyRunning() && Math.abs(trolley.getZ() - (root.getZ() + 12.5)) < 0.01,
                 "A single forward-facing cab waits at the last reachable station");
             clickLever(trolley, operator);
@@ -235,7 +236,13 @@ final class TrafficGameTest {
         couple(operator, front, 1, back, 1);
         test.assertTrue(front.trailingConsist(level).equals(List.of(back)), "Two outward-facing MP26E cabs can couple rear to rear");
         double[] peakSpeed = {0};
-        test.onEachTick(() -> peakSpeed[0] = Math.max(peakSpeed[0], Math.abs(front.trafficSpeed())));
+        double[] previousSpeed = {0};
+        test.onEachTick(() -> {
+            double speed = Math.abs(front.trafficSpeed());
+            test.assertTrue(Math.abs(speed - previousSpeed[0]) < 0.01, "Routine station moves ease into motion and brake progressively");
+            peakSpeed[0] = Math.max(peakSpeed[0], speed);
+            previousSpeed[0] = speed;
+        });
         UUID first = station(test, root.south(4), "Long platform");
         UUID last = station(test, root.south(20), "Short platform");
         var destinations = StationDestinations.get(level);
@@ -261,17 +268,17 @@ final class TrafficGameTest {
             test.assertTrue(RailwayGameTests.overlayMessages(operator).stream().anyMatch(message -> message.getString().startsWith(
                 crew.getName().getString() + ": Stopped at Long platform")), "Right-clicking the driver gives their name and station activity");
         });
-        test.runAtTickTime(440, () -> test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
+        test.runAtTickTime(460, () -> test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
             "Outbound arrival uses the short platform's far edge. Position " + front.position()));
-        test.runAtTickTime(775, () -> {
+        test.runAtTickTime(830, () -> {
             test.assertTrue(back.getPassengers().stream().anyMatch(crew -> crew.hasCustomName() && crew.entityTags().contains("trainmod_trolley_driver")),
                 "The named driver changes to the outward-facing cab for the return leg");
             test.assertTrue(Math.abs((front.getZ() + back.getZ()) / 2 - (root.getZ() + 7.5)) < 0.01,
                 "The paired MP26E returns to the starting platform");
         });
-        test.runAtTickTime(1110, () -> {
-            test.assertTrue(Math.abs(peakSpeed[0] - P5a.TOP_SPEED * 2 / 3) < 1e-5,
-                "The automatic MP26E reaches two thirds of the P5a's top speed");
+        test.runAtTickTime(1170, () -> {
+            test.assertTrue(peakSpeed[0] > 0.25 && peakSpeed[0] < TrainVehicle.TROLLEY_TOP_SPEED,
+                "The MP26E brakes before reaching line speed on the short station approaches");
             test.assertTrue(front.trolleyRunning() && front.getZ() > root.getZ() + 10,
                 "The default timetable starts another circuit after one dwell at its origin");
             front.discard();
@@ -641,7 +648,7 @@ final class TrafficGameTest {
         var service = new TrolleyOperation();
         service.install(new Timetable.Route(level.dimension().identifier(), List.of(station, UUID.randomUUID(), station)), 0);
         test.assertTrue(service.start(level, coach), "Resume the timetable from the saved turnout position");
-        test.assertTrue(service.limit(level, coach, stopped, null, coach.kind.length) > 0
+        test.assertTrue(service.movement(level, coach, stopped, null, coach.kind.length).nextSpeed(0, true) > 0
             && !level.getBlockState(root).getValue(BlockStateProperties.POWERED),
             "The automatic driver can continue beyond the points without asking for a throw");
         service.stop(level, coach, "GameTest complete");
@@ -767,14 +774,13 @@ final class TrafficGameTest {
                 "The driver changes ends only after stopping with the whole train clear of the turnout");
             changed[0] = true;
         });
-        test.runAtTickTime(225, () -> {
+        test.succeedWhen(() -> {
             test.assertTrue(changed[0] && Math.abs(back.getZ() - (destination.getZ() + 0.5)) < 0.01
-                && Math.abs(back.getX() - (destination.getX() + 0.5)) < 0.01,
+                && Math.abs(back.getX() - (destination.getX() + 0.5)) < 0.01 && front.trafficSpeed() == 0,
                 "The same timetable reaches its station after the reversal. " + front.trolleyDriverStatus() + " at " + back.position());
             front.discard();
             back.discard();
             level.getServer().getPlayerList().remove(operator);
-            test.succeed();
         });
     }
 
@@ -806,6 +812,12 @@ final class TrafficGameTest {
         var terminal = station(test, stop, "Busy terminal");
         coach.installService(new Timetable.Route(level.dimension().identifier(), List.of(terminal, UUID.randomUUID(), terminal)), 0);
         clickLever(coach, test.makeMockPlayer(GameType.SURVIVAL));
+        double[] previousSpeed = {0};
+        test.onEachTick(() -> {
+            double speed = coach.trafficSpeed();
+            test.assertTrue(Math.abs(speed - previousSpeed[0]) < 0.01, "The MP26E brakes progressively for a parked train");
+            previousSpeed[0] = speed;
+        });
         test.runAtTickTime(110, () -> {
             double gap = parked.getZ() - coach.getZ() - (parked.kind.length + coach.kind.length) / 2;
             test.assertTrue(coach.trolleyRunning() && coach.trafficSpeed() == 0 && gap >= 0.49 && gap < 1,
