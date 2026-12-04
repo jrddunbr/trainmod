@@ -352,7 +352,7 @@ final class ClientAdditionsSmokeTest {
                 }
             }
             case WAIT_FOR_MENU -> {
-                if (!(client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)) break;
+                if (!(client.gui.screen() instanceof TenderScreen)) break;
                 player.closeContainer();
                 boolean sneak = MODE.equals("existingTender");
                 client.options.keyShift.setDown(sneak);
@@ -483,8 +483,8 @@ final class ClientAdditionsSmokeTest {
         RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, root.offset(9, 0, 9)).cargo.setItem(0,
             new ItemStack(Items.GRAVEL, 64));
         RailwayGameTests.vehicle(level, TrainVehicle.Kind.ELECTRIC_SHUNTER, root.offset(12, 0, 9));
-        tender.supplies.setItem(0, new ItemStack(Items.COAL, 8));
-        tender.supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        tender.supplies.setItem(TenderStock.FIRST_FUEL_SLOT, new ItemStack(Items.COAL, 8));
+        tender.supplies.setItem(TenderStock.WATER_SLOT, new ItemStack(Items.WATER_BUCKET));
         for (int z = 2; z <= 8; z++) {
             level.setBlockAndUpdate(root.offset(2, -1, z), Blocks.SMOOTH_STONE.defaultBlockState());
         }

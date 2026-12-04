@@ -102,7 +102,7 @@ public final class TrainClient {
         return switch (component) {
             case FRONT_COUPLER, REAR_COUPLER -> 0xff56d5ff;
             case HANDBRAKE -> 0xffffb942;
-            case LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE, CRANE_LEVER -> 0xff68e580;
+            case LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, CAB_SEAT, TREECUTTERS_LANTERN, CRAFTING_TABLE, CRANE_LEVER -> 0xff68e580;
         };
     }
 
@@ -149,6 +149,8 @@ public final class TrainClient {
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
         event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
+        event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
+        event.register(Trainmod.MODEL_60_TENDER_MENU.get(), TenderScreen::new);
         event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
     }
 
@@ -682,9 +684,9 @@ public final class TrainClient {
                     pose.rotateDegrees(Axis.XP, state.wheelPhase);
                     pose.translate(0, -Model60.WHEEL_RADIUS, -z);
                 }
-                // The inventory parts are half size and face north in the model's coordinates.
+                // The inventory parts face north in the model's coordinates.
                 pose.rotateDegrees(Axis.YP, 180);
-                pose.scale(2, 2, 2);
+                pose.scale(Model60.RENDER_SCALE, Model60.RENDER_SCALE, Model60.RENDER_SCALE);
                 state.model60Parts.get(i).submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
                 pose.popPose();
             }

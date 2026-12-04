@@ -3,6 +3,10 @@ package org.ja4.trainmod;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.Direction;
@@ -22,7 +26,7 @@ final class FreightModelsTest {
             boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
-                case LOCOMOTIVE, TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
+                case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
                 case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR -> VehicleModels.Legend.IDENTITY;
             };
@@ -248,6 +252,42 @@ final class FreightModelsTest {
             assertEquals(wheels[0], VehicleModels.rearAxle(kind), 0.00001, kind.id());
             assertEquals(wheels[wheels.length - 1], VehicleModels.frontAxle(kind), 0.00001, kind.id());
         }
+    }
+
+    @Test
+    void model60WheelFacesAlignWithTheInsideEdgesOfTheRailHeads() throws IOException {
+        double railInnerEdge = CurveBanking.GAUGE / 2 - RailProfile.TOP_HALF_WIDTH;
+        for (int axle = 1; axle <= 3; axle++) {
+            String asset = "/assets/trainmod/models/item/model_60/axle_" + axle + ".json";
+            try (var reader = new InputStreamReader(getClass().getResourceAsStream(asset), StandardCharsets.UTF_8)) {
+                var elements = JsonParser.parseReader(reader).getAsJsonObject().getAsJsonArray("elements");
+                var closest = new double[]{Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+                for (var element : elements) {
+                    double x = (element.getAsJsonObject().getAsJsonArray("from").get(0).getAsDouble() - 8)
+                        * Model60.RENDER_SCALE / 16;
+                    int side = x < 0 ? 0 : 1;
+                    closest[side] = Math.min(closest[side], Math.abs(x));
+                }
+                assertEquals(railInnerEdge, closest[0], 0.001, asset);
+                assertEquals(railInnerEdge, closest[1], 0.001, asset);
+            }
+        }
+    }
+
+    @Test
+    void model60TenderWidensTheBodyAndKeepsTheStandardWheelGauge() {
+        var standard = TrainVehicle.Kind.TENDER;
+        var large = TrainVehicle.Kind.MODEL_60_TENDER;
+        assertEquals(Model60.WIDTH, large.width);
+        assertTrue(large.width > standard.width && large.length > standard.length && large.height > standard.height);
+        var wheels = VehicleModels.bodyBoxes(large).stream().filter(box -> box.y() == 0 && box.x() > 0).toList();
+        double railInnerEdge = CurveBanking.GAUGE / 2 - RailProfile.TOP_HALF_WIDTH;
+        assertEquals(4, wheels.size());
+        for (var wheel : wheels) {
+            assertEquals(railInnerEdge, wheel.x() / 16, 0.01);
+        }
+        double top = VehicleModels.bodyBoxes(large).stream().mapToDouble(box -> box.y() + box.height()).max().orElseThrow();
+        assertEquals(large.height, top / 16, 0.001);
     }
 
     @Test

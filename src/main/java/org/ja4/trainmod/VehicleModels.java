@@ -25,6 +25,8 @@ final class VehicleModels {
     private static final float TRUCK_CENTER = 9.5f;
     private static final float TRUCK_AXLE_OFFSET = 3;
     private static final float TRUCK_WHEEL_LENGTH = 5;
+    private static final float TENDER_BODY_BOTTOM = 6.8f;
+    private static final float TENDER_BODY_TOP = 16.8f;
     private static final float BATTERY_SHUNTER_AXLE = 9;
     private static final float BATTERY_SHUNTER_SEAT_Z = -6.25f;
     private static final float BATTERY_SHUNTER_SEAT_TOP = 10.25f;
@@ -269,7 +271,8 @@ final class VehicleModels {
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
                 || kind == TrainVehicle.Kind.OPEN_PASSENGER_CAR || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
-                && kind != TrainVehicle.Kind.BATTERY_SHUNTER);
+                && kind != TrainVehicle.Kind.BATTERY_SHUNTER,
+            kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
             case FLATCAR, LONG_FLATCAR -> model.flatDeck(FREIGHT_RED);
@@ -278,7 +281,7 @@ final class VehicleModels {
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
             case STEAM_LOCOMOTIVE -> model.steam();
-            case TENDER -> model.tender();
+            case TENDER, MODEL_60_TENDER -> model.tender(kind);
             case ELECTRIC_SHUNTER -> model.shunter();
             case BATTERY_SHUNTER -> model.batteryShunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
@@ -353,7 +356,7 @@ final class VehicleModels {
         return model.boxes;
     }
 
-    private void underframe(boolean lowDeck, boolean standardWheels) {
+    private void underframe(boolean lowDeck, boolean standardWheels, float wheelWidthScale) {
         box(STEEL, -14, 4, -18, 28, lowDeck ? 1.5f : 4, 36);
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, -20, 2 * COUPLER_HALF_WIDTH,
             COUPLER_HEIGHT, 20 - COUPLER_INNER_END);
@@ -365,8 +368,8 @@ final class VehicleModels {
             box(STEEL, -10, 2, center - 2.5f, 20, lowDeck ? 2 : 4, 5);
             for (int axle : new int[]{-1, 1}) {
                 float z = center + axle * TRUCK_AXLE_OFFSET - TRUCK_WHEEL_LENGTH / 2;
-                box(WHEEL, -12, 0, z, 4, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
-                box(WHEEL, 8, 0, z, 4, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
+                box(WHEEL, -12 * wheelWidthScale, 0, z, 4 * wheelWidthScale, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
+                box(WHEEL, 8 * wheelWidthScale, 0, z, 4 * wheelWidthScale, lowDeck ? 4 : 6, TRUCK_WHEEL_LENGTH);
             }
         }
     }
@@ -480,14 +483,27 @@ final class VehicleModels {
         return new Box(box.color(), box.x() + x, box.y() + y, box.z() + z, box.width(), box.height(), box.length(), box.panel());
     }
 
-    private void tender() {
-        var side = panel(Panel.TENDER_SIDE, 0x4a3d3b, -15.4f, 6.8f, -17.7f, 30.8f, 7.7f, 35.4f);
+    private static float tenderBodyY(TrainVehicle.Kind kind, float y) {
+        float extraHeight = 16 * (kind.height - TrainVehicle.Kind.TENDER.height);
+        return y + (y - TENDER_BODY_BOTTOM) * extraHeight / (TENDER_BODY_TOP - TENDER_BODY_BOTTOM);
+    }
+
+    private void tender(TrainVehicle.Kind kind) {
+        float deck = tenderBodyY(kind, 14.5f);
+        float bunker = tenderBodyY(kind, 16.2f);
+        boolean hasSeat = kind == TrainVehicle.Kind.TENDER;
+        float coalTop = tenderBodyY(kind, hasSeat ? 16.65f : TENDER_BODY_TOP);
+        var side = panel(Panel.TENDER_SIDE, 0x4a3d3b, -15.4f, TENDER_BODY_BOTTOM, -17.7f,
+            30.8f, deck - TENDER_BODY_BOTTOM, 35.4f);
         carLettering(side, side.z(), side.z() + side.length(), Legend.SIDE_NUMBER, true);
-        box(0x252428, -13, 14.5f, 2, 26, 1.7f, 14.4f);
-        panel(Panel.TENDER_COAL, 0x555354, -11, 16.2f, 3, 23, 0.45f, 11.1f);
-        box(STEEL, -5.6f, 14.5f, -8, 11.2f, 1.85f, 6);
-        box(0x552c2b, -5.6f, 16.35f, -8, 11.2f, 0.45f, 6);
-        box(WHEEL, 8, 14.5f, -14.4f, 4.5f, 0.85f, 4.5f);
+        box(0x252428, -13, deck, 2, 26, bunker - deck, 14.4f);
+        panel(Panel.TENDER_COAL, 0x555354, -11, bunker, 3, 23, coalTop - bunker, 11.1f);
+        if (hasSeat) {
+            float seat = tenderBodyY(kind, 16.35f);
+            box(STEEL, -5.6f, deck, -8, 11.2f, seat - deck, 6);
+            box(0x552c2b, -5.6f, seat, -8, 11.2f, tenderBodyY(kind, TENDER_BODY_TOP) - seat, 6);
+        }
+        box(WHEEL, 8, deck, -14.4f, 4.5f, tenderBodyY(kind, 15.35f) - deck, 4.5f);
     }
 
     private void shunter() {

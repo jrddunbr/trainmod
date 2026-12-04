@@ -45,7 +45,7 @@ final class VehicleLettering {
         this.font = font;
         surfaces = VehicleModels.letteringSurfaces(kind);
         color = switch (kind) {
-            case LOCOMOTIVE, STEAM_LOCOMOTIVE, MODEL_60, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TENDER -> 0xffcfb16d;
+            case LOCOMOTIVE, STEAM_LOCOMOTIVE, MODEL_60, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TENDER, MODEL_60_TENDER -> 0xffcfb16d;
             case BALLAST_CAR, TUNNEL_BORE, CATENARY_CAR -> 0xff000000;
             default -> 0xffffffff;
         };

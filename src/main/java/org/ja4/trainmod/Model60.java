@@ -4,10 +4,13 @@ import java.util.List;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
-/** Placement dimensions of the imported 060 model, in Blockbench pixels before scaling. */
+/** World dimensions and placement of the imported 0-6-0 model. */
 final class Model60 {
-    static final float SCALE = 0.55f;
-    static final float CENTER_Z = 5;
+    private static final float WHEEL_INNER_X = 5;
+    private static final float ITEM_SCALE = 0.275f;
+    private static final float SCALE = (float) ((CurveBanking.GAUGE / 2 - RailProfile.TOP_HALF_WIDTH) * 16 / WHEEL_INNER_X);
+    private static final float CENTER_Z = 5;
+    static final float RENDER_SCALE = SCALE / ITEM_SCALE;
     static final float LENGTH = 92 * SCALE / 16;
     static final float WIDTH = 27 * SCALE / 16;
     static final float HEIGHT = 42 * SCALE / 16;
@@ -15,7 +18,8 @@ final class Model60 {
     static final List<Float> AXLE_Z = List.of(11.5f, -0.5f, -12.5f);
     static final Vec3 STACK = new Vec3(0, 41 * SCALE / 16, longitudinal(-23.34f));
 
-    private static final VehicleModels.Box CAB = bounds(-13, 12, 25, 13, 42, 49);
+    static final VehicleModels.Box CAB = bounds(-13, 12, 25, 13, 42, 49);
+    static final Vec3 SEAT = new Vec3(0, 13 * SCALE / 16, longitudinal(40));
     private static final float DRAWBAR_Y = (VehicleModels.COUPLER_BOTTOM + VehicleModels.COUPLER_HEIGHT / 2) / SCALE;
     static final List<VehicleModels.Box> BODY = List.of(CAB,
         bounds(-13.36f, 37.79f, 24, 13.36f, 42, 50),

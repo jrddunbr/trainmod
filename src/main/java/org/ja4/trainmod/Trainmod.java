@@ -107,6 +107,10 @@ public final class Trainmod {
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BatteryShunterMenu>> BATTERY_SHUNTER_MENU =
         MENUS.register("battery_shunter", () -> new MenuType<>(BatteryShunterMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<TenderMenu>> TENDER_MENU = MENUS.register("tender",
+        () -> new MenuType<>((id, inventory) -> new TenderMenu(id, inventory, false), FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<TenderMenu>> MODEL_60_TENDER_MENU = MENUS.register("model_60_tender",
+        () -> new MenuType<>((id, inventory) -> new TenderMenu(id, inventory, true), FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<RosterMenu>> ROSTER_MENU =
         MENUS.register("roster", () -> new MenuType<>(RosterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<FuelGenerator> FUEL_GENERATOR = BLOCKS.registerBlock("fuel_generator", FuelGenerator::new,

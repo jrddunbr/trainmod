@@ -82,21 +82,26 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(diesel.getItem(0).is(Items.BUCKET) && !fuel.hasDiesel(diesel),
             "The engine returns one bucket and stops drawing power when it runs dry");
 
-        var supplies = new SimpleContainer(9);
-        supplies.setItem(0, new ItemStack(Items.COAL, 11));
-        supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
-        test.assertTrue(fuel.steam(0, supplies).power() == 0, "A closed throttle consumes no steam supplies");
+        var supplies = new SimpleContainer(TenderStock.slots(true));
+        var tender = new TenderStock(supplies, true);
+        int fuelSlot = supplies.getContainerSize() - 1;
+        supplies.setItem(fuelSlot, new ItemStack(Items.COAL, 11));
+        supplies.setItem(TenderStock.WATER_SLOT, new ItemStack(Items.WATER_BUCKET));
+        tender.fillFromBucket();
+        test.assertTrue(fuel.steam(0, tender).power() == 0, "A closed throttle consumes no steam supplies");
         for (int tick = 0; tick < 4000; tick++) {
-            var output = fuel.steam(1, supplies);
+            var output = fuel.steam(1, tender);
             test.assertTrue(output.power() == 1, "One water bucket lasts 4,000 powered ticks");
-            fuel.burnSteam(supplies, output);
+            fuel.burnSteam(tender, output);
             if (tick == 1998 || tick == 3998) fuel = reloadFuel(level, fuel);
         }
-        test.assertTrue(fuel.steam(1, supplies).power() == 0 && supplies.getItem(0).getCount() == 1
-            && supplies.getItem(1).is(Items.BUCKET), "Missing water halts traction without consuming any more coal");
-        supplies.removeItemNoUpdate(0);
-        supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
-        test.assertTrue(fuel.steam(-1, supplies).power() == 0, "Missing coal also stops steam traction");
+        test.assertTrue(fuel.steam(1, tender).power() == 0 && supplies.getItem(fuelSlot).getCount() == 1
+            && supplies.getItem(TenderStock.WATER_SLOT).is(Items.BUCKET),
+            "Missing water halts traction after drawing coal from the last fuel slot");
+        supplies.removeItemNoUpdate(fuelSlot);
+        supplies.setItem(TenderStock.WATER_SLOT, new ItemStack(Items.WATER_BUCKET));
+        tender.fillFromBucket();
+        test.assertTrue(fuel.steam(-1, tender).power() == 0, "Missing coal also stops steam traction");
         for (int tick = 0; tick < 220; tick++) fuel.charge();
         fuel = reloadFuel(level, fuel);
         for (int tick = 0; tick < 200; tick++) {
@@ -110,15 +115,15 @@ final class RailwayAdditionsGameTest {
         oldFuel.putInt("WaterTicks", 1);
         oldFuel.putInt("CoalTicks", 11);
         fuel.load(input(level, oldFuel));
-        supplies.setItem(1, ItemStack.EMPTY);
+        tender.drawWater(tender.water());
         for (int tick = 0; tick < 10; tick++) {
-            var steam = fuel.steam(1, supplies);
+            var steam = fuel.steam(1, tender);
             test.assertTrue(fuel.hasDiesel(diesel) && steam.power() == 1, "The last unit of existing fuel gains ten powered ticks");
             fuel.burnDiesel(diesel);
-            fuel.burnSteam(supplies, steam);
+            fuel.burnSteam(tender, steam);
             if (tick == 4) fuel = reloadFuel(level, fuel);
         }
-        test.assertTrue(!fuel.hasDiesel(diesel) && fuel.steam(1, supplies).power() == 0,
+        test.assertTrue(!fuel.hasDiesel(diesel) && fuel.steam(1, tender).power() == 0,
             "A partial reserve survives reload and runs out at the expected tick");
 
         var shunterFuel = new VehicleFuel(VehicleFuel.SHUNTER_BATTERY_CAPACITY, VehicleFuel.SHUNTER_FE_PER_TICK);
@@ -393,8 +398,72 @@ final class RailwayAdditionsGameTest {
         steamTenderControls(test, TrainVehicle.Kind.STEAM_LOCOMOTIVE, 242);
     }
 
-    static void model60TenderControls(GameTestHelper test) {
+    static void model60CabControls(GameTestHelper test) {
         steamTenderControls(test, TrainVehicle.Kind.MODEL_60, 285);
+    }
+
+    static void tenderReservoirs(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos track = isolatedTrack(test, 289).south(5);
+        RailwayGameTests.straight(level, track, 0);
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            for (boolean large : new boolean[]{false, true}) {
+                var kind = large ? TrainVehicle.Kind.MODEL_60_TENDER : TrainVehicle.Kind.TENDER;
+                var tender = RailwayGameTests.vehicle(level, kind, track);
+                try {
+                    var legacy = output(level);
+                    legacy.store("Rail", BlockPos.CODEC, track);
+                    var oldSupplies = legacy.list("Supplies", ItemStack.OPTIONAL_CODEC);
+                    oldSupplies.add(new ItemStack(Items.COAL, 11));
+                    oldSupplies.add(new ItemStack(Items.WATER_BUCKET));
+                    oldSupplies.add(new ItemStack(Items.BUCKET));
+                    tender.readAdditionalSaveData(input(level, legacy));
+
+                    player.setPos(tender.position().add(1, 0, 0));
+                    tender.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.35, 0.55, 0));
+                    var menu = (TenderMenu) player.containerMenu;
+                    int capacity = large ? 24 : 16;
+                    test.assertTrue(menu.capacity() == capacity && menu.supplySlots() == (large ? 5 : 4),
+                        "Each tender opens with the correct reservoir size and the correct number of fuel slots");
+                    test.assertTrue(menu.waterTenths() == 10 && menu.getSlot(0).getItem().is(Items.BUCKET)
+                        && menu.getSlot(0).getItem().getCount() == 2 && menu.getSlot(1).getItem().getCount() == 11,
+                        "Old water fills the reservoir and all buckets and coal are kept");
+                    menu.quickMoveStack(player, 0);
+
+                    int playerSlot = menu.supplySlots();
+                    for (int buckets = 2; buckets <= capacity; buckets++) {
+                        menu.getSlot(playerSlot).setByPlayer(new ItemStack(Items.WATER_BUCKET));
+                        test.assertTrue(!menu.quickMoveStack(player, playerSlot).isEmpty(), "Water shift-clicks into the bucket slot");
+                        tender.tick();
+                        test.assertTrue(menu.getSlot(0).getItem().is(Items.BUCKET) && menu.waterTenths() == 10 * buckets,
+                            "Filling returns an empty bucket and adds exactly one bucket to the tank");
+                        menu.quickMoveStack(player, 0);
+                    }
+
+                    int lastFuelSlot = menu.supplySlots() - 1;
+                    for (int slot = 1; slot < lastFuelSlot; slot++) menu.getSlot(slot).setByPlayer(new ItemStack(Items.COAL, 64));
+                    menu.getSlot(playerSlot).setByPlayer(new ItemStack(Items.COAL, 64));
+                    test.assertTrue(!menu.quickMoveStack(player, playerSlot).isEmpty() && menu.getSlot(lastFuelSlot).getItem().getCount() == 64,
+                        "Coal shift-clicks into the last fuel slot when the earlier ones are full");
+
+                    menu.getSlot(0).setByPlayer(new ItemStack(Items.WATER_BUCKET));
+                    tender.tick();
+                    test.assertTrue(menu.waterTenths() == 10 * capacity && menu.getSlot(0).getItem().is(Items.WATER_BUCKET),
+                        "A full reservoir leaves the next water bucket in its slot");
+                    tender.readAdditionalSaveData(vehicleData(level, tender));
+                    test.assertTrue(menu.waterTenths() == 10 * capacity && menu.getSlot(0).getItem().is(Items.WATER_BUCKET)
+                        && menu.getSlot(lastFuelSlot).getItem().getCount() == 64,
+                        "The full tank, pending bucket, and last fuel stack survive a save and reload");
+                } finally {
+                    player.closeContainer();
+                    tender.discard();
+                }
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
     }
 
     private static void steamTenderControls(GameTestHelper test, TrainVehicle.Kind kind, int testHeight) {
@@ -402,49 +471,72 @@ final class RailwayAdditionsGameTest {
         BlockPos start = isolatedTrack(test, testHeight);
         for (int z = 0; z <= 14; z++) RailwayGameTests.straight(level, start.south(z), 0);
         var engine = RailwayGameTests.vehicle(level, kind, start.south(8));
-        var tender = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TENDER, start.south(4));
+        boolean cabDriven = kind == TrainVehicle.Kind.MODEL_60;
+        var tenderKind = cabDriven ? TrainVehicle.Kind.MODEL_60_TENDER : TrainVehicle.Kind.TENDER;
+        var tender = RailwayGameTests.vehicle(level, tenderKind, start.south(4));
         var cursor = tender.cursor();
         tender.moveToRail(new RailNetwork.Position(cursor.rail(), cursor.distance(), -cursor.forward()));
         var driver = test.makeMockServerPlayerInLevel();
         var bystander = test.makeMockServerPlayerInLevel();
         couple(driver, engine, -1, tender, -1);
-        test.assertTrue(engine.coupledId(1) == tender.getId(), "The steam engine couples directly to the standard tender");
-        tender.supplies.setItem(0, new ItemStack(Items.COAL));
-        tender.supplies.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        test.assertTrue(engine.coupledId(1) == tender.getId(), "The steam engine couples directly to its tender");
+        tender.supplies.setItem(TenderStock.FIRST_FUEL_SLOT, new ItemStack(Items.COAL));
+        tender.supplies.setItem(TenderStock.WATER_SLOT, new ItemStack(Items.WATER_BUCKET));
+        tender.tick();
         engine.updateDataBeforeSync();
         tender.updateDataBeforeSync();
-        var steamGauges = List.of(new FuelGauges.Gauge(FuelGauges.Supply.WATER, 12),
+        var steamGauges = List.of(new FuelGauges.Gauge(FuelGauges.Supply.WATER, cabDriven ? 4 : 6),
             new FuelGauges.Gauge(FuelGauges.Supply.COAL, 1));
         test.assertTrue(engine.fuelGauges().equals(steamGauges) && tender.fuelGauges().equals(steamGauges),
-            "The steam locomotive and its driving tender publish the same water and coal gauges");
-        driver.setPos(tender.position().add(0, 1, 0));
-        driver.setShiftKeyDown(true);
-        tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, 1.05, 0.24));
-        test.assertTrue(tender.getControllingPassenger() == driver, "Sneak-using the reversed tender's top seat boards the driver");
+            "The steam locomotive and its tender publish the same water and coal gauges");
+
+        var stand = cabDriven ? engine : tender;
+        if (cabDriven) {
+            driver.setPos(tender.position().add(1, 0, 0));
+            tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, tenderKind.height, 0.3));
+            test.assertTrue(driver.getVehicle() == null && driver.containerMenu instanceof TenderMenu,
+                "The Model 60 tender's former seat opens the supplies menu");
+            driver.closeContainer();
+
+            driver.setPos(engine.position().add(1.3, 0, Model60.SEAT.z));
+            engine.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0.57, 1.25, Model60.SEAT.z));
+            Vec3 seat = engine.currentFrame(engine.position()).world(Model60.SEAT);
+            test.assertTrue(engine.getControllingPassenger() == driver && engine.getPassengerRidingPosition(driver).equals(seat),
+                "Right-clicking the Model 60 cab seats the driver inside it");
+        } else {
+            driver.setPos(tender.position().add(0, 1, 0));
+            driver.setShiftKeyDown(true);
+            tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, tenderKind.height, 0.24));
+            test.assertTrue(tender.getControllingPassenger() == driver, "Sneak-using the reversed 70P66 seat boards the driver");
+        }
 
         double original = engine.getZ();
+        int forward = cabDriven ? 1 : -1;
         byte[] input = {0};
         test.onEachTick(() -> {
-            if (input[0] == 0) tender.receiveControls(bystander, TrainControls.FORWARD);
-            else tender.receiveControls(driver, input[0]);
+            if (input[0] == 0) stand.receiveControls(bystander, TrainControls.FORWARD);
+            else stand.receiveControls(driver, input[0]);
         });
         test.startSequence()
             .thenExecuteAfter(8, () -> {
                 test.assertTrue(engine.getZ() == original, "A player outside the seat cannot move the locomotive");
                 input[0] = TrainControls.FORWARD;
             })
-            .thenWaitUntil(() -> test.assertTrue(engine.getZ() < original - 1,
-                "Forward input on a reversed tender moves in the tender's facing. Engine ticks " + engine.tickCount))
+            .thenWaitUntil(() -> test.assertTrue((engine.getZ() - original) * forward > 1,
+                "Forward input moves in the direction the driving vehicle faces"))
             .thenExecute(() -> {
-                test.assertTrue(tender.supplies.getItem(1).is(Items.BUCKET) && tender.supplies.getItem(0).isEmpty(),
-                    "Steam draws coal and water directly from the tender and leaves an empty bucket");
+                int water = vehicleData(level, tender).getIntOr("TenderWater", 0);
+                test.assertTrue(tender.supplies.getItem(TenderStock.WATER_SLOT).is(Items.BUCKET)
+                    && tender.supplies.getItem(TenderStock.FIRST_FUEL_SLOT).isEmpty()
+                    && water > 0 && water < VehicleFuel.STEAM_WATER_TICKS,
+                    "Steam consumes coal and water from the coupled tender after the bucket was emptied");
                 tender.updateDataBeforeSync();
                 test.assertTrue(tender.fuelGauges().equals(steamGauges),
-                    "The tender gauge still shows the active water and coal after they are loaded into the engine");
+                    "The tender gauge shows the water reserve and the coal burning in the engine");
                 input[0] = TrainControls.REVERSE;
             })
-            .thenWaitUntil(() -> test.assertTrue(engine.getZ() > original - 0.2,
-                "The same tender also drives in the opposite direction"))
+            .thenWaitUntil(() -> test.assertTrue((engine.getZ() - original) * forward < 0.2,
+                "The same controls also drive in the opposite direction"))
             .thenExecute(() -> {
                 driver.stopRiding();
                 engine.discard();
@@ -529,6 +621,44 @@ final class RailwayAdditionsGameTest {
         actor.stopRiding();
         tender.discard();
         engine.discard();
+        test.succeed();
+    }
+
+    static void pushedSteamTender(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = isolatedTrack(test, 287);
+        for (int z = 0; z <= 14; z++) RailwayGameTests.straight(level, start.south(z), 0);
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            for (var engineKind : List.of(TrainVehicle.Kind.STEAM_LOCOMOTIVE, TrainVehicle.Kind.MODEL_60,
+                TrainVehicle.Kind.LOCOMOTIVE)) {
+                var tenderKind = engineKind == TrainVehicle.Kind.MODEL_60
+                    ? TrainVehicle.Kind.MODEL_60_TENDER : TrainVehicle.Kind.TENDER;
+                var engine = RailwayGameTests.vehicle(level, engineKind, start.south(8));
+                var tender = RailwayGameTests.vehicle(level, tenderKind, start.south(4));
+                double contact = (tenderKind.length + engineKind.length) / 2.0;
+                try {
+                    tender.moveToRail(RailNetwork.advance(level, engine.cursor(), -contact - 0.005));
+                    Vec3 parked = engine.position();
+                    player.setPos(tender.position().add(0, 0, -tenderKind.length / 2.0 - 0.2));
+                    player.setKnownMovement(new Vec3(0, 0, 0.10));
+                    tender.tick();
+                    test.assertTrue((tender.coupledId(0) == engine.getId()) == engineKind.steam()
+                        && (engine.coupledId(1) == tender.getId()) == engineKind.steam(),
+                        "A walking push links both ends only against a steam locomotive: " + engineKind.id());
+                    test.assertTrue(engine.position().equals(parked), "The parked locomotive stays in place");
+                    if (engineKind.steam()) {
+                        test.assertTrue(Math.abs(engine.getZ() - tender.getZ() - contact) < 1e-6,
+                            "The tender comes to rest with its coupler at the locomotive's coupler");
+                    }
+                } finally {
+                    tender.discard();
+                    engine.discard();
+                }
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
         test.succeed();
     }
 

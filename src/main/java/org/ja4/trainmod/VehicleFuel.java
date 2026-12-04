@@ -41,23 +41,20 @@ final class VehicleFuel {
         this.batteryDraw = batteryDraw;
     }
 
-    SteamTraction.Output steam(double throttle, SimpleContainer supplies) {
+    SteamTraction.Output steam(double throttle, TenderStock tender) {
         return SteamTraction.TIMED.evaluate(new SteamTraction.Input(throttle),
-            coal > 0 || supplies.getItem(0).is(Items.COAL),
-            water > 0 || bucketSlot(supplies, 1, stack -> stack.is(Items.WATER_BUCKET)) >= 0);
+            coal > 0 || tender.hasCoal(), water > 0 || tender.water() > 0);
     }
 
-    void burnSteam(SimpleContainer supplies, SteamTraction.Output output) {
+    void burnSteam(TenderStock tender, SteamTraction.Output output) {
         if (output.coalTicks() > 0 && coal == 0) {
-            supplies.removeItem(0, 1);
+            tender.useCoal();
             coal = STEAM_COAL_TICKS;
         }
-        if (output.waterTicks() > 0 && water == 0) {
-            returnBucket(supplies, bucketSlot(supplies, 1, stack -> stack.is(Items.WATER_BUCKET)));
-            water = STEAM_WATER_TICKS;
-        }
         coal -= output.coalTicks();
-        water -= output.waterTicks();
+        int legacyWater = Math.min(water, output.waterTicks());
+        water -= legacyWater;
+        tender.drawWater(output.waterTicks() - legacyWater);
     }
 
     boolean hasDiesel(SimpleContainer supplies) {
@@ -85,15 +82,15 @@ final class VehicleFuel {
         return percent(diesel + buckets * DIESEL_TICKS, SUPPLY_SLOTS * DIESEL_TICKS);
     }
 
-    int waterPercent(@Nullable SimpleContainer tender) {
-        int buckets = tender == null ? 0 : countBuckets(tender, 1, stack -> stack.is(Items.WATER_BUCKET));
-        return percent(water + buckets * STEAM_WATER_TICKS, (SUPPLY_SLOTS - 1) * STEAM_WATER_TICKS);
+    int waterPercent(@Nullable TenderStock tender) {
+        int capacity = tender == null ? TenderStock.bucketCapacity(false) * STEAM_WATER_TICKS : tender.waterCapacity();
+        return percent(water + (tender == null ? 0 : tender.water()), capacity);
     }
 
-    int coalPercent(@Nullable SimpleContainer tender) {
-        ItemStack stack = tender == null ? ItemStack.EMPTY : tender.getItem(0);
-        int stock = stack.is(Items.COAL) ? stack.getCount() : 0;
-        return percent(coal + stock * STEAM_COAL_TICKS, Items.COAL.getDefaultMaxStackSize() * STEAM_COAL_TICKS);
+    int coalPercent(@Nullable TenderStock tender) {
+        int slots = tender == null ? TenderStock.slots(false) - TenderStock.FIRST_FUEL_SLOT : tender.fuelSlots();
+        int stock = tender == null ? 0 : tender.coalCount();
+        return percent(coal + stock * STEAM_COAL_TICKS, slots * Items.COAL.getDefaultMaxStackSize() * STEAM_COAL_TICKS);
     }
 
     static int percent(long amount, long capacity) {

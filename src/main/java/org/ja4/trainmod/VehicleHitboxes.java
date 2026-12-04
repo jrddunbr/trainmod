@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 final class VehicleHitboxes {
     enum Component {
-        FRONT_COUPLER, REAR_COUPLER, HANDBRAKE, LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, TREECUTTERS_LANTERN,
+        FRONT_COUPLER, REAR_COUPLER, HANDBRAKE, LEFT_DOOR, RIGHT_DOOR, TENDER_SEAT, CAB_SEAT, TREECUTTERS_LANTERN,
         CRAFTING_TABLE, CRANE_LEVER;
 
         int couplerEnd() { return this == FRONT_COUPLER ? 0 : this == REAR_COUPLER ? 1 : -1; }
@@ -65,6 +65,9 @@ final class VehicleHitboxes {
             if (!kind.powered) controls.add(new Target(Component.HANDBRAKE, handbrake(kind)));
             if (kind == TrainVehicle.Kind.TENDER) {
                 controls.add(new Target(Component.TENDER_SEAT, new AABB(-0.34, 0.81, -0.74, 0.34, 1.14, 0.26)));
+            }
+            if (kind == TrainVehicle.Kind.MODEL_60) {
+                controls.add(control(Component.CAB_SEAT, List.of(Model60.CAB)));
             }
             if (kind == TrainVehicle.Kind.BOXCAR) {
                 controls.add(door(kind, true));

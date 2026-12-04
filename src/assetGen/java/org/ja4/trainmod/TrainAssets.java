@@ -1125,6 +1125,7 @@ public final class TrainAssets {
         recipe("model_60", 1, List.of(" P ", "IBF", "MMM"),
             Map.of("P", "spruce_planks", "B", "iron_block", "F", "furnace", "I", "iron_ingot", "M", "minecart"));
         recipe("tender", 1, List.of("CWC", "IFI"), Map.of("C", "chest", "W", "cauldron", "I", "iron_ingot", "F", "trainmod:flatcar"));
+        recipe("model_60_tender", 1, List.of("ITI"), Map.of("I", "iron_ingot", "T", "trainmod:tender"));
         recipe("electric_shunter", 1, List.of(" C ", "IRI", "MMM"),
             Map.of("C", "copper_ingot", "I", "iron_ingot", "R", "redstone_block", "M", "minecart"));
         recipe("battery_shunter", 1, List.of(" P ", "CRC", "IMI"),

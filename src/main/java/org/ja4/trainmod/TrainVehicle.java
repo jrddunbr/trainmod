@@ -36,6 +36,7 @@ import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
@@ -71,7 +72,8 @@ final class TrainVehicle extends VehicleEntity {
         LONG_FLATCAR(0.5625f, 3.25f, 0.90f, false),
         OPEN_PASSENGER_CAR(2.45f, LONG_FLATCAR.length, LONG_FLATCAR.width, false),
         MODEL_60(Model60.HEIGHT, Model60.LENGTH, Model60.WIDTH, true),
-        BATTERY_SHUNTER(0.85f, 1.50f, 0.90f, true);
+        BATTERY_SHUNTER(0.85f, 1.50f, 0.90f, true),
+        MODEL_60_TENDER(1.40f, 3.25f, Model60.WIDTH, false);
 
         final float height;
         final float length;
@@ -88,6 +90,10 @@ final class TrainVehicle extends VehicleEntity {
         String id() { return name().toLowerCase(Locale.ROOT); }
 
         boolean steam() { return this == STEAM_LOCOMOTIVE || this == MODEL_60; }
+
+        boolean tenderDriven() { return this == STEAM_LOCOMOTIVE; }
+
+        boolean tender() { return this == TENDER || this == MODEL_60_TENDER; }
 
         float brakeWheelHeight() {
             return switch (this) {
@@ -302,6 +308,7 @@ final class TrainVehicle extends VehicleEntity {
     private byte controlKeys;
     private int lastControlTick = -100;
     private final VehicleFuel fuel;
+    private final @Nullable TenderStock tenderStock;
     private final TreecuttersCrew treecuttersCrew;
     private UUID controlRider;
     private UUID activeDriver;
@@ -319,10 +326,12 @@ final class TrainVehicle extends VehicleEntity {
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
         supplies = inventory(switch (kind) {
             case TUNNEL_BORE -> 9;
-            case TENDER, LOCOMOTIVE -> VehicleFuel.SUPPLY_SLOTS;
+            case TENDER, MODEL_60_TENDER -> TenderStock.slots(kind == Kind.MODEL_60_TENDER);
+            case LOCOMOTIVE -> VehicleFuel.SUPPLY_SLOTS;
             case BATTERY_SHUNTER -> 1;
             default -> 0;
         });
+        tenderStock = kind.tender() ? new TenderStock(supplies, kind == Kind.MODEL_60_TENDER) : null;
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
         catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
@@ -509,7 +518,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private boolean hasDriverSeat() {
-        return kind.powered && !kind.steam() || kind == Kind.TENDER;
+        return kind.powered && !kind.tenderDriven() || kind == Kind.TENDER;
     }
 
     @Override
@@ -545,15 +554,15 @@ final class TrainVehicle extends VehicleEntity {
         return switch (kind) {
             case LOCOMOTIVE -> fuel.dieselPercent(supplies);
             case STEAM_LOCOMOTIVE, MODEL_60 -> {
-                var tender = tender(level, true);
+                var tender = kind.tenderDriven() ? tender(level, true) : null;
                 if (tender == null) tender = tender(level, false);
-                var stock = tender == null ? null : tender.supplies;
+                var stock = tender == null ? null : tender.tenderStock;
                 yield FuelGauges.pair(fuel.waterPercent(stock), fuel.coalPercent(stock));
             }
-            case TENDER -> {
+            case TENDER, MODEL_60_TENDER -> {
                 var engine = directSteamEngine(level);
                 var steamFuel = engine == null ? fuel : engine.fuel;
-                yield FuelGauges.pair(steamFuel.waterPercent(supplies), steamFuel.coalPercent(supplies));
+                yield FuelGauges.pair(steamFuel.waterPercent(tenderStock), steamFuel.coalPercent(tenderStock));
             }
             case ELECTRIC_SHUNTER -> fuel.chargePercent();
             case BATTERY_SHUNTER -> {
@@ -596,7 +605,8 @@ final class TrainVehicle extends VehicleEntity {
             case LOCOMOTIVE, ELECTRIC_SHUNTER -> new Vec3(0, 0.55, 0);
             case BATTERY_SHUNTER -> currentFrame(position()).world(VehicleModels.batteryShunterSeat()).subtract(position());
             case TUNNEL_BORE -> facing().scale(VehicleModels.BORE_OPERATOR_Z).add(0, VehicleModels.BORE_OPERATOR_Y, 0);
-            case TENDER -> new Vec3(0, 1.0, 0).add(facing().scale(-0.24));
+            case MODEL_60 -> currentFrame(position()).world(Model60.SEAT).subtract(position());
+            case TENDER -> facing().scale(-0.24).add(0, 1.0, 0);
             case TREECUTTERS_PASSENGER_CAR -> new Vec3(0, 0.37, 0);
             case CATENARY_CAR -> facing().scale(kind.length * 0.34)
                 .add(SwitchLayout.lateral(facing()).scale(VehicleModels.cranePivot(kind).x))
@@ -607,7 +617,8 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
-        if (kind == Kind.OPEN_PASSENGER_CAR || kind == Kind.BATTERY_SHUNTER) {
+        if (kind == Kind.OPEN_PASSENGER_CAR || kind == Kind.BATTERY_SHUNTER
+            || kind == Kind.MODEL_60 || kind == Kind.MODEL_60_TENDER) {
             Vec3 forward = facing();
             Vec3 across = SwitchLayout.lateral(forward);
             double seatOffset = kind == Kind.OPEN_PASSENGER_CAR ? kind.length * VehicleModels.PASSENGER_SEAT_OFFSET : 0;
@@ -757,11 +768,17 @@ final class TrainVehicle extends VehicleEntity {
                 player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BallastRegulatorMenu(id, inv, cargo, this),
                     railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName)));
             }
-        } else if (kind == Kind.TENDER) {
-            openStockMenu(player);
+        } else if (tenderStock != null) {
+            openTenderMenu(player, tenderStock);
         } else if (kind == Kind.LOCOMOTIVE && secondary) {
             openStockMenu(player);
-        } else if (kind.steam()) {
+        } else if (kind == Kind.MODEL_60) {
+            if (control == VehicleHitboxes.Component.CAB_SEAT) {
+                if (boardDriver(player, secondary)) message(player, "drive_controls");
+            } else {
+                message(player, "model_60_board");
+            }
+        } else if (kind.tenderDriven()) {
             message(player, "tender_board");
         } else if (kind == Kind.TUNNEL_BORE && held.is(Items.CHEST)) {
             player.openMenu(cargoMenu(secondary ? overflow : cargo,
@@ -781,8 +798,13 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void boardTender(ServerLevel level, Player player, boolean sneaking) {
+        TrainVehicle engine = directSteamEngine(level);
+        if (engine != null && !engine.kind.tenderDriven()) {
+            message(player, "model_60_board");
+            return;
+        }
         message(player, !boardDriver(player, sneaking) ? "tender_seat_unavailable"
-            : directSteamEngine(level) == null ? "tender_not_coupled" : "drive_controls");
+            : engine == null ? "tender_not_coupled" : "drive_controls");
     }
 
     private boolean boardDriver(Player player, boolean sneaking) {
@@ -807,8 +829,19 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void openStockMenu(Player player) {
-        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new StockMenu(id, inv, supplies, kind),
-            inventoryTitle(Component.translatable("menu.trainmod." + kind.id()))));
+        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new StockMenu(id, inv, supplies),
+            inventoryTitle(Component.translatable("menu.trainmod.locomotive"))));
+    }
+
+    private void openTenderMenu(Player player, TenderStock stock) {
+        boolean large = kind == Kind.MODEL_60_TENDER;
+        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new TenderMenu(id, inv, supplies, large, new DataSlot() {
+            @Override
+            public int get() { return stock.waterTenths(); }
+
+            @Override
+            public void set(int value) {}
+        }), inventoryTitle(Component.translatable("menu.trainmod.tender"))));
     }
 
     private Component inventoryTitle(Component title) {
@@ -853,6 +886,8 @@ final class TrainVehicle extends VehicleEntity {
             setDamage(getDamage() - 1);
         }
         if (level() instanceof ServerLevel level) {
+            if (kind == Kind.MODEL_60_TENDER && isVehicle()) ejectPassengers();
+            if (tenderStock != null) tenderStock.fillFromBucket();
             keepDriverSeated();
             if ((tickCount & 7) == 0) {
                 for (int end = 0; end < links.length; end++) {
@@ -980,7 +1015,7 @@ final class TrainVehicle extends VehicleEntity {
         if (getControllingPassenger() != player) return;
         ServerLevel level = player.level();
         TrainVehicle engine = kind == Kind.TENDER ? directSteamEngine(level) : this;
-        if (engine == null || engine.kind.steam() && engine.tender(level, true) != this) return;
+        if (engine == null || engine.controlStand(level) != this) return;
         if ((keys & TrainControls.BELL) != 0
             && (!player.getUUID().equals(controlRider) || (controlKeys & TrainControls.BELL) == 0)) {
             engine.toggleTrainBell(level);
@@ -1015,9 +1050,13 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private Engineer engineer(ServerLevel level) {
-        TrainVehicle stand = kind.steam() ? tender(level, true) : this;
+        TrainVehicle stand = controlStand(level);
         return stand != null && stand.getControllingPassenger() instanceof ServerPlayer driver
             ? new Engineer(this, stand, driver) : null;
+    }
+
+    private TrainVehicle controlStand(ServerLevel level) {
+        return kind.tenderDriven() ? tender(level, true) : this;
     }
 
     private static Engineer selectEngineer(ServerLevel level, List<Member> train) {
@@ -1047,7 +1086,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private TrainVehicle tender(ServerLevel level, boolean riderRequired) {
         for (UUID id : links) {
-            if (id != null && level.getEntity(id) instanceof TrainVehicle tender && tender.kind == Kind.TENDER
+            if (id != null && level.getEntity(id) instanceof TrainVehicle tender && tender.kind.tender()
                 && (!riderRequired || tender.getControllingPassenger() instanceof ServerPlayer)
                 && tender.directSteamEngine(level) == this) return tender;
         }
@@ -1161,9 +1200,9 @@ final class TrainVehicle extends VehicleEntity {
     private Traction traction(ServerLevel level, TrainVehicle stand, double throttle, TransactionContext energy) {
         return switch (kind) {
             case STEAM_LOCOMOTIVE, MODEL_60 -> {
-                TrainVehicle tender = stand == null ? tender(level, false) : stand;
+                TrainVehicle tender = stand != null && stand.kind.tender() ? stand : tender(level, false);
                 if (tender == null) yield null;
-                var output = fuel.steam(throttle, tender.supplies);
+                var output = fuel.steam(throttle, tender.tenderStock);
                 yield output.power() == 0 ? null : new Traction(this, tender, output, false, output.power());
             }
             case LOCOMOTIVE -> fuel.hasDiesel(supplies) ? new Traction(this, null, null, false, throttle) : null;
@@ -1180,7 +1219,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private void consumeTraction(ServerLevel level, Traction draw) {
         switch (kind) {
-            case STEAM_LOCOMOTIVE, MODEL_60 -> fuel.burnSteam(draw.tender.supplies, draw.steam);
+            case STEAM_LOCOMOTIVE, MODEL_60 -> fuel.burnSteam(draw.tender.tenderStock, draw.steam);
             case LOCOMOTIVE -> {
                 fuel.burnDiesel(supplies);
                 if ((tickCount & 3) == 0) exhaust(level, net.minecraft.core.particles.ParticleTypes.SMOKE,
@@ -1495,9 +1534,8 @@ final class TrainVehicle extends VehicleEntity {
             var target = targets.get(i);
             Vec3 heading = current.tangent().scale(end == 0 ? 1 : -1);
             AABB nearby = AABB.ofSize(target.point(), 8, 2, 8);
-            for (var waiting : level.getEntitiesOfClass(TrainVehicle.class, nearby,
-                car -> (driven || !car.kind.powered) && !own.contains(car.getUUID()))) {
-                var candidate = impact(level, incoming, end, waiting, current, target, heading, consist.size());
+            for (var waiting : level.getEntitiesOfClass(TrainVehicle.class, nearby, car -> !own.contains(car.getUUID()))) {
+                var candidate = impact(level, incoming, end, waiting, current, target, heading, consist.size(), driven);
                 if (candidate != null && (impact == null || candidate.travel < impact.travel)) impact = candidate;
             }
         }
@@ -1527,7 +1565,10 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private Impact impact(ServerLevel level, TrainVehicle incoming, int end, TrainVehicle waiting, RailNetwork.Position from,
-                          RailNetwork.Position to, Vec3 heading, int incomingCount) {
+                          RailNetwork.Position to, Vec3 heading, int incomingCount, boolean driven) {
+        // A tender can be walked onto a steam engine at less than the usual impact speed.
+        boolean tenderApproach = !driven && incoming.kind.tender() && waiting.kind.steam();
+        if (!driven && waiting.kind.powered && !tenderApproach) return null;
         var fixed = waiting.cursor();
         if (fixed == null) return null;
         Vec3 separation = fixed.point().subtract(from.point());
@@ -1547,7 +1588,8 @@ final class TrainVehicle extends VehicleEntity {
         if (waitingConsist == null || waitingConsist.size() + incomingCount > MAX_CONSIST_VEHICLES) return null;
         double waitingSpeed = waitingConsist.stream().mapToDouble(member -> member.vehicle.speed * member.movement).sum();
         double closingSpeed = Math.abs(speed) + (waitingEnd == 0 ? waitingSpeed : -waitingSpeed);
-        return closingSpeed > ONE_MPH ? new Impact(incoming, end, waiting, waitingEnd, contact, waitingConsist, travel) : null;
+        return closingSpeed > (tenderApproach ? 0 : ONE_MPH)
+            ? new Impact(incoming, end, waiting, waitingEnd, contact, waitingConsist, travel) : null;
     }
 
     private void stop(ServerPlayer driver, String key) {
@@ -2032,7 +2074,13 @@ final class TrainVehicle extends VehicleEntity {
         rightDoorMotion = new PartMotion(doorOpen(false) ? 1 : 0);
         loadInventory(input, "Cargo", cargo);
         loadInventory(input, "Overflow", overflow);
-        loadInventory(input, "Supplies", supplies);
+        var savedWater = input.getInt("TenderWater");
+        if (tenderStock != null && savedWater.isEmpty()) {
+            tenderStock.loadLegacy(input.listOrEmpty("Supplies", ItemStack.OPTIONAL_CODEC));
+        } else {
+            loadInventory(input, "Supplies", supplies);
+            if (tenderStock != null) tenderStock.loadWater(savedWater.orElseThrow());
+        }
     }
 
     @Override
@@ -2055,6 +2103,7 @@ final class TrainVehicle extends VehicleEntity {
             output.putInt("BallastRemainder", ballastRemainder);
         }
         fuel.save(output);
+        if (tenderStock != null) output.putInt("TenderWater", tenderStock.water());
         output.putBoolean("Handbrake", handbrakeApplied());
         if (kind == Kind.BOXCAR) output.putInt("Doors", entityData.get(DOORS));
         saveInventory(output, "Cargo", cargo);
@@ -2086,11 +2135,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private static final class StockMenu extends ChestMenu {
-        private final Kind stockKind;
-
-        StockMenu(int id, Inventory player, SimpleContainer items, Kind kind) {
+        StockMenu(int id, Inventory player, SimpleContainer items) {
             super(MenuType.GENERIC_9x1, id, player, items, items.getContainerSize() / 9);
-            stockKind = kind;
         }
 
         @Override
@@ -2098,19 +2144,10 @@ final class TrainVehicle extends VehicleEntity {
             if (!(slot.container instanceof SimpleContainer)) return super.addSlot(slot);
             return super.addSlot(new Slot(slot.container, slot.getContainerSlot(), slot.x, slot.y) {
                 @Override
-                public boolean mayPlace(ItemStack stack) {
-                    return switch (stockKind) {
-                        case TENDER -> getContainerSlot() == 0 ? stack.is(Items.COAL) : stack.is(Items.WATER_BUCKET);
-                        case LOCOMOTIVE -> stack.is(VehicleFuel.DIESEL);
-                        default -> false;
-                    };
-                }
+                public boolean mayPlace(ItemStack stack) { return stack.is(VehicleFuel.DIESEL); }
 
                 @Override
-                public int getMaxStackSize(ItemStack stack) {
-                    return stockKind == Kind.LOCOMOTIVE || stockKind == Kind.TENDER && getContainerSlot() != 0
-                        ? 1 : super.getMaxStackSize(stack);
-                }
+                public int getMaxStackSize(ItemStack stack) { return 1; }
             });
         }
     }
