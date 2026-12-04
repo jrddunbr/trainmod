@@ -549,7 +549,7 @@ final class CatenaryPowerGameTest {
                 && circuit(level, near).available(level) == 0, "Legacy double-contact wire is physical and starts unpowered");
             feed.energy.set(20);
             test.assertTrue(circuit(level, near).available(level) == 20 && circuit(level, far) == null,
-                "A bank tapping one double-track contact wire leaves the other independent");
+                "A midspan bank leaves the second contact wire independent");
             test.assertTrue(draw(level, circuit(level, near)) && !draw(level, circuit(level, near))
                 && feed.energy.getAmountAsInt() == 0, "A depleted circuit cannot satisfy a second draw");
             var ninety = RailNetwork.physicalRailsAt(level, crossing);
@@ -566,7 +566,24 @@ final class CatenaryPowerGameTest {
                     && route.wire().stream().noneMatch(CatenaryPower.Range::powered)).count() == 1
                 && overlay.stream().anyMatch(route -> route.root().equals(unwired) && route.wire().isEmpty()),
                 "Expected powered, unpowered connected, and unwired overlay routes. Turnout: " + turnoutOverlay + ", crossing: " + crossingOverlay);
+            installBank(level, root.south(2).west(3), Direction.EAST).energy.set(40);
+        });
+        test.runAtTickTime(8, () -> {
+            var adjacentPos = root.south(2).west(3);
+            var adjacent = (TransformerBank.Bank) level.getBlockEntity(adjacentPos);
+            var jumper = adjacent.jumper();
+            test.assertTrue(jumper != null && Math.abs(jumper.near().x - jumper.far().x) == 3
+                && jumper.near().z == root.getZ() + 0.5 && jumper.far().z == jumper.near().z,
+                "A nearby bank supplies a jumper between both contacts at the double-track pole");
+            test.assertTrue(available(level, root.south(6)) == 40 && available(level, root.east(3).south(6)) == 40,
+                "Both tracks have power from the same charged bank");
+            test.assertTrue(draw(level, circuit(level, far)) && adjacent.energy.getAmountAsInt() == 20
+                && draw(level, circuit(level, near)) && adjacent.energy.getAmountAsInt() == 0,
+                "Draws from either contact wire debit the same bank once");
+            level.removeBlock(adjacentPos, false);
             feed.energy.set(40);
+            test.assertTrue(circuit(level, far) == null && !CatenaryPower.contacts(level, far, far.point()).isEmpty(),
+                "Removing the adjacent bank removes the jumper without breaking the far contact wire");
             BlockPos damage = root.south(8);
             level.setBlockAndUpdate(damage, level.getBlockState(damage).setValue(TrackBlock.CONDITION, TrackBlock.Condition.BROKEN));
             test.assertTrue(CatenaryPower.contacts(level, near, near.point()).isEmpty() && feed.energy.getAmountAsInt() == 40,

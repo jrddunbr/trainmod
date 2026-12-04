@@ -34,8 +34,14 @@ final class RailwayConsole {
         }
         private static int add(int action, int sequence) { return action < 0 ? -1 : action + sequence; }
     }
-    record Node(String label, int color, int action, int anchor, boolean signal, String interlocking, int x, int z, boolean local) {
-        Node withAction(int next) { return new Node(label, color, next, anchor, signal, interlocking, x, z, local); }
+    record Node(String label, int color, int action, int anchor, boolean signal, String interlocking, int x, int z, boolean local,
+                String name, UUID interlockingId, double travelX, double travelZ) {
+        Node(String label, int color, int action, int anchor, boolean signal, String interlocking, int x, int z, boolean local) {
+            this(label, color, action, anchor, signal, interlocking, x, z, local, "", null, 0, 0);
+        }
+        Node withAction(int next) {
+            return new Node(label, color, next, anchor, signal, interlocking, x, z, local, name, interlockingId, travelX, travelZ);
+        }
     }
     record Page(String title, String note, String field, List<Choice> choices, List<Node> nodes,
                 List<TrafficDiagram.Edge> edges, boolean refresh, Editor editor) {}
@@ -50,6 +56,7 @@ final class RailwayConsole {
 
     private static final Gson JSON = new Gson();
     private static final java.util.Map<UUID, Session> SESSIONS = new java.util.HashMap<>();
+    private record BoardActions(TrafficControl.Tower tower, boolean restore, List<TrafficControl.Device> controls) {}
 
     private static final class Session {
         final String token = UUID.randomUUID().toString();
@@ -58,6 +65,7 @@ final class RailwayConsole {
         List<Consumer<String>> actions = List.of();
         long nextRefresh;
         int sequence;
+        BoardActions boardActions;
 
         Session(BooleanSupplier valid, Supplier<Builder> page) {
             this.valid = valid;
@@ -71,6 +79,7 @@ final class RailwayConsole {
         String field;
         boolean refresh;
         Editor editor;
+        BoardActions boardActions;
         final List<Choice> choices = new ArrayList<>();
         final List<Node> nodes = new ArrayList<>();
         List<TrafficDiagram.Edge> edges = List.of();
@@ -90,7 +99,7 @@ final class RailwayConsole {
 
     static void register(RegisterPayloadHandlersEvent event) {
         event.registrar("1").playToClient(View.TYPE, StreamCodec.composite(ByteBufCodecs.stringUtf8(36), View::token,
-            ByteBufCodecs.stringUtf8(250000), View::data, View::new))
+            ByteBufCodecs.stringUtf8(400000), View::data, View::new))
             .playToServer(Click.TYPE, StreamCodec.composite(ByteBufCodecs.stringUtf8(36), Click::token,
                 ByteBufCodecs.VAR_INT, Click::action, ByteBufCodecs.stringUtf8(64), Click::text, Click::new),
                 (packet, context) -> {
@@ -114,20 +123,23 @@ final class RailwayConsole {
         int action = click.action - session.sequence;
         if (click.action >= 0 && action >= 0 && action < session.actions.size()) {
             session.actions.get(action).accept(click.text);
-            if (SESSIONS.get(player.getUUID()) == session && session.valid.getAsBoolean()) send(player, session);
-        } else if (click.action == -1 && player.level().getGameTime() >= session.nextRefresh) send(player, session);
+            if (SESSIONS.get(player.getUUID()) == session && session.valid.getAsBoolean()) send(player, session, false);
+        } else if (click.action == -1 && player.level().getGameTime() >= session.nextRefresh) send(player, session, true);
     }
 
     private static void open(ServerPlayer player, BooleanSupplier valid, Supplier<Builder> page) {
         if (player.connection == null || !valid.getAsBoolean()) return;
         var session = new Session(valid, page);
         SESSIONS.put(player.getUUID(), session);
-        send(player, session);
+        send(player, session, false);
     }
 
-    private static void send(ServerPlayer player, Session session) {
+    private static void send(ServerPlayer player, Session session, boolean polling) {
         var builder = session.page.get();
-        session.sequence += session.actions.size() + 1;
+        // Occupancy and aspects refresh independently of the buttons. Keep their IDs while the controls are the same.
+        if (!polling || builder.boardActions == null || !builder.boardActions.equals(session.boardActions))
+            session.sequence += session.actions.size() + 1;
+        session.boardActions = builder.boardActions;
         session.actions = List.copyOf(builder.actions);
         session.nextRefresh = player.level().getGameTime() + 20;
         var choices = builder.choices.stream().map(choice -> new Choice(choice.label, session.sequence + choice.action)).toList();
@@ -145,22 +157,24 @@ final class RailwayConsole {
 
     static void timetable(ServerPlayer player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        var original = stack.get(Trainmod.TIMETABLE_ROUTE.get());
-        var draft = new TimetableDraft(original == null || original.loop());
+        var original = Timetable.ensureNamed(player.level(), stack);
+        var draft = new TimetableDraft(original.name(), original.loop());
         var stops = draft.stops;
-        if (original != null && original.belongsTo(player.level())) stops.addAll(original.withReturn().stops());
+        if (original.belongsTo(player.level())) stops.addAll(original.withReturn().stops());
         var level = player.level();
         var routePage = new Pager();
         var stationPage = new Pager();
         open(player, () -> player.level() == level && player.getItemInHand(hand) == stack, () -> {
             var page = new Builder("Timetable");
+            page.field = draft.name;
             var stations = StationDestinations.get(level);
             var available = stations.all();
-            var route = new Timetable.Route(level.dimension().identifier(), List.copyOf(stops), draft.loop);
+            var route = new Timetable.Route(level.dimension().identifier(), stops, draft.loop, draft.name);
             page.note = route.closed() ? "Stops run from top to bottom." : "Add the starting station again as the final stop.";
-            int save = !(route.closed() || stops.isEmpty()) ? -1 : page.action(ignored -> {
-                if (stops.isEmpty()) stack.remove(Trainmod.TIMETABLE_ROUTE.get());
-                else stack.set(Trainmod.TIMETABLE_ROUTE.get(), route);
+            int save = !(route.closed() || stops.isEmpty()) ? -1 : page.action(text -> {
+                var saved = new Timetable.Route(level.dimension().identifier(), route.stops(), route.loop(), text).named();
+                draft.name = saved.name();
+                stack.set(Trainmod.TIMETABLE_ROUTE.get(), saved);
                 player.sendOverlayMessage(Component.literal("Timetable saved"));
             });
             routePage.clamp(stops.size());
@@ -184,15 +198,23 @@ final class RailwayConsole {
             page.editor = new Editor(rows, additions, save, routePage.label(stops.size()), stationPage.label(available.size()),
                 routePage.back(page), routePage.next(page, stops.size()), stationPage.back(page), stationPage.next(page, available.size()),
                 draft.loop, page.action(ignored -> draft.loop = !draft.loop));
+            page.actions.replaceAll(action -> text -> {
+                draft.name = Timetable.cleanName(text);
+                action.accept(text);
+            });
             return page;
         });
     }
 
     private static final class TimetableDraft {
         final List<UUID> stops = new ArrayList<>();
+        String name;
         boolean loop;
 
-        TimetableDraft(boolean loop) { this.loop = loop; }
+        TimetableDraft(String name, boolean loop) {
+            this.name = name;
+            this.loop = loop;
+        }
     }
 
     private static final class Pager {
@@ -231,7 +253,7 @@ final class RailwayConsole {
             player.sendOverlayMessage(Component.literal("Set up a timetable for this dimension first"));
             return;
         }
-        var route = saved.withReturn();
+        var route = Timetable.ensureNamed(level, stack).withReturn();
         var pager = new Pager();
         open(player, () -> player.level() == level && car.isAlive() && player.distanceToSqr(car) <= 64
             && player.getItemInHand(hand) == stack && !car.inAutomaticService(level), () -> {
@@ -254,16 +276,84 @@ final class RailwayConsole {
 
     static void destination(ServerPlayer player, TrainVehicle car) {
         var level = player.level();
-        open(player, () -> player.level() == level && player.distanceToSqr(car) <= 64
-            && !car.trolleyAutomatic() && car.isAlive(), () -> {
+        open(player, () -> canChooseDestination(player, car), () -> {
                 var page = new Builder("Cab destination");
                 page.note = car.trafficLabel(level);
+                page.choice("Track coordinates…", ignored -> trackDestination(player, car));
                 page.choice("Clear destination", ignored -> car.setDestination(null));
                 for (var station : StationDestinations.get(level).all()) {
                     page.choice(station.name(), ignored -> car.setDestination(station.id()));
                 }
                 return page;
             });
+    }
+
+    private static boolean canChooseDestination(ServerPlayer player, TrainVehicle car) {
+        return player.level() == car.level() && car.isAlive() && player.distanceToSqr(car) <= 64
+            && !car.inAutomaticService(player.level());
+    }
+
+    private static void trackDestination(ServerPlayer player, TrainVehicle car) {
+        var level = player.level();
+        open(player, () -> canChooseDestination(player, car), new Supplier<Builder>() {
+            private String coordinates = "";
+            private String note = "Enter the rail block’s X, Y, and Z coordinates.";
+            private BlockPos cell;
+            private List<RailRouting.Goal> tracks = List.of();
+
+            @Override
+            public Builder get() {
+                var page = new Builder("Track destination");
+                page.field = coordinates;
+                page.note = note;
+                page.choice("Find track", value -> {
+                    coordinates = value;
+                    cell = parseCoordinates(value);
+                    tracks = cell == null ? List.of() : RailRouting.TrackDestination.tracksAt(level, cell);
+                    if (tracks.size() == 1) {
+                        select(tracks.getFirst());
+                    } else if (cell == null) {
+                        note = "Enter three whole numbers for X, Y, and Z.";
+                    } else if (tracks.isEmpty()) {
+                        note = level.isLoaded(cell) ? "No usable rail at those coordinates." : "Those coordinates are outside loaded track.";
+                    } else {
+                        note = "Choose a route through " + cell.toShortString() + ".";
+                    }
+                });
+                for (var track : tracks) {
+                    var rail = RailRouting.physical(level, track.rail());
+                    if (rail == null) continue;
+                    var start = BlockPos.containing(rail.point(0.05));
+                    var end = BlockPos.containing(rail.point(rail.path().length - 0.05));
+                    page.choice("Route " + (rail.route() + 1) + "   " + start.toShortString() + "  ↔  " + end.toShortString(),
+                        ignored -> select(track));
+                }
+                page.choice("Back to cab destinations", ignored -> destination(player, car));
+                return page;
+            }
+
+            private void select(RailRouting.Goal track) {
+                var target = new RailRouting.TrackDestination(cell, track.rail().route());
+                var resolved = target.goal(level);
+                if (resolved == null || !resolved.rail().equals(track.rail())) {
+                    note = "Track changed. Search those coordinates again.";
+                    tracks = List.of();
+                    return;
+                }
+                car.setTrackDestination(target);
+                destination(player, car);
+            }
+        });
+    }
+
+    private static BlockPos parseCoordinates(String text) {
+        var parts = text.strip().split("[,\\s]+");
+        if (parts.length != 3) return null;
+        try {
+            return new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     static void pairing(ServerPlayer player, BlockPos pos, InteractionHand hand) {
@@ -281,7 +371,10 @@ final class RailwayConsole {
             var linked = device == null ? null : ctc.savedTower(device.tower());
             page.note = linked != null ? "Paired with " + linked.name() + (linked.removed() ? " (board removed)" : "")
                 : device != null ? "Tower missing" : "Unpaired";
-            if (device != null) page.choice("Unpair", ignored -> ctc.unpair(pos));
+            String name = ctc.equipmentName(pos);
+            if (!name.isEmpty()) page.note = name + " · " + page.note;
+            page.choice(signal ? "Name signal…" : "Name switch…", ignored -> equipmentName(player, pos, hand, valid, signal));
+            if (device != null) page.choice("Unpair", ignored -> ctc.unpair(level, pos));
             if (!signal) page.choice("Switch interlocking", ignored -> interlocking(player, pos));
             if (signal && bindings.isEmpty() || !signal && connection == null) {
                 page.note = "No compatible track at this mounting position";
@@ -307,6 +400,27 @@ final class RailwayConsole {
                     });
                 }
             });
+            return page;
+        });
+    }
+
+    private static void equipmentName(ServerPlayer player, BlockPos pos, InteractionHand hand, BooleanSupplier valid, boolean signal) {
+        var level = player.level();
+        var ctc = TrafficControl.get(level);
+        String[] note = {"Leave blank to use the CTC number."};
+        open(player, valid, () -> {
+            var page = new Builder(signal ? "Signal name" : "Switch name");
+            page.field = ctc.customEquipmentName(pos);
+            page.note = note[0];
+            page.choice("Save name", value -> {
+                if (ctc.renameEquipment(level, pos, value)) {
+                    pairing(player, pos, hand);
+                } else {
+                    note[0] = value.strip().length() > TrafficControl.MAX_EQUIPMENT_NAME ? "Use up to 48 characters."
+                        : signal ? "Another signal on this tower uses that name." : "Another switch on this tower uses that name.";
+                }
+            });
+            page.choice("Back to pairing", ignored -> pairing(player, pos, hand));
             return page;
         });
     }
@@ -337,7 +451,9 @@ final class RailwayConsole {
 
     private static void pair(ServerPlayer player, TrafficControl ctc, BlockPos pos, TrafficControl.Tower tower,
                              BlockPos rail, int route, int direction, double distance) {
-        if (ctc.tower(tower.id()) != null && ctc.pair(pos, tower, rail, route, direction, distance))
+        if (!ctc.equipmentNameAvailable(pos, tower.id(), direction != 0, ctc.customEquipmentName(pos))) {
+            player.sendOverlayMessage(Component.literal("That name is already in use on " + tower.name()));
+        } else if (ctc.pair(player.level(), pos, tower, rail, route, direction, distance))
             player.sendOverlayMessage(Component.literal("Paired with " + tower.name()));
         else player.sendOverlayMessage(Component.literal("That control point is already assigned"));
     }
@@ -358,9 +474,14 @@ final class RailwayConsole {
                     if (!ctc.rename(tower, value)) player.sendOverlayMessage(Component.literal("Choose a unique tower name of up to 48 characters"));
                 });
                 page.choice(tower.manual() ? "Switch to automatic" : "Switch to manual", ignored -> ctc.changeMode(tower));
-                if (ctc.devices(tower.id()).isEmpty() && !ctc.removedTowers().isEmpty())
-                    page.choice("Restore tower…", ignored -> restoreTower(player, pos));
+                boolean restore = ctc.devices(tower.id()).isEmpty() && !ctc.removedTowers().isEmpty();
+                if (restore) page.choice("Restore tower…", ignored -> restoreTower(player, pos));
+                page.boardActions = new BoardActions(tower, restore, tower.manual()
+                    ? snapshot.devices().stream().filter(view -> !view.local()).map(TrafficControl.DeviceView::device).toList()
+                    : List.of());
                 var signs = InterlockingSigns.get(level);
+                int switches = ctc.devices(tower.id()).stream().filter(device -> !device.signal())
+                    .mapToInt(TrafficControl.Device::number).max().orElse(0);
                 for (int i = 0; i < snapshot.devices().size(); i++) {
                     var view = snapshot.devices().get(i);
                     var device = view.device();
@@ -370,13 +491,20 @@ final class RailwayConsole {
                         if (device.signal()) ctc.manualSignal(level, current, device);
                         else ctc.manualPoint(level, current, device);
                     }) : -1;
-                    String name = device.signal() ? view.aspect().name().replace('_', ' ')
+                    String status = device.signal() ? view.aspect().name().replace('_', ' ')
                         : view.reversed() ? "Reverse" : "Normal";
-                    if (!view.status().isEmpty()) name += " | " + view.status();
-                    var membership = device.signal() || view.local() ? null : signs.membership(device.pos());
-                    page.nodes.add(new Node(name + "  " + device.pos().toShortString(),
+                    if (!view.status().isEmpty()) status += " | " + view.status();
+                    var membership = device.signal() ? null : signs.membership(device.pos());
+                    String equipment = ctc.equipmentName(device.pos());
+                    if (equipment.isEmpty()) equipment = TrafficControl.Device.assignedName(false, ++switches);
+                    String name = membership == null ? equipment : membership.name() + " " + equipment;
+                    var rail = device.signal() ? RailRouting.physical(level, device.key()) : null;
+                    var travel = rail == null ? net.minecraft.world.phys.Vec3.ZERO
+                        : rail.path().tangent(device.distance()).scale(device.direction());
+                    page.nodes.add(new Node(name + "  |  " + status,
                         device.signal() ? view.aspect().color : 0xe2cd9e, action, snapshot.anchors().get(i),
-                        device.signal(), membership == null ? "" : membership.name(), device.rail().getX(), device.rail().getZ(), view.local()));
+                        device.signal(), membership == null ? "" : membership.name(), device.rail().getX(), device.rail().getZ(),
+                        view.local(), equipment, membership == null ? null : membership.id(), travel.x, travel.z));
                 }
                 return page;
             });

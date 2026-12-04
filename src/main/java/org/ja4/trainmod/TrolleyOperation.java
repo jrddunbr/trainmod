@@ -33,17 +33,21 @@ final class TrolleyOperation {
     private final Set<Long> searchingChunks = new LinkedHashSet<>();
     private long nextSearch;
     private RailRouting.@Nullable Path path;
+    private RailRouting.@Nullable Goal reverseAt;
+    private Set<Long> returnChunks = Set.of();
+    private boolean changedEnds;
     private List<RailRouting.Goal> berths;
     private int travel = 1;
     private String status = "";
 
     void install(Timetable.Route route, int start) {
-        this.route = route.from(start);
+        this.route = route.named().from(start);
         next = 0;
         dwell = 0;
         departed = false;
         travel = 1;
         path = null;
+        resetReversal();
         berths = null;
         searchingChunks.clear();
     }
@@ -57,13 +61,14 @@ final class TrolleyOperation {
         departed = false;
         travel = 1;
         path = null;
+        resetReversal();
         berths = null;
         status = "Preparing to depart";
         nextSearch = 0;
         searchingChunks.clear();
         riders.clear();
         for (var car : trolley.loadedTrain(level)) for (var passenger : List.copyOf(car.getPassengers()))
-            if (passenger instanceof Player) passenger.stopRiding();
+            if (passenger instanceof Player player && !car.hasGoldenRide(player)) player.stopRiding();
         updateTickets(level, trolley, Set.of());
         return true;
     }
@@ -71,6 +76,8 @@ final class TrolleyOperation {
     boolean running() { return running; }
 
     boolean automatic() { return automatic; }
+
+    Timetable.@Nullable Route installedRoute() { return route == null || route.stops().isEmpty() ? null : route; }
 
     boolean reversing() { return travel < 0; }
 
@@ -84,6 +91,7 @@ final class TrolleyOperation {
         running = false;
         dwell = 0;
         path = null;
+        resetReversal();
         berths = null;
         searchingChunks.clear();
         unload(level, trolley, why);
@@ -92,7 +100,7 @@ final class TrolleyOperation {
 
     private void unload(ServerLevel level, TrainVehicle trolley, String why) {
         for (var car : trolley.loadedTrain(level)) for (var passenger : List.copyOf(car.getPassengers())) {
-            if (passenger instanceof Player player) {
+            if (passenger instanceof Player player && !car.hasGoldenRide(player)) {
                 player.sendOverlayMessage(Component.literal(why));
                 player.stopRiding();
             }
@@ -170,9 +178,21 @@ final class TrolleyOperation {
             }
         }
         var goals = berths == null ? List.of(new RailRouting.Goal(new RailRouting.Key(station.rail(), station.route()), station.distance(), 0)) : berths;
-        boolean canChangeDirection = path == null && !departed;
+        boolean canChangeDirection = path == null && !departed && reverseAt == null && !changedEnds;
         var cursor = travel > 0 ? front : rear;
-        if (trolley.trafficSpeed() == 0 && (atGoal(level, cursor, goals)
+        if (reverseAt != null && atGoal(level, cursor, List.of(reverseAt))) {
+            if (trolley.trafficSpeed() == 0 && rear != null) {
+                TrafficControl.get(level).cancelCabApproach(level, trolley);
+                travel = -travel;
+                reverseAt = null;
+                changedEnds = true;
+                path = null;
+                nextSearch = 0;
+                status = "Changing ends for " + station.name();
+            }
+            return 0;
+        }
+        if (reverseAt == null && trolley.trafficSpeed() == 0 && (atGoal(level, cursor, goals)
             || canChangeDirection && (atGoal(level, front, goals) || atGoal(level, rear, goals)))) {
             arrive(level, trolley, station);
             return 0;
@@ -182,26 +202,14 @@ final class TrolleyOperation {
         if (remaining == null || level.getGameTime() >= nextSearch) {
             if (remaining == null && level.getGameTime() < nextSearch) return 0;
             nextSearch = level.getGameTime() + 10;
-            RailRouting.Search result;
-            if (canChangeDirection) {
-                var forward = RailRouting.find(level, front, goals);
-                var reverse = rear == null ? null : RailRouting.find(level, rear, goals);
-                if (reverse != null && reverse.path() != null && (forward.path() == null
-                    || reverse.path().length() + 1e-5 < forward.path().length())) {
-                    result = reverse;
-                    travel = -1;
-                } else {
-                    result = forward;
-                    travel = 1;
-                }
-                if (result.path() == null && reverse != null) {
-                    var unloaded = new LinkedHashSet<>(forward.unloaded());
-                    unloaded.addAll(reverse.unloaded());
-                    result = new RailRouting.Search(null, unloaded);
-                }
-            } else {
-                if (cursor == null) return unavailable(level, trolley, "Waiting for the opposite Motor Coach cab");
-                result = RailRouting.find(level, cursor, goals);
+            if (!canChangeDirection && cursor == null) return unavailable(level, trolley, "Waiting for the opposite Motor Coach cab");
+            var routeGoals = reverseAt == null ? goals : List.of(reverseAt);
+            double reversalLength = rear != null && reverseAt == null && !changedEnds ? trainLength : 0;
+            var occupied = TrafficControl.get(level).occupiedRoutes(level, trolley);
+            var result = findRoute(level, front, rear, routeGoals, canChangeDirection, reversalLength, trolley.kind.length, occupied);
+            if (result.path() == null && !occupied.isEmpty()) {
+                // A train with no clear alternative can still approach its next signal and wait for traffic.
+                result = findRoute(level, front, rear, routeGoals, canChangeDirection, reversalLength, trolley.kind.length, List.of());
             }
             if (result.path() == null) {
                 if (!result.unloaded().isEmpty() && searchingChunks.size() < TrolleyTickets.MAX_CHUNKS) {
@@ -219,15 +227,69 @@ final class TrolleyOperation {
             path = result.path();
             remaining = path;
             searchingChunks.clear();
-            updateTickets(level, trolley, path.chunks());
-            TrafficControl.get(level).reserveAhead(level, trolley, path);
+            if (result.afterReversal() != null) {
+                var last = path.spans().getLast();
+                reverseAt = new RailRouting.Goal(last.key(), last.to(), last.direction());
+                returnChunks = result.afterReversal().chunks();
+            } else if (reverseAt == null) returnChunks = Set.of();
+            var chunks = path.chunks();
+            chunks.addAll(returnChunks);
+            updateTickets(level, trolley, chunks);
+            TrafficControl.get(level).reserveAhead(level, trolley, authority(level, trolley, path));
         }
         if (remaining.length() < 0.005) {
-            if (berths != null && trolley.trafficSpeed() == 0) arrive(level, trolley, station);
+            if (reverseAt == null && berths != null && trolley.trafficSpeed() == 0) arrive(level, trolley, station);
             return 0;
         }
-        status = "Heading to " + station.name();
-        return travel * Math.min(remaining.length(), signalLimit(level, trolley, remaining));
+        status = reverseAt == null ? "Heading to " + station.name() : "Pulling clear of the turnout to reverse for " + station.name();
+        return travel * Math.min(remaining.length(), signalLimit(level, trolley, authority(level, trolley, remaining)));
+    }
+
+    private RailRouting.Path authority(ServerLevel level, TrainVehicle trolley, RailRouting.Path leg) {
+        // The stopping point is at the cab center. The route also needs room for the nose beyond it.
+        return reverseAt == null ? leg : RailRouting.continueLined(level, leg, trolley.kind.length / 2 + 0.15);
+    }
+
+    private RailRouting.Search findRoute(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                                         List<RailRouting.Goal> goals, boolean eitherCab, double trainLength, double cabLength,
+                                         List<RailOccupancy.Range> occupied) {
+        var direct = findLeg(level, front, rear, goals, eitherCab, 0, cabLength, occupied);
+        if (direct.path() != null || trainLength == 0) return direct;
+        var reversal = findLeg(level, front, rear, goals, eitherCab, trainLength, cabLength, occupied);
+        return reversal.path() != null ? reversal : combineUnloaded(direct, reversal);
+    }
+
+    private RailRouting.Search findLeg(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                                       List<RailRouting.Goal> goals, boolean eitherCab, double trainLength, double cabLength,
+                                       List<RailOccupancy.Range> occupied) {
+        if (!eitherCab) return search(level, travel > 0 ? front : rear, goals, trainLength, cabLength, occupied);
+        var forward = search(level, front, goals, trainLength, cabLength, occupied);
+        if (rear == null) {
+            travel = 1;
+            return forward;
+        }
+        var reverse = search(level, rear, goals, trainLength, cabLength, occupied);
+        travel = reverse.length() + 1e-5 < forward.length() ? -1 : 1;
+        if (forward.path() == null && reverse.path() == null) return combineUnloaded(forward, reverse);
+        return travel > 0 ? forward : reverse;
+    }
+
+    private static RailRouting.Search search(ServerLevel level, RailNetwork.Position start, List<RailRouting.Goal> goals,
+                                             double trainLength, double cabLength, List<RailOccupancy.Range> occupied) {
+        return trainLength > 0 ? RailRouting.findWithReversal(level, start, goals, trainLength, cabLength, occupied)
+            : RailRouting.findForService(level, start, goals, occupied);
+    }
+
+    private static RailRouting.Search combineUnloaded(RailRouting.Search first, RailRouting.Search second) {
+        var unloaded = new LinkedHashSet<>(first.unloaded());
+        unloaded.addAll(second.unloaded());
+        return new RailRouting.Search(null, unloaded);
+    }
+
+    private void resetReversal() {
+        reverseAt = null;
+        returnChunks = Set.of();
+        changedEnds = false;
     }
 
     private static boolean atGoal(ServerLevel level, RailNetwork.@Nullable Position cursor, List<RailRouting.Goal> goals) {
@@ -250,6 +312,7 @@ final class TrolleyOperation {
         }
         departed = false;
         path = null;
+        resetReversal();
         berths = null;
         nextSearch = 0;
         dwell = DWELL;
@@ -283,15 +346,21 @@ final class TrolleyOperation {
         double distance = 0;
         double limit = remaining.length();
         var traffic = TrafficControl.get(level);
+        var work = TrackProtection.activeWork(level);
         for (var span : remaining.spans()) {
             if (distance > LOOK_AHEAD) break;
             var fresh = RailRouting.physical(level, span.key());
             if (fresh == null || fresh.blocks(span.from(), span.to())) return Math.max(0, distance - trolley.kind.length / 2);
+            if (TrackProtection.status(level, fresh, span.from(), span.to()) != TrackProtection.Status.OPEN
+                || TrackProtection.worksOn(level, span, work)) {
+                status = "Waiting for track to reopen";
+                return Math.max(0, distance - trolley.kind.length / 2);
+            }
             for (var encounter : traffic.encounters(level, span)) {
                 var signal = encounter.device();
                 double boundary = distance + Math.abs(encounter.distance() - span.from());
-                if (!traffic.authorize(level, trolley, signal, remaining)) {
-                    status = "Waiting at stop signal";
+                if (!traffic.authorize(level, trolley, signal, remaining, work)) {
+                    status = traffic.signalHold(level, trolley, signal);
                     return Math.min(limit, Math.max(0, boundary - trolley.kind.length / 2 - 0.15));
                 }
                 var aspect = traffic.aspect(signal.pos());
@@ -299,9 +368,13 @@ final class TrolleyOperation {
                     limit = Math.min(limit, 0.10);
                 }
             }
-            if (distance < 4 && !traffic.alignLocal(level, trolley, fresh)) {
-                status = "Waiting for turnout";
-                return Math.max(0, distance - trolley.kind.length / 2 - 0.15);
+            if (distance < 4) {
+                String obstruction = traffic.alignLocal(level, trolley,
+                    new RailRouting.Span(fresh, span.from(), span.to(), span.direction()), changedEnds);
+                if (!obstruction.isEmpty()) {
+                    status = obstruction;
+                    return Math.max(0, distance - trolley.kind.length / 2 - 0.15);
+                }
             }
             distance += span.length();
         }
@@ -339,6 +412,7 @@ final class TrolleyOperation {
     void load(ValueInput input) {
         var saved = input.read("Timetable", Timetable.Route.CODEC).orElse(null);
         if (saved == null || saved.stops().isEmpty()) return;
+        saved = saved.named();
         int first = Math.clamp(input.getIntOr("FirstStop", 0), 0, saved.stops().size() - 1);
         int savedNext = input.getIntOr("NextStop", first);
         running = input.getBooleanOr("ServiceRunning", false);
@@ -351,6 +425,8 @@ final class TrolleyOperation {
         status = input.getStringOr("ServiceStatus", "");
         departed = input.getBooleanOr("Departed", false);
         travel = input.getBooleanOr("Reversing", false) ? -1 : 1;
+        reverseAt = input.read("TimetableReverseAt", RailRouting.Goal.CODEC).orElse(null);
+        changedEnds = input.getBooleanOr("TimetableChangedEnds", false);
         riders.putAll(input.read("TicketedRiders", RIDERS).orElse(Map.of()));
     }
 
@@ -365,6 +441,8 @@ final class TrolleyOperation {
         output.putString("ServiceStatus", status);
         output.putBoolean("Departed", departed);
         output.putBoolean("Reversing", travel < 0);
+        if (reverseAt != null) output.store("TimetableReverseAt", RailRouting.Goal.CODEC, reverseAt);
+        if (changedEnds) output.putBoolean("TimetableChangedEnds", true);
         output.store("TicketedRiders", RIDERS, riders);
     }
 }

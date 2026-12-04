@@ -350,6 +350,7 @@ class TrackBlock extends Block {
                     return;
                 }
                 level.setBlock(pos, state.setValue(BlockStateProperties.POWERED, powered), Block.UPDATE_ALL);
+                dispatch.localPointChanged(pos, powered);
                 RailwayBlocks.Stand.routeChanged(level, pos);
             }
         }

@@ -5,7 +5,9 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -13,6 +15,101 @@ import net.minecraft.world.phys.Vec3;
 
 final class TrafficGameTest {
     private TrafficGameTest() {}
+
+    static void timetableCopy(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 22);
+        var motor = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(8));
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.OPEN_PASSENGER_CAR, root.south(5));
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            var blank = new ItemStack(Trainmod.TIMETABLE.get());
+            var component = Trainmod.TIMETABLE_ROUTE.get();
+            player.setItemInHand(InteractionHand.MAIN_HAND, blank);
+            motor.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            var generated = blank.get(component);
+            Trainmod.TIMETABLE.get().inventoryTick(blank, level, player, null);
+            test.assertTrue(generated != null && !generated.name().isBlank() && generated.stops().isEmpty()
+                && generated.equals(blank.get(component)), "A blank timetable gets a stable name and no stops from an unscheduled train");
+
+            var first = station(test, root.south(8), "Copy First");
+            var second = station(test, root.south(14), "Copy Second");
+            var third = station(test, root.south(19), "Copy Third");
+            var dimension = level.dimension().identifier();
+            motor.installService(new Timetable.Route(dimension, List.of(first, second, first, third, first), false, "Copy Local"), 1);
+            var expected = new Timetable.Route(dimension, List.of(second, first, third, first, second), false, "Copy Local");
+            motor.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            test.assertTrue(expected.equals(blank.get(component)), "Copy the name, starting stop, repeats, and Run once setting");
+
+            couple(player, motor, 1, coach, 0);
+            test.assertTrue(motor.trailingConsist(level).equals(List.of(coach)), "The trailing coach is part of the train");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            clickLever(motor, player);
+            var emptySavedRoute = new ItemStack(Trainmod.TIMETABLE.get());
+            emptySavedRoute.set(component, new Timetable.Route(dimension, List.of()));
+            player.setItemInHand(InteractionHand.OFF_HAND, emptySavedRoute);
+            coach.interact(player, InteractionHand.OFF_HAND, Vec3.ZERO);
+            test.assertTrue(expected.equals(emptySavedRoute.get(component)) && motor.trolleyRunning(),
+                "Copy from a coupled car during automatic service without disrupting the run");
+
+            var filled = new ItemStack(Trainmod.TIMETABLE.get());
+            var existing = new Timetable.Route(dimension, List.of(first, third, first), true, "Other service");
+            filled.set(component, existing);
+            player.setItemInHand(InteractionHand.MAIN_HAND, filled);
+            motor.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            test.assertTrue(existing.equals(filled.get(component)), "A filled timetable keeps its own route");
+        } finally {
+            motor.discard();
+            coach.discard();
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    static void goldenTicket(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 23);
+        var motor = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(8));
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.OPEN_PASSENGER_CAR, root.south(5));
+        var operator = test.makeMockServerPlayerInLevel();
+        couple(operator, motor, 1, coach, 0);
+        test.assertTrue(motor.trailingConsist(level).equals(List.of(coach)), "The passenger car is part of the automatic train");
+        UUID stop = station(test, root.south(18), "Golden Ticket Stop");
+        motor.installService(new Timetable.Route(level.dimension().identifier(), List.of(stop)), 0);
+        operator.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        clickLever(motor, operator);
+        test.assertTrue(motor.trolleyRunning(), "The train is in automatic service away from its stop");
+
+        var survival = test.makeMockPlayer(GameType.SURVIVAL);
+        survival.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Trainmod.GOLDEN_TICKET.get()));
+        coach.interact(survival, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        test.assertTrue(survival.getVehicle() == null, "Survival players cannot board with the Golden Ticket");
+
+        var player = test.makeMockPlayer(GameType.CREATIVE);
+        var ticket = new ItemStack(Trainmod.GOLDEN_TICKET.get());
+        player.setItemInHand(InteractionHand.MAIN_HAND, ticket);
+        coach.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        test.assertTrue(player.getVehicle() == coach && ticket.getCount() == 1,
+            "The Golden Ticket boards the automatic train between stops and stays reusable");
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        test.runAtTickTime(12, () -> {
+            try {
+                test.assertTrue(player.getVehicle() == coach, "The Creative rider stays seated after putting the ticket away");
+                clickLever(motor, operator);
+                clickLever(motor, operator);
+                test.assertTrue(motor.trolleyRunning() && player.getVehicle() == coach, "Stopping and restarting the service keeps the Golden Ticket rider");
+                player.stopRiding();
+                test.assertTrue(!coach.hasGoldenRide(player), "Dismounting ends the Golden Ticket ride");
+                test.succeed();
+            } finally {
+                motor.discard();
+                coach.discard();
+                level.getServer().getPlayerList().remove(operator);
+            }
+        });
+    }
 
     static void trolley(GameTestHelper test) {
         var level = test.getLevel();
@@ -28,6 +125,12 @@ final class TrafficGameTest {
         bank.energy.set(0);
 
         var trolley = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(3));
+        var whistle = root.south(5).east();
+        level.setBlockAndUpdate(whistle.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(whistle, Trainmod.WHISTLE_BOARD.get().defaultBlockState()
+            .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+        var observer = test.makeMockServerPlayerInLevel();
+        observer.setPos(Vec3.atBottomCenterOf(root.south(6).east(4)));
         var operator = test.makeMockPlayer(GameType.SURVIVAL);
         var passenger = test.makeMockPlayer(GameType.SURVIVAL);
         UUID first = station(test, root.south(3), "First");
@@ -45,6 +148,8 @@ final class TrafficGameTest {
             "A saved trolley restores its active timetable and final destination");
 
         test.runAtTickTime(12, () -> {
+            test.assertTrue(!trolley.timetableName().isBlank() && trolley.nextTimetableStop().map(component -> component.getString())
+                .orElse("").equals("Last"), "An older unnamed timetable gets a name and shows the upcoming stop during a dwell");
             test.assertTrue(trolley.getPassengers().stream().anyMatch(entity -> entity.entityTags().contains("trainmod_trolley_driver")
                 && entity.getBoundingBox().maxY < trolley.getY() + 37.0 / 16), "The villager fits below the coach roof");
             trolley.interact(passenger, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.73, -0.72));
@@ -59,10 +164,32 @@ final class TrafficGameTest {
                 "Automatic traction cannot leave the platform with no power");
             bank.energy.set(4000);
         });
+        var workSite = root.south(8);
+        test.runAtTickTime(320, () -> {
+            test.assertTrue(trolley.getZ() > root.getZ() + 3.5, "The coach has departed before the track work begins");
+            level.setBlockAndUpdate(workSite, level.getBlockState(workSite).setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED));
+            var goal = RailRouting.TrackDestination.tracksAt(level, workSite.south()).getFirst();
+            test.assertTrue(RailRouting.find(level, trolley.cursor(), List.of(goal)).path() != null,
+                "A coordinate destination across bare ties is available for manual driving");
+            test.assertTrue(RailRouting.findForService(level, trolley.cursor(), List.of(goal)).path() == null,
+                "An automatic route cannot cross the unballasted section");
+        });
+        test.runAtTickTime(350, () -> {
+            test.assertTrue(trolley.trolleyRunning() && trolley.trafficSpeed() == 0
+                && trolley.getZ() + VehicleModels.frontAxle(trolley.kind) <= workSite.getZ(),
+                "In-flight service waits with its leading axle short of the unballasted track");
+            level.setBlockAndUpdate(workSite, level.getBlockState(workSite).setValue(TrackBlock.CONDITION, TrackBlock.Condition.BALLASTED));
+        });
         test.runAtTickTime(410, () -> {
             test.assertTrue(trolley.trolleyRunning() && trolley.trolleyAutomatic() && passenger.getVehicle() == null
                     && Math.abs(trolley.getZ() - RailwayGameTests.at(level, root.south(12)).point().z) < 0.01,
                 "The trolley reaches a scheduled stop and unloads the ticketed rider. Position " + trolley.position());
+            observer.connection.getConnection().flushChannel();
+            var channel = (io.netty.channel.embedded.EmbeddedChannel) observer.connection.getConnection().channel();
+            channel.runPendingTasks();
+            long horns = channel.outboundMessages().stream().filter(packet -> packet instanceof ClientboundSoundPacket sound
+                && sound.getSound().value() == Trainmod.HORN.get()).count();
+            test.assertTrue(horns == 1, "The automatic MP26E sounds its horn once as it passes the W board");
         });
         test.runAtTickTime(740, () -> {
             test.assertTrue(!trolley.trolleyRunning() && Math.abs(trolley.getZ() - (root.getZ() + 12.5)) < 0.01,
@@ -70,7 +197,16 @@ final class TrafficGameTest {
             clickLever(trolley, operator);
             test.assertTrue(!trolley.trolleyAutomatic() && trolley.getPassengers().isEmpty(),
                 "Manual mode releases the automatic driver's seat");
+            observer.setPos(trolley.position());
+            observer.setShiftKeyDown(true);
+            var cab = trolley.currentFrame(trolley.position()).world(new Vec3(0.4, 0.73, 0.72));
+            trolley.interact(observer, InteractionHand.MAIN_HAND, cab.subtract(trolley.position()));
+            test.assertTrue(trolley.getControllingPassenger() == observer, "The engineer boards the front seat of the manual MP26E");
+            trolley.receiveControls(observer, TrainControls.HORN);
+            trolley.tick();
+            test.assertTrue(trolley.hornActive(), "The MP26E also has a cab-controlled horn");
             trolley.discard();
+            level.getServer().getPlayerList().remove(observer);
             test.succeed();
         });
     }
@@ -98,6 +234,8 @@ final class TrafficGameTest {
         back.moveToRail(new RailNetwork.Position(reverse.rail(), reverse.distance(), -reverse.forward()));
         couple(operator, front, 1, back, 1);
         test.assertTrue(front.trailingConsist(level).equals(List.of(back)), "Two outward-facing MP26E cabs can couple rear to rear");
+        double[] peakSpeed = {0};
+        test.onEachTick(() -> peakSpeed[0] = Math.max(peakSpeed[0], Math.abs(front.trafficSpeed())));
         UUID first = station(test, root.south(4), "Long platform");
         UUID last = station(test, root.south(20), "Short platform");
         var destinations = StationDestinations.get(level);
@@ -111,6 +249,8 @@ final class TrafficGameTest {
         front.installService(new Timetable.Route(level.dimension().identifier(), List.of(first, last, first)), 0);
         clickLever(front, operator);
         test.runAtTickTime(75, () -> {
+            test.assertTrue(!front.timetableName().isBlank() && front.timetableName().equals(back.timetableName())
+                && front.nextTimetableStop().equals(back.nextTimetableStop()), "Coupled cabs share the active timetable and next stop");
             test.assertTrue(Math.abs((front.getZ() + back.getZ()) / 2 - (root.getZ() + 7.5)) < 0.01,
                 "The whole train is centered on the long platform. Offsets " + (front.getZ() - root.getZ()) + ", " + (back.getZ() - root.getZ())
                     + ". Driver: " + front.trolleyDriverStatus() + ". Bank: " + bank.energy.getAmountAsInt());
@@ -130,6 +270,8 @@ final class TrafficGameTest {
                 "The paired MP26E returns to the starting platform");
         });
         test.runAtTickTime(1110, () -> {
+            test.assertTrue(Math.abs(peakSpeed[0] - P5a.TOP_SPEED * 2 / 3) < 1e-5,
+                "The automatic MP26E reaches two thirds of the P5a's top speed");
             test.assertTrue(front.trolleyRunning() && front.getZ() > root.getZ() + 10,
                 "The default timetable starts another circuit after one dwell at its origin");
             front.discard();
@@ -163,8 +305,8 @@ final class TrafficGameTest {
         var second = TrafficSignal.bindings(level, positionLight).getFirst();
         test.assertTrue(first.rail().equals(root.south(4)) && second.rail().equals(root.south(13)),
             "A right-hand signal and a hanging signal bind to their own running rails");
-        test.assertTrue(ctc.pair(searchlight, tower, first.rail(), first.route(), first.direction(), first.distance()), "Pair searchlight");
-        test.assertTrue(ctc.pair(positionLight, tower, second.rail(), second.route(), second.direction(), second.distance()), "Pair position light");
+        test.assertTrue(ctc.pair(level, searchlight, tower, first.rail(), first.route(), first.direction(), first.distance()), "Pair searchlight");
+        test.assertTrue(ctc.pair(level, positionLight, tower, second.rail(), second.route(), second.direction(), second.distance()), "Pair position light");
         test.assertTrue(ctc.rename(tower, "Tower " + root.toShortString()) && ctc.device(searchlight).tower().equals(tower.id()),
             "Renaming a tower preserves the signal pairing");
         var train = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(2));
@@ -220,7 +362,7 @@ final class TrafficGameTest {
             level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
             var binding = TrafficSignal.bindings(level, signal).getFirst();
-            ctc.pair(signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance());
+            ctc.pair(level, signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance());
         }
         var leading = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.south(2));
         var blocking = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BOXCAR, root.south(27));
@@ -239,6 +381,81 @@ final class TrafficGameTest {
             leading.discard();
             level.getServer().getPlayerList().remove(driver);
             test.succeed();
+        });
+    }
+
+    static void cabDestination(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(11, 10, 11));
+        CatenaryPowerGameTest.straightLine(level, root, -9, -1);
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, 5, 12);
+        for (int i = 0; i < 9; i++)
+            RailwayGameTests.piece(level, root.east(3 + i).south(5 + i), TrackGeometry.Kind.DIAGONAL, 14, true);
+        var board = root.east(6);
+        var stand = root.west();
+        var home = root.north(4).west();
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        level.setBlockAndUpdate(home.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(home, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        ctc.pair(level, stand, tower, root, 0, 0, 0);
+        var signal = TrafficSignal.bindings(level, home).getFirst();
+        ctc.pair(level, home, tower, signal.rail(), signal.route(), signal.direction(), signal.distance());
+
+        var start = RailwayGameTests.at(level, root.north(7));
+        var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.north(7));
+        engine.moveToRail(new RailNetwork.Position(start.rail(), start.distance(), -start.forward()));
+        engine.supplies.setItem(0, new net.minecraft.world.item.ItemStack(Trainmod.DIESEL_BUCKET.get()));
+        var driver = test.makeMockServerPlayerInLevel();
+        driver.setPos(engine.position());
+        test.assertTrue(driver.startRiding(engine), "The engineer boards the locomotive");
+        var target = new RailRouting.TrackDestination(root.east(7).south(9), 0);
+        var common = new RailNetwork.Position(RailNetwork.railAt(level, root), 0.15, 1);
+        test.assertTrue(RailRouting.find(level, common, List.of(target.goal(level))).path() != null,
+            "The destination is reachable from the common stem with the points still normal");
+        byte[] keys = {0};
+        test.onEachTick(() -> engine.receiveControls(driver, keys[0]));
+
+        test.runAtTickTime(5, () -> {
+            var lined = RailRouting.lined(level, start, 32);
+            test.assertTrue(ctc.reserveAhead(level, engine, lined).contains(ctc.device(home).id())
+                && !level.getBlockState(root).getValue(BlockStateProperties.POWERED),
+                "The locomotive starts with a reservation through the normal leg");
+            engine.setTrackDestination(target);
+        });
+        test.runAtTickTime(14, () -> {
+            test.assertTrue(level.getBlockState(root).getValue(BlockStateProperties.POWERED)
+                && ctc.aspect(home) == TrafficControl.Aspect.DIVERGING && engine.trafficSpeed() == 0,
+                "The parked cab replaces its normal route and requests the diverging signal in reverse");
+            keys[0] = TrainControls.REVERSE;
+        });
+        test.runAtTickTime(99, () -> {
+            test.assertTrue(engine.getX() > target.cell().getX() - 1 && engine.getZ() > target.cell().getZ() - 1,
+                "Manual reverse reaches the selected branch through the CTC-lined turnout");
+            keys[0] = 0;
+        });
+        test.runAtTickTime(110, () -> {
+            driver.stopRiding();
+            engine.discard();
+            ctc.unpair(level, home);
+            ctc.changeMode(tower);
+            ctc.manualPoint(level, ctc.tower(tower.id()), ctc.device(stand));
+            ctc.changeMode(ctc.tower(tower.id()));
+            test.assertTrue(!level.getBlockState(root).getValue(BlockStateProperties.POWERED), "Reset to the normal leg for an unsignalled approach");
+            var local = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.north(3));
+            driver.setPos(local.position());
+            test.assertTrue(driver.startRiding(local), "The engineer boards for the unsignalled approach");
+            local.setDestination(station(test, target.cell(), "Work lead"));
+            test.runAtTickTime(124, () -> {
+                test.assertTrue(level.getBlockState(root).getValue(BlockStateProperties.POWERED) && local.approachingRail(root),
+                    "A cab destination lines and holds a paired turnout before reaching any signal");
+                local.discard();
+                level.getServer().getPlayerList().remove(driver);
+                test.succeed();
+            });
         });
     }
 
@@ -269,8 +486,8 @@ final class TrafficGameTest {
             !Double.isNaN(TrafficControl.facingDistance(level, sharedSignal, rail, binding.direction()))),
             "A signal at the common approach governs both turnout routes");
         var entry = TrafficSignal.bindings(level, signalPos).getFirst();
-        ctc.pair(signalPos, tower, entry.rail(), entry.route(), entry.direction(), entry.distance());
-        ctc.pair(stand, tower, RailwayBlocks.Stand.connection(level, stand).position(), 0, 0, 0);
+        ctc.pair(level, signalPos, tower, entry.rail(), entry.route(), entry.direction(), entry.distance());
+        ctc.pair(level, stand, tower, RailwayBlocks.Stand.connection(level, stand).position(), 0, 0, 0);
         var signal = ctc.device(signalPos);
         var first = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north(6));
         var second = RailwayGameTests.vehicle(level, TrainVehicle.Kind.ELECTRIC_SHUNTER, root.north(10));
@@ -283,7 +500,16 @@ final class TrafficGameTest {
                 + ", entry=" + RailNetwork.railAt(level, root.north()) + ", exit=" + RailNetwork.railAt(level, root.south(5)) + ")");
         test.runAtTickTime(5, () -> {
             test.assertTrue(!ctc.authorize(level, first, signal, shortPath), "Short exit space cannot take the whole trolley");
-            test.assertTrue(ctc.authorize(level, first, signal, longPath), "Enough clear exit space allows the route");
+            var exit = root.south(6).west();
+            level.setBlockAndUpdate(exit.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(exit, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            var bindingAtExit = TrafficSignal.bindings(level, exit).getFirst();
+            ctc.pair(level, exit, tower, bindingAtExit.rail(), bindingAtExit.route(), bindingAtExit.direction(), bindingAtExit.distance());
+            var blocker = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, root.south(8));
+            test.assertTrue(!ctc.authorize(level, first, signal, longPath), "A red signal beyond the short exit holds the entry");
+            blocker.discard();
+            test.assertTrue(ctc.authorize(level, first, signal, longPath) && ctc.aspect(exit) != TrafficControl.Aspect.STOP,
+                "The entry can clear when the following signal reserves enough room for the trolley");
             test.assertTrue(!ctc.authorize(level, second, signal, competing), "A second train cannot take the reserved route");
             first.moveToRail(RailwayGameTests.at(level, root.south(5)));
             ctc.changeMode(ctc.tower(tower.id()));
@@ -327,6 +553,269 @@ final class TrafficGameTest {
         test.succeed();
     }
 
+    static void trolleyCabHandoff(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 2));
+        var turnout = root.south(18);
+        CatenaryPowerGameTest.straightLine(level, root, 0, 17);
+        RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, 23, 37);
+        var board = root.east(5);
+        var home = root.south(11).west();
+        var exit = root.south(31).west();
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        for (var pos : List.of(home, exit)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance());
+        }
+        var signal = ctc.device(home);
+        var operator = test.makeMockServerPlayerInLevel();
+        var front = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(9));
+        var back = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(6));
+        var reverse = back.cursor();
+        back.moveToRail(new RailNetwork.Position(reverse.rail(), reverse.distance(), -reverse.forward()));
+        couple(operator, front, 1, back, 1);
+        test.assertTrue(front.trailingConsist(level).equals(List.of(back)), "Both outward-facing cabs are on the same train");
+
+        var path = RailRouting.find(level, front.cursor(), new RailRouting.Key(root.south(35), 0), 0.5).path();
+        var switchSpan = path.spans().stream().filter(span -> span.rail().root().equals(turnout)).findFirst().orElseThrow();
+        var approaching = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(2));
+        var approach = RailRouting.find(level, approaching.cursor(), new RailRouting.Key(root.south(35), 0), 0.5).path();
+        test.assertTrue(ctc.authorize(level, back, signal, path), "The previously active cab can reserve the turnout");
+        reverse = RailNetwork.advance(level, RailwayGameTests.at(level, root.south(11)), 0.25);
+        front.moveToRail(RailNetwork.advance(level, reverse, front.kind.length));
+        back.moveToRail(new RailNetwork.Position(reverse.rail(), reverse.distance(), -reverse.forward()));
+        test.assertTrue(back.passedSignal(signal), "The reserved train has crossed the entry signal");
+        test.runAtTickTime(8, () -> {
+            test.assertTrue(ctc.aspect(home) == TrafficControl.Aspect.STOP, "The entry returns to stop after the train enters");
+            test.assertTrue(ctc.authorize(level, front, signal, path) && ctc.alignLocal(level, front, switchSpan).isEmpty(),
+                "A cab handoff keeps the entered authority and passes the already-lined turnout");
+            test.assertTrue(!ctc.authorize(level, approaching, signal, approach) && !ctc.alignLocal(level, approaching, switchSpan).isEmpty(),
+                "The same authority still holds a different train at the signal");
+            front.discard();
+            back.discard();
+            approaching.discard();
+            level.getServer().getPlayerList().remove(operator);
+            test.succeed();
+        });
+    }
+
+    static void trolleyTurnoutResume(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 10));
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.TURNOUT_45_COMPACT, 4, false);
+        for (int i = 1; i <= 12; i++) RailwayGameTests.straight(level, root.east(i), 4);
+        var rail = RailNetwork.railAt(level, root);
+        // The Forest Tower coach was saved just over the toe of the straight points, facing out of the turnout.
+        var stopped = new RailNetwork.Position(rail, 0.6681695159486, -1);
+        var destination = new RailRouting.Goal(new RailRouting.Key(root.east(10), 0), 0.5, 0);
+        var path = RailRouting.findForService(level, stopped, List.of(destination)).path();
+        test.assertTrue(path != null && path.spans().getFirst().rail().route() == rail.route(),
+            "The coach resumes on the straight rail under its wheels when both turnout routes leave through the same port");
+
+        var branch = RailRouting.physical(level, new RailRouting.Key(root, 1));
+        var facingPoints = new RailNetwork.Position(rail, 0.25, 1);
+        var branchGoal = new RailRouting.Goal(RailRouting.Key.of(branch), branch.path().length - 0.25, 1);
+        var branchPath = RailRouting.findForService(level, facingPoints, List.of(branchGoal)).path();
+        test.assertTrue(branchPath != null && branchPath.spans().getFirst().key().equals(branchGoal.rail()),
+            "The common approach still offers the diverging route to its own exit");
+
+        var towerPos = root.south(5);
+        level.setBlockAndUpdate(towerPos, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var stand = root.south();
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(towerPos);
+        test.assertTrue(ctc.pair(level, stand, tower, root, 0, 0, 0), "Pair the points to the tower");
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root);
+        coach.moveToRail(stopped);
+        test.assertTrue(ctc.alignLocal(level, coach, path.spans().getFirst()).isEmpty(), "The coach holds the straight alignment");
+
+        var station = UUID.randomUUID();
+        StationDestinations.get(level).update(level, root.east(10).south(2).above(), "Beyond the points", new Vec3(0, 0, -1), station);
+        var service = new TrolleyOperation();
+        service.install(new Timetable.Route(level.dimension().identifier(), List.of(station, UUID.randomUUID(), station)), 0);
+        test.assertTrue(service.start(level, coach), "Resume the timetable from the saved turnout position");
+        test.assertTrue(service.limit(level, coach, stopped, null, coach.kind.length) > 0
+            && !level.getBlockState(root).getValue(BlockStateProperties.POWERED),
+            "The automatic driver can continue beyond the points without asking for a throw");
+        service.stop(level, coach, "GameTest complete");
+        coach.discard();
+        test.succeed();
+    }
+
+    static void trolleyReverseRoute(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(9, 10, 12));
+        var kind = TrackGeometry.Kind.TURNOUT_PARALLEL;
+        RailwayGameTests.piece(level, root, kind, 0, true);
+        int end = kind.parallelRun();
+        CatenaryPowerGameTest.straightLine(level, root, -12, -1);
+        CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 12);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), end + 1, end + 12);
+
+        var ctc = TrafficControl.get(level);
+        var board = root.west(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var tower = ctc.towerAt(board);
+        var stand = root.west();
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        test.assertTrue(ctc.pair(level, stand, tower, root, 0, 0, 0), "Pair the turnout for both timetable directions");
+        var inbound = root.south(end + 5).east();
+        var arrivalExit = root.north(10).east();
+        var outbound = root.north(3).west();
+        var departureExit = root.east(2).south(end + 10);
+        for (var pos : List.of(inbound, arrivalExit, outbound, departureExit)) {
+            var face = pos.equals(inbound) || pos.equals(arrivalExit) ? Direction.SOUTH : Direction.NORTH;
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, face));
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                "Pair the signals on both sides of the turnout");
+        }
+
+        var approach = root.south(end + 8);
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, approach);
+        var cursor = coach.cursor();
+        var inboundPath = RailRouting.find(level, new RailNetwork.Position(cursor.rail(), cursor.distance(), -1),
+            new RailRouting.Key(root.north(11), 0), 0.5).path();
+        var returnStart = RailwayGameTests.at(level, root.north(5));
+        var outboundPath = RailRouting.find(level, returnStart, new RailRouting.Key(root.east(3).south(end + 11), 0), 0.5).path();
+        test.assertTrue(inboundPath != null && outboundPath != null, "The fixture connects the straight arrival and diverging return");
+        var home = ctc.device(inbound);
+        var departure = ctc.device(outbound);
+        test.assertTrue(ctc.authorize(level, coach, home, inboundPath), "The arrival reserves the straight route");
+        coach.moveToRail(new RailNetwork.Position(RailNetwork.railAt(level, inbound.west()), 0.25, -1));
+        test.runAtTickTime(8, () -> {
+            test.assertTrue(ctc.aspect(inbound) == TrafficControl.Aspect.STOP, "The coach has entered the arrival block");
+            var state = level.getBlockState(root);
+            var panel = ((TrackBlock.Turnout) state.getBlock()).panel(state);
+            var movingRail = new RailNetwork.Position(RailNetwork.railAt(level, root), panel.first().distance(0.5), 1);
+            coach.moveToRail(RailNetwork.advance(level, movingRail, -VehicleModels.frontAxle(coach.kind)));
+            test.assertTrue(!ctc.authorize(level, coach, departure, outboundPath)
+                && ctc.signalHold(level, coach, departure).contains("Turnout occupied"), "The return signal stays red while a wheel is on the points");
+
+            coach.moveToRail(returnStart);
+            test.assertTrue(ctc.authorize(level, coach, departure, outboundPath)
+                && level.getBlockState(root).getValue(BlockStateProperties.POWERED),
+                "The same train can line the crossover branch when its wheels have cleared the points");
+            var other = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, approach);
+            test.assertTrue(!ctc.authorize(level, other, home, inboundPath),
+                "The occupied arrival block remains reserved after the switch alignment changes");
+            coach.discard();
+            other.discard();
+            test.succeed();
+        });
+    }
+
+    static void trolleySwitchback(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 10));
+        var kind = TrackGeometry.Kind.TURNOUT_PARALLEL;
+        RailwayGameTests.piece(level, root, kind, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -9, -1);
+        CatenaryPowerGameTest.straightLine(level, root, 9, 20);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), 9, 19);
+        CatenaryPowerGameTest.gantry(level, root.north(8));
+        CatenaryPowerGameTest.gantry(level, root.north());
+        CatenaryPowerGameTest.gantry(level, root.south(4));
+        CatenaryPowerGameTest.gantry(level, root.south(16));
+        CatenaryPowerGameTest.gantry(level, root.east(3).south(10));
+        CatenaryPowerGameTest.gantry(level, root.east(3).south(16));
+        CatenaryPowerGameTest.installBank(level, root.north(5).west(3), Direction.EAST).energy.set(16000);
+        var stand = root.west();
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        var board = root.west(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var traffic = TrafficControl.get(level);
+        traffic.pair(level, stand, traffic.towerAt(board), root, 0, 0, 0);
+
+        var front = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(13));
+        var cursor = front.cursor();
+        front.moveToRail(new RailNetwork.Position(cursor.rail(), cursor.distance(), -1));
+        var back = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(16));
+        var operator = test.makeMockServerPlayerInLevel();
+        couple(operator, front, 1, back, 1);
+        test.assertTrue(front.trailingConsist(level).equals(List.of(back)), "Couple outward-facing cabs on the arrival leg");
+
+        var destination = root.east(3).south(14);
+        var goal = new RailRouting.Goal(new RailRouting.Key(destination, 0), 0.5, 0);
+        test.assertTrue(RailRouting.findForService(level, front.cursor(), List.of(goal)).path() == null
+            && RailRouting.findForService(level, back.cursor(), List.of(goal)).path() == null, "Neither initial cab has a direct route");
+        var plan = RailRouting.findWithReversal(level, front.cursor(), List.of(goal), 2 * front.kind.length, front.kind.length);
+        test.assertTrue(plan.path() != null && plan.afterReversal() != null,
+            "The route clears the common lead before returning through the diverging points");
+        test.assertTrue(RailRouting.findWithReversal(level, front.cursor(), List.of(goal), 4 * front.kind.length, front.kind.length).path() == null,
+            "The same lead cannot reverse a train that would foul the points");
+
+        operator.setItemInHand(InteractionHand.MAIN_HAND, net.minecraft.world.item.ItemStack.EMPTY);
+        var station = station(test, destination, "Branch station");
+        front.installService(new Timetable.Route(level.dimension().identifier(), List.of(station, UUID.randomUUID(), station)), 0);
+        clickLever(front, operator);
+        boolean[] changed = {false};
+        test.onEachTick(() -> {
+            if (changed[0] || back.getPassengers().stream().noneMatch(entity -> entity.entityTags().contains("trainmod_trolley_driver"))) return;
+            test.assertTrue(front.trafficSpeed() == 0 && back.getZ() + back.kind.length / 2 < root.getZ(),
+                "The driver changes ends only after stopping with the whole train clear of the turnout");
+            changed[0] = true;
+        });
+        test.runAtTickTime(225, () -> {
+            test.assertTrue(changed[0] && Math.abs(back.getZ() - (destination.getZ() + 0.5)) < 0.01
+                && Math.abs(back.getX() - (destination.getX() + 0.5)) < 0.01,
+                "The same timetable reaches its station after the reversal. " + front.trolleyDriverStatus() + " at " + back.position());
+            front.discard();
+            back.discard();
+            level.getServer().getPlayerList().remove(operator);
+            test.succeed();
+        });
+    }
+
+    static void trolleyStoppedTrainClearance(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 42);
+        CatenaryPowerGameTest.gantry(level, root);
+        CatenaryPowerGameTest.gantry(level, root.south(14));
+        CatenaryPowerGameTest.gantry(level, root.south(26));
+        CatenaryPowerGameTest.installBank(level, root.south(4).west(3), Direction.EAST).energy.set(8000);
+        var board = root.east(4);
+        var signal = root.south(5).west();
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var binding = TrafficSignal.bindings(level, signal).getFirst();
+        ctc.pair(level, signal, ctc.towerAt(board), binding.rail(), binding.route(), binding.direction(), binding.distance());
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(2));
+        var parked = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(13));
+        var stop = root.south(20);
+        var path = RailRouting.find(level, coach.cursor(), new RailRouting.Key(stop, 0), 0.5).path();
+        test.assertTrue(path != null && !ctc.authorize(level, coach, ctc.device(signal), path)
+            && ctc.signalHold(level, coach, ctc.device(signal)).contains("Track occupied"),
+            "The last signal holds a train when the known station lead ahead is occupied");
+
+        level.removeBlock(signal, false);
+        var terminal = station(test, stop, "Busy terminal");
+        coach.installService(new Timetable.Route(level.dimension().identifier(), List.of(terminal, UUID.randomUUID(), terminal)), 0);
+        clickLever(coach, test.makeMockPlayer(GameType.SURVIVAL));
+        test.runAtTickTime(110, () -> {
+            double gap = parked.getZ() - coach.getZ() - (parked.kind.length + coach.kind.length) / 2;
+            test.assertTrue(coach.trolleyRunning() && coach.trafficSpeed() == 0 && gap >= 0.49 && gap < 1,
+                "The automatic coach stops with clearance from the parked train even on unsignalled track. Gap " + gap);
+            coach.discard();
+            parked.discard();
+            test.succeed();
+        });
+    }
+
     static void unavailableStation(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(10, 10, 4));
@@ -343,6 +832,87 @@ final class TrafficGameTest {
                 "An unreachable destination ends the service at its last station");
             trolley.discard();
             test.succeed();
+        });
+    }
+
+    static void trolleyPassingTrack(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 105, 9));
+        var forced = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
+        for (int offset = -120; offset <= 48; offset++) {
+            var chunk = net.minecraft.world.level.ChunkPos.containing(root.south(offset));
+            if (level.setChunkForced(chunk.x(), chunk.z(), true)) forced.add(chunk);
+        }
+        var turnout = root.south(35);
+        var kind = TrackGeometry.Kind.TURNOUT_PARALLEL;
+        RailwayGameTests.piece(level, root, kind, 0, false);
+        RailwayGameTests.piece(level, turnout, kind, 8, true);
+        CatenaryPowerGameTest.straightLine(level, root, -120, -1);
+        CatenaryPowerGameTest.straightLine(level, root, 9, 26);
+        CatenaryPowerGameTest.straightLine(level, root.west(3), 9, 26);
+        CatenaryPowerGameTest.straightLine(level, root, 36, 46);
+        var ctc = TrafficControl.get(level);
+        var board = turnout.east(4);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var tower = ctc.towerAt(board);
+        for (var point : List.of(root, turnout)) {
+            var stand = point.east();
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+            test.assertTrue(ctc.pair(level, stand, tower, point, 0, 0, 0), "The tower controls the two ends of the passing track");
+        }
+        var departure = root.south(39).east();
+        var opposing = root.south(14).west();
+        for (var pos : List.of(departure, root.south(18).east(), root.west(4).south(18), root.north(11).east(),
+            opposing, root.south(24).west())) {
+            int travel = pos.equals(opposing) || pos.equals(root.south(24).west()) ? 1 : -1;
+            var rail = pos.getX() > root.getX() ? pos.west() : pos.east();
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, travel > 0 ? Direction.NORTH : Direction.SOUTH));
+            test.assertTrue(ctc.pair(level, pos, tower, rail, 0, travel, 0.5), "Pair each signal to the running rail");
+        }
+        var destination = root.north(113);
+        var station = station(test, destination, "Past the passing track");
+        var parkedFartherAhead = RailwayGameTests.vehicle(level, TrainVehicle.Kind.OPEN_PASSENGER_CAR, root.north(83));
+        var frank = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(12));
+        var walter = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(43));
+        var start = walter.cursor();
+        walter.moveToRail(new RailNetwork.Position(start.rail(), start.distance(), -1));
+        test.runAtTickTime(8, () -> {
+            var frankPath = RailRouting.find(level, frank.cursor(), new RailRouting.Key(root.south(24), 0), 0.5).path();
+            test.assertTrue(frankPath != null && ctc.authorize(level, frank, ctc.device(opposing), frankPath),
+                "The stopped opposing train holds its main-track block");
+            var signal = ctc.device(opposing);
+            frank.moveToRail(RailwayGameTests.at(level, signal.rail()));
+            test.assertTrue(frank.passedSignal(signal) && ctc.authorize(level, frank, signal, frankPath),
+                "Frank has entered his block");
+            frank.moveToRail(RailwayGameTests.at(level, root.south(21)));
+            var goal = new RailRouting.Goal(new RailRouting.Key(destination, 0), 0.5, 0);
+            var direct = RailRouting.findForService(level, walter.cursor(), List.of(goal)).path();
+            test.assertTrue(direct != null && direct.spans().stream().anyMatch(span -> span.rail().root().equals(turnout) && span.rail().route() == 0),
+                "The shortest route runs toward Frank on the main track");
+            var preferred = RailRouting.findForService(level, walter.cursor(), List.of(goal), ctc.occupiedRoutes(level, walter)).path();
+            test.assertTrue(preferred != null
+                && preferred.spans().stream().anyMatch(span -> span.rail().root().equals(turnout) && span.rail().route() == 1),
+                "The preferred route takes the alternate track around Frank");
+            walter.installService(new Timetable.Route(level.dimension().identifier(), List.of(station)), 0);
+            clickLever(walter, test.makeMockPlayer(GameType.SURVIVAL));
+        });
+        test.runAtTickTime(20, () -> {
+            try {
+                walter.tick();
+                test.assertTrue(ctc.aspect(departure) == TrafficControl.Aspect.DIVERGING
+                    && level.getBlockState(turnout).getValue(BlockStateProperties.POWERED),
+                    "Walter gets the passing track with another car farther along the route. "
+                        + ctc.signalHold(level, walter, ctc.device(departure)) + ". Driver: " + walter.trolleyDriverStatus());
+                test.succeed();
+            } finally {
+                frank.discard();
+                walter.discard();
+                parkedFartherAhead.discard();
+                forced.forEach(chunk -> level.setChunkForced(chunk.x(), chunk.z(), false));
+            }
         });
     }
 
@@ -387,6 +957,260 @@ final class TrafficGameTest {
         test.succeed();
     }
 
+    static void crossoverSignals(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(9, 10, 3));
+        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        RailwayGameTests.piece(level, root, kind, 0, true);
+        int end = kind.scissorsRun();
+        CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 6);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), end + 1, end + 6);
+        var towerPos = root.west(4);
+        level.setBlockAndUpdate(towerPos, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(towerPos);
+        var player = test.makeMockServerPlayerInLevel();
+        player.setYRot(0);
+        var crossoverExit = root.east(4).south(end).above(4);
+        var oppositeOffset = root.east(2).south(end + 2).above(4);
+        var groundMast = root.west().south(end + 2);
+        for (var pos : List.of(crossoverExit, oppositeOffset, groundMast)) {
+            var mount = pos.equals(groundMast) ? Direction.UP : Direction.DOWN;
+            var support = pos.relative(mount.getOpposite());
+            level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+            player.setItemInHand(InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(Trainmod.SEARCHLIGHT.get()));
+            var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(support).add(0, mount.getStepY() * 0.5, 0),
+                mount, support, false);
+            player.getMainHandItem().useOn(new net.minecraft.world.item.context.UseOnContext(player, InteractionHand.MAIN_HAND, hit));
+            test.assertTrue(level.getBlockState(pos).is(Trainmod.SEARCHLIGHT)
+                && level.getBlockState(pos).getValue(BlockStateProperties.HANGING) == (mount == Direction.DOWN),
+                "Place the signal from its item on the crossover exit or approach");
+
+            var expectedRail = pos.equals(crossoverExit) ? root
+                : root.east(pos.equals(groundMast) ? 0 : 3).south(end + 2);
+            var bindings = TrafficSignal.bindings(level, pos);
+            test.assertTrue(bindings.size() == 1 && bindings.getFirst().rail().equals(expectedRail),
+                "The signal binds to its running rail beyond the points, including from either ceiling offset");
+            var binding = bindings.getFirst();
+            test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                "Pair the exit signal to the tower");
+        }
+
+        var straight = RailRouting.physical(level, new RailRouting.Key(root, 1));
+        var crossover = RailRouting.physical(level, new RailRouting.Key(root, 2));
+        for (var rail : List.of(straight, crossover)) {
+            var span = new RailRouting.Span(rail, 0, rail.path().length, 1);
+            test.assertTrue(ctc.encounters(level, span).stream().anyMatch(hit -> hit.device().pos().equals(crossoverExit)),
+                "The shared exit signal governs both lined routes to that track");
+        }
+        ctc.changeMode(tower);
+        tower = ctc.tower(tower.id());
+        var exit = ctc.device(crossoverExit);
+        ctc.manualSignal(level, tower, exit);
+        test.assertTrue(ctc.aspect(crossoverExit) == TrafficControl.Aspect.APPROACH,
+            "Manual dispatch clears the shared exit when the points are straight");
+        ctc.manualSignal(level, tower, exit);
+        for (var point : TrafficControl.points(level, crossover).keySet()) {
+            level.setBlock(point, level.getBlockState(point).setValue(BlockStateProperties.POWERED, true), 0);
+        }
+        ctc.manualSignal(level, tower, exit);
+        test.assertTrue(ctc.aspect(crossoverExit) == TrafficControl.Aspect.APPROACH,
+            "Manual dispatch clears the same exit when the points are lined for the crossover");
+        level.getServer().getPlayerList().remove(player);
+        test.succeed();
+    }
+
+    static void crossoverBoundary(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        int end = TrackGeometry.Kind.SCISSORS_LONG.scissorsRun();
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.SCISSORS_LONG, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -5, -1);
+        CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 10);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), end + 1, end + 10);
+        var board = root.west(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        var mast = root.south().west();
+        level.setBlockAndUpdate(mast.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(mast, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        var binding = TrafficSignal.bindings(level, mast).getFirst();
+        test.assertTrue(binding.rail().equals(root) && ctc.pair(level, mast, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+            "Pair the signal one block into the crossover, before the moving points");
+        var home = ctc.device(mast);
+        var straight = RailRouting.physical(level, new RailRouting.Key(root, 0));
+        var branch = RailRouting.physical(level, new RailRouting.Key(root, 2));
+        for (var point : TrafficControl.points(level, branch).keySet()) {
+            var stand = point.relative(point.getX() == root.getX() ? Direction.WEST : Direction.EAST);
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+            ctc.pair(level, stand, tower, point, 0, 0, 0);
+        }
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north());
+        var block = List.of(RailOccupancy.range(level, straight, binding.distance(), straight.path().length));
+        var alternate = List.of(RailOccupancy.range(level, branch, binding.distance(), branch.path().length));
+        test.assertTrue(RailOccupancy.train(level, coach).stream().anyMatch(range -> range.root().equals(root))
+            && !RailOccupancy.intersects(level, block, RailOccupancy.train(level, coach))
+            && !RailOccupancy.intersects(level, alternate, RailOccupancy.train(level, coach)),
+            "The coach is already on the crossover piece but its nose is before the signal on either route");
+        coach.moveToRail(new RailNetwork.Position(straight, 0.6, 1));
+        test.assertTrue(coach.passedSignal(home), "The coach has crossed the physical signal location");
+        test.assertTrue(RailOccupancy.intersects(level, block, RailOccupancy.train(level, coach)),
+            "The block becomes occupied when the nose crosses the signal on the same piece");
+        coach.moveToRail(RailwayGameTests.at(level, root.north()));
+        var through = RailRouting.find(level, coach.cursor(), new RailRouting.Key(root.south(end + 8), 0), 0.5).path();
+        var cross = RailRouting.find(level, coach.cursor(), new RailRouting.Key(root.east(3).south(end + 8), 0), 0.5).path();
+        test.assertTrue(ctc.authorize(level, coach, home, through) && ctc.authorize(level, coach, home, cross),
+            "The same coach can replace a reserved route at this signal before entering it");
+        coach.discard();
+        test.succeed();
+    }
+
+    static void southWyeSignalPairing(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(12, 10, 4));
+        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        RailwayGameTests.piece(level, root, kind, 0, false);
+        int end = kind.scissorsRun();
+        for (var lane : List.of(root, root.west(3))) {
+            CatenaryPowerGameTest.straightLine(level, lane, -3, -1);
+            CatenaryPowerGameTest.straightLine(level, lane, end + 1, end + 3);
+        }
+        var board = root.east(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+
+        for (var face : List.of(Direction.NORTH, Direction.SOUTH)) {
+            var crossSection = face == Direction.NORTH ? root : root.south(end);
+            int travel = face == Direction.NORTH ? 1 : -1;
+            for (int route = 0; route <= 1; route++) {
+                var pos = route == 0 ? crossSection.east() : crossSection.west(4);
+                level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(pos, Trainmod.POSITION_SIGNAL.get().defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, face));
+                var bindings = TrafficSignal.bindings(level, pos);
+                test.assertTrue(bindings.size() == 1, "Each outside mast offers a single track at the crossover");
+                var binding = bindings.getFirst();
+                test.assertTrue(binding.rail().equals(root) && binding.route() == route && binding.direction() == travel,
+                    "The mast faces into the crossover and governs the adjacent running rail");
+                test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                    "The tower accepts all four South Wye signal placements");
+            }
+        }
+        test.succeed();
+    }
+
+    static void crossoverRelease(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(9, 10, 11));
+        var kind = TrackGeometry.Kind.SCISSORS;
+        int end = kind.scissorsRun();
+        RailwayGameTests.piece(level, root, kind, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -9, -1);
+        CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 17);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), end + 1, end + 17);
+        var board = root.west(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        var points = new java.util.HashSet<BlockPos>();
+        for (var rail : RailNetwork.physicalRailsAt(level, root)) points.addAll(TrafficControl.points(level, rail).keySet());
+        for (var point : points) {
+            var stand = point.relative(point.getX() == root.getX() ? Direction.WEST : Direction.EAST);
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+            test.assertTrue(ctc.pair(level, stand, tower, point, 0, 0, 0), "Pair all four sets of points");
+        }
+        var home = root.north(4).west();
+        for (var pos : List.of(home, root.west().south(end + 15), root.east(4).south(end + 15))) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                "Pair the entry and both exit signals");
+        }
+        var first = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north(7));
+        var straightGoal = new RailRouting.Key(root.south(end + 16), 0);
+        var crossingGoal = new RailRouting.Key(root.east(3).south(end + 16), 0);
+        var signal = ctc.device(home);
+        var through = RailRouting.find(level, first.cursor(), straightGoal, 0.5).path();
+        test.assertTrue(through != null && ctc.authorize(level, first, signal, through), "The first train takes the straight route");
+        first.moveToRail(RailwayGameTests.at(level, signal.rail()));
+        test.assertTrue(first.passedSignal(signal) && ctc.authorize(level, first, signal, through), "The first train has entered the block");
+        first.moveToRail(RailwayGameTests.at(level, root.south(end + 1)));
+        var next = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north(7));
+        var cross = RailRouting.find(level, next.cursor(), crossingGoal, 0.5).path();
+        test.assertTrue(cross != null, "The second train can use the crossover to the other exit");
+        test.runAtTickTime(8, () -> {
+            test.assertTrue(!ctc.authorize(level, next, signal, cross), "The first train's tail still holds the crossover");
+            first.moveToRail(RailwayGameTests.at(level, root.south(end + 6)));
+        });
+        test.runAtTickTime(16, () -> {
+            try {
+                test.assertTrue(ctc.authorize(level, next, signal, cross),
+                    "The crossover can clear to the other exit as soon as the tail clears. " + ctc.signalHold(level, next, signal));
+                test.assertTrue(!ctc.authorize(level, next, signal, through)
+                    && ctc.signalHold(level, next, signal).contains("Track occupied or reserved"), "The first train keeps its original exit block");
+                test.succeed();
+            } finally {
+                first.discard();
+                next.discard();
+            }
+        });
+    }
+
+    static void sharedStationLead(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 13));
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -12, -1);
+        CatenaryPowerGameTest.straightLine(level, root, 5, 21);
+        var board = root.west(4);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        var stand = root.west();
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        test.assertTrue(ctc.pair(level, stand, tower, root, 0, 0, 0), "The tower controls the turnout");
+        var inbound = root.north(9).west();
+        var arrival = root.south(12).west();
+        var departure = root.south(12).east();
+        for (var pos : List.of(inbound, arrival, departure)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, pos.equals(departure) ? Direction.SOUTH : Direction.NORTH));
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                "The signals bind to opposite directions at the station boundary and to the inbound approach");
+        }
+
+        var stop = root.south(18);
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north(11));
+        UUID station = station(test, stop, "Shared terminal");
+        coach.installService(new Timetable.Route(level.dimension().identifier(), List.of(station)), 0);
+        clickLever(coach, test.makeMockPlayer(GameType.SURVIVAL));
+        test.assertTrue(coach.trolleyAutomatic(), "The inbound coach is in automatic service");
+        var inboundPath = RailRouting.find(level, coach.cursor(), new RailRouting.Key(stop, 0), 0.5).path();
+        test.assertTrue(inboundPath != null && ctc.authorize(level, coach, ctc.device(inbound), inboundPath),
+            "The upstream signal can clear when the station lead is available");
+
+        var parked = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, stop);
+        test.assertTrue(!ctc.authorize(level, coach, ctc.device(inbound), inboundPath)
+            && ctc.signalHold(level, coach, ctc.device(inbound)).contains("station lead"),
+            "The approaching coach waits before the turnout instead of occupying the station lead");
+        var at = parked.cursor();
+        var back = new RailNetwork.Position(at.rail(), at.distance(), -at.forward());
+        var outboundPath = RailRouting.find(level, back, new RailRouting.Key(root.north(6), 0), 0.5).path();
+        test.assertTrue(outboundPath != null && ctc.authorize(level, parked, ctc.device(departure), outboundPath),
+            "The stopped train can reserve the return route through the turnout");
+        coach.discard();
+        parked.discard();
+        test.succeed();
+    }
+
     static void ctcBoundaries(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(12, 117, 12));
@@ -410,7 +1234,7 @@ final class TrafficGameTest {
                 level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState().setValue(
                     net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, west ? Direction.NORTH : Direction.SOUTH));
                 var binding = TrafficSignal.bindings(level, signal).getFirst();
-                test.assertTrue(ctc.pair(signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                test.assertTrue(ctc.pair(level, signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
                     "Opposing heads can be paired across the same rail");
             }
             station(test, root.south(7), "Central");
@@ -433,6 +1257,78 @@ final class TrafficGameTest {
         } finally {
             forced.forEach(chunk -> level.setChunkForced(chunk.x(), chunk.z(), false));
         }
+        test.succeed();
+    }
+
+    static void towerTerritories(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(9, 10, 2));
+        var forestPoint = root.south(4);
+        var plainsPoint = root.south(23);
+        CatenaryPowerGameTest.straightLine(level, root, 0, 3);
+        RailwayGameTests.piece(level, forestPoint, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        RailwayGameTests.straight(level, root.south(9), 0);
+        RailwayGameTests.piece(level, root.south(10), TrackGeometry.Kind.STRAIGHT_12, 0, true);
+        RailwayGameTests.straight(level, root.south(22), 0);
+        RailwayGameTests.piece(level, plainsPoint, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, 28, 38);
+
+        var ctc = TrafficControl.get(level);
+        var forestBoard = forestPoint.west(4);
+        var plainsBoard = plainsPoint.west(4);
+        level.setBlockAndUpdate(forestBoard, Trainmod.CTC_BOARD.get().defaultBlockState());
+        level.setBlockAndUpdate(plainsBoard, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var forest = ctc.towerAt(forestBoard);
+        var plains = ctc.towerAt(plainsBoard);
+        var forestStand = forestPoint.west();
+        var plainsStand = plainsPoint.west();
+        for (var stand : List.of(forestStand, plainsStand)) {
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        }
+        test.assertTrue(ctc.pair(level, forestStand, forest, forestPoint, 0, 0, 0), "Forest owns its turnout");
+        var home = root.south(2).west();
+        var forestBoundary = root.south(17).east();
+        var plainsBoundary = root.south(17).west();
+        var far = root.south(32).east();
+        var onward = root.south(34).west();
+        for (var pos : List.of(home, forestBoundary, plainsBoundary, far, onward)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, pos.getX() < root.getX() ? Direction.NORTH : Direction.SOUTH));
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            test.assertTrue(ctc.pair(level, pos, pos.equals(home) || pos.equals(forestBoundary) ? forest : plains,
+                binding.rail(), binding.route(), binding.direction(), binding.distance()), "Pair each signal to its own territory");
+        }
+        station(test, root.south(9), "Forest platform");
+        station(test, root.south(28), "Plains platform");
+        var graph = ctc.snapshot(level, forest);
+        test.assertTrue(graph.devices().stream().noneMatch(view -> view.device().rail().equals(plainsPoint))
+            && graph.edges().stream().flatMap(edge -> edge.stations().stream()).map(TrafficDiagram.Label::name).toList()
+                .equals(List.of("Forest platform")), "Forest stops at the boundary without discovering the Plains manual turnout");
+        graph = ctc.snapshot(level, plains);
+        test.assertTrue(graph.devices().stream().anyMatch(view -> view.local() && view.device().rail().equals(plainsPoint))
+            && graph.devices().stream().noneMatch(view -> view.device().rail().equals(forestPoint))
+            && graph.edges().stream().flatMap(edge -> edge.stations().stream()).map(TrafficDiagram.Label::name).toList()
+                .equals(List.of("Plains platform")), "Plains shows its own manual turnout and platform at the shared signal boundary");
+
+        test.assertTrue(ctc.pair(level, plainsStand, plains, plainsPoint, 0, 0, 0), "Plains owns its turnout after pairing");
+        var train = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root);
+        var path = RailRouting.find(level, train.cursor(), new RailRouting.Key(root.south(37), 0), 0.5).path();
+        var forestHome = ctc.device(home);
+        var plainsHome = ctc.device(plainsBoundary);
+        test.assertTrue(path != null, "The through route uses both towers");
+        test.assertTrue(ctc.authorize(level, train, forestHome, path),
+            "Forest grants its own block. " + ctc.signalHold(level, train, forestHome));
+        test.assertTrue(ctc.authorize(level, train, plainsHome, path),
+            "Plains grants its own block. " + ctc.signalHold(level, train, plainsHome));
+        train.discard();
+        level.removeBlock(plainsBoundary, false);
+        var approaching = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root);
+        test.assertTrue(!ctc.authorize(level, approaching, ctc.device(home), path)
+            && ctc.signalHold(level, approaching, ctc.device(home)).contains(plains.name())
+            && ctc.aspect(home) == TrafficControl.Aspect.STOP, "A Forest route cannot take authority over the Plains turnout");
+        approaching.discard();
         test.succeed();
     }
 
@@ -469,6 +1365,146 @@ final class TrafficGameTest {
         test.succeed();
     }
 
+    static void equipmentNames(GameTestHelper test) {
+        var level = test.getLevel();
+        var first = test.absolutePos(new BlockPos(7, 10, 12));
+        var second = first.east(10);
+        RailwayGameTests.piece(level, first, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        RailwayGameTests.piece(level, second, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        var firstStand = first.west();
+        var secondStand = second.west();
+        var home = first.north(3).west();
+        var distant = second.north(3).west();
+        for (var stand : List.of(firstStand, secondStand)) {
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        }
+        for (var signal : List.of(home, distant)) {
+            level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        }
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.place(first.east(4));
+        var other = ctc.place(second.east(4));
+        test.assertTrue(ctc.pair(level, firstStand, tower, first, 0, 0, 0)
+            && ctc.pair(level, secondStand, tower, second, 0, 0, 0)
+            && ctc.pair(level, home, tower, home.east(), 0, 1, 0.5)
+            && ctc.pair(level, distant, tower, distant.east(), 0, 1, 0.5), "Pair the named equipment fixture");
+        test.assertTrue(((DispatchLabel) level.getBlockEntity(firstStand)).displayName().equals("W1")
+            && ((DispatchLabel) level.getBlockEntity(home)).displayName().equals("S1"),
+            "The physical switch stand and signal show their assigned CTC numbers");
+        test.assertTrue(ctc.renameEquipment(level, firstStand, "Yard Lead") && ctc.renameEquipment(level, home, "Yard Lead"),
+            "A switch and a signal can each use a custom name");
+        test.assertTrue(!ctc.renameEquipment(level, secondStand, " yard lead ") && !ctc.renameEquipment(level, distant, "YARD LEAD")
+            && !ctc.renameEquipment(level, secondStand, "W1"),
+            "A tower rejects case-insensitive duplicate names and another switch's assigned number");
+        test.assertTrue(((DispatchLabel) level.getBlockEntity(firstStand)).displayName().equals("Yard Lead")
+            && ((DispatchLabel) level.getBlockEntity(home)).displayName().equals("Yard Lead"),
+            "The physical labels update when dispatch saves a name");
+        ctc.unpair(level, secondStand);
+        test.assertTrue(ctc.renameEquipment(level, secondStand, "Yard Lead")
+            && !ctc.pair(level, secondStand, tower, second, 0, 0, 0) && ctc.device(secondStand) == null
+            && ctc.pair(level, secondStand, other, second, 0, 0, 0),
+            "A locally named switch can join another tower if the name is taken on this tower");
+        ctc.unpair(level, home);
+        test.assertTrue(ctc.renameEquipment(level, distant, "Evening Signal") && ctc.renameEquipment(level, distant, "")
+            && ((DispatchLabel) level.getBlockEntity(distant)).displayName().equals("S2"),
+            "Clearing a name restores the original number after an earlier signal is unpaired");
+        level.removeBlock(firstStand, false);
+        test.assertTrue(ctc.equipmentName(firstStand).isEmpty(), "Breaking equipment removes its name and pairing");
+        test.succeed();
+    }
+
+    static void trackProtection(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(9, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 22);
+        CatenaryPowerGameTest.straightLine(level, root.east(2), 0, 22);
+        var site = root.south(12);
+        var board = root.east(5);
+        var home = root.south(5).west();
+        var exit = root.south(19).west();
+        var blue = site.east();
+        var blueState = Trainmod.BLUE_SIGN.get().defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
+        level.setBlockAndUpdate(blue.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        for (var pos : List.of(home, exit)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            var binding = TrafficSignal.bindings(level, pos).getFirst();
+            test.assertTrue(ctc.pair(level, pos, tower, binding.rail(), binding.route(), binding.direction(), binding.distance()),
+                "Pair the home and exit signals");
+        }
+        var train = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.south(2));
+        train.supplies.setItem(0, new net.minecraft.world.item.ItemStack(Trainmod.DIESEL_BUCKET.get()));
+        var entry = ctc.device(home);
+        var goal = RailRouting.TrackDestination.tracksAt(level, root.south(20)).getFirst();
+        var path = RailRouting.find(level, train.cursor(), List.of(goal)).path();
+        test.assertTrue(path != null, "The open track connects the home and exit");
+        var original = level.getBlockState(site);
+
+        test.runAtTickTime(5, () -> {
+            test.assertTrue(ctc.authorize(level, train, entry, path), "The open block can clear");
+            level.setBlockAndUpdate(site, original.setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED));
+        });
+        test.runAtTickTime(12, () -> {
+            test.assertTrue(ctc.aspect(home) == TrafficControl.Aspect.STOP
+                && !ctc.authorize(level, train, entry, path)
+                && ctc.snapshot(level, tower).edges().stream().anyMatch(edge -> edge.protection() == TrackProtection.Status.OUT_OF_SERVICE),
+                "Bare track turns the section light blue and revokes existing authority");
+            level.setBlockAndUpdate(site, original);
+            test.assertTrue(ctc.authorize(level, train, entry, path), "Ballasting the rail reopens the section");
+            level.setBlockAndUpdate(blue, blueState);
+        });
+        test.runAtTickTime(20, () -> {
+            test.assertTrue(ctc.aspect(home) == TrafficControl.Aspect.STOP
+                && !ctc.authorize(level, train, entry, path)
+                && ctc.snapshot(level, tower).edges().stream().anyMatch(edge -> edge.protection() == TrackProtection.Status.PROTECTED),
+                "The blue sign turns the section dark blue and revokes existing authority");
+            test.assertTrue(!TrackProtection.signed(level, site.east(2))
+                && RailRouting.findForService(level, train.cursor(), List.of(goal)).path() == null,
+                "The sign protects its own track and closes it to automated routing");
+            level.removeBlock(blue, false);
+            var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, site);
+            test.assertTrue(ctc.snapshot(level, tower).edges().stream().noneMatch(edge -> edge.protection() == TrackProtection.Status.PROTECTED),
+                "Parked maintenance stock uses normal occupancy");
+            var operator = test.makeMockPlayer(GameType.SURVIVAL);
+            regulator.toggleBallastWork(operator);
+            test.assertTrue(ctc.snapshot(level, tower).edges().stream().anyMatch(edge -> edge.protection() == TrackProtection.Status.PROTECTED),
+                "Active maintenance stock turns its section dark blue");
+            regulator.toggleBallastWork(operator);
+            test.assertTrue(ctc.snapshot(level, tower).edges().stream().noneMatch(edge -> edge.protection() == TrackProtection.Status.PROTECTED),
+                "Stopping maintenance work removes blue protection");
+            regulator.discard();
+            level.setBlockAndUpdate(blue, blueState);
+        });
+        test.runAtTickTime(24, () -> {
+            var driver = test.makeMockServerPlayerInLevel();
+            driver.setPos(train.position());
+            test.assertTrue(driver.startRiding(train), "The engineer boards the work locomotive");
+            train.setTrackDestination(new RailRouting.TrackDestination(site.south(), 0));
+            for (int tick = 0; tick < 65; tick++) {
+                train.receiveControls(driver, TrainControls.FORWARD);
+                train.tick();
+            }
+            test.assertTrue(train.trafficSpeed() == 0 && train.getZ() + VehicleModels.frontAxle(train.kind) <= site.getZ(),
+                "A manual cab with a different destination cannot enter the protected rail block");
+            train.setTrackDestination(new RailRouting.TrackDestination(site, 0));
+            test.assertTrue(!ctc.authorize(level, train, entry, path),
+                "The maintenance destination does not give CTC authority into the blue section");
+            for (int tick = 0; tick < 24; tick++) {
+                train.receiveControls(driver, TrainControls.FORWARD);
+                train.tick();
+            }
+            test.assertTrue(train.getZ() > site.getZ(), "A manual cab can reach its protected work destination");
+            train.discard();
+            level.getServer().getPlayerList().remove(driver);
+            test.succeed();
+        });
+    }
+
     static void yardConnectivity(GameTestHelper test) {
         var level = test.getLevel();
         var turnout = test.absolutePos(new BlockPos(12, 10, 13));
@@ -476,16 +1512,18 @@ final class TrafficGameTest {
         RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
         CatenaryPowerGameTest.straightLine(level, turnout, 5, 13);
         var board = turnout.east(5);
+        var stand = turnout.west();
         var home = turnout.north(4).west();
         var exit = turnout.south(12).west();
         level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
         var ctc = TrafficControl.get(level);
         var tower = ctc.towerAt(board);
         for (var signal : List.of(home, exit)) {
             level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
             var binding = TrafficSignal.bindings(level, signal).getFirst();
-            ctc.pair(signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance());
+            ctc.pair(level, signal, tower, binding.rail(), binding.route(), binding.direction(), binding.distance());
         }
         station(test, turnout.south(8), "Interchange Platform");
         var diagram = ctc.snapshot(level, tower);
@@ -498,6 +1536,74 @@ final class TrafficGameTest {
         test.assertTrue(diagram.edges().stream().anyMatch(edge -> edge.to() >= 0 && (edge.from() == junction || edge.to() == junction)
             && edge.stations().stream().anyMatch(label -> label.name().equals("Interchange Platform"))),
             "The station stays on the main section after the turnout");
+        test.assertTrue(diagram.edges().stream().filter(edge -> edge.unselectedFrom() || edge.unselectedTo()).count() == 1
+            && diagram.edges().stream().anyMatch(edge -> edge.from() == junction && edge.to() < 0 && edge.unselectedFrom()),
+            "Only the unselected branch is marked at the turnout");
+        var tracks = RailRouting.TrackDestination.tracksAt(level, turnout);
+        test.assertTrue(tracks.size() == 2 && tracks.getFirst().rail().route() != tracks.getLast().rail().route(),
+            "A block shared by two physical routes offers both coordinate destinations");
+        var train = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, turnout.north(7));
+        var destination = new RailRouting.TrackDestination(turnout.south(5), 0);
+        var goal = destination.goal(level);
+        test.assertTrue(goal != null, "The rail block beside the turnout resolves to a coordinate destination");
+        train.setTrackDestination(destination);
+        test.assertTrue(train.trafficLabel(level).endsWith(destination.cell().toShortString()),
+            "Dispatch identifies the train by its coordinate destination");
+        var path = RailRouting.find(level, train.cursor(), List.of(goal)).path();
+        test.assertTrue(path != null, "The turnout’s main leg leads to the selected track");
+        test.runAtTickTime(5, () -> {
+            var signal = ctc.device(home);
+            test.assertTrue(ctc.reserveCabRoute(level, train, path).signals().contains(signal.id()) && !ctc.holdsPoint(turnout),
+                "Dispatch can reserve a lined manual turnout without locking its control");
+            var player = test.makeMockPlayer(GameType.SURVIVAL);
+            var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(stand), Direction.UP, stand, false);
+            level.getBlockState(stand).useWithoutItem(level, player, hit);
+            test.assertTrue(level.getBlockState(turnout).getValue(BlockStateProperties.POWERED)
+                && ctc.aspect(home) == TrafficControl.Aspect.STOP
+                && !ctc.reserveCabRoute(level, train, path).signals().contains(signal.id()),
+                "The manual stand can still throw and the entry signal returns to stop for the old route");
+            var reversed = ctc.snapshot(level, tower);
+            test.assertTrue(reversed.edges().stream().filter(edge -> edge.unselectedFrom() || edge.unselectedTo()).count() == 1
+                && reversed.edges().stream().anyMatch(edge -> edge.stations().stream().anyMatch(label -> label.name().equals("Interchange Platform"))
+                    && (edge.from() == junction && edge.unselectedFrom() || edge.to() == junction && edge.unselectedTo())),
+                "Throwing the switch moves the alignment marker to the main leg at the turnout end only");
+            train.discard();
+            test.succeed();
+        });
+    }
+
+    static void wyeAlignment(GameTestHelper test) {
+        var level = test.getLevel();
+        var first = test.absolutePos(new BlockPos(9, 10, 9));
+        var second = first.east(5).south(9);
+        CatenaryPowerGameTest.straightLine(level, first, -5, -1);
+        RailwayGameTests.piece(level, first, TrackGeometry.Kind.WYE, 0, true);
+        RailwayGameTests.piece(level, second, TrackGeometry.Kind.WYE, 8, true);
+        var board = first.east(5);
+        var home = first.north(3).west();
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        level.setBlockAndUpdate(home.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(home, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.towerAt(board);
+        var signal = TrafficSignal.bindings(level, home).getFirst();
+        ctc.pair(level, home, tower, signal.rail(), signal.route(), signal.direction(), signal.distance());
+
+        level.setBlockAndUpdate(first, level.getBlockState(first).setValue(BlockStateProperties.POWERED, true));
+        var diagram = ctc.snapshot(level, tower);
+        var link = diagram.edges().stream().filter(edge -> edge.to() >= 0
+            && diagram.devices().get(edge.from()).local() && diagram.devices().get(edge.to()).local()).findFirst().orElseThrow();
+        boolean startsAtFirst = diagram.devices().get(link.from()).device().rail().equals(first);
+        test.assertTrue(link.unselectedFrom() == startsAtFirst && link.unselectedTo() != startsAtFirst,
+            "The shared wye leg is unselected only at the points of the switch that was thrown");
+        int[] trace = link.trace();
+        int east = 0, south = 0;
+        for (int i = 2; i + 1 < trace.length; i += 2) {
+            east += trace[i];
+            south += trace[i + 1];
+        }
+        test.assertTrue(trace.length > 4 && (east > 0) == startsAtFirst && (south > 0) == startsAtFirst,
+            "The shared wye leg carries its physical bends and direction into the board layout");
         test.succeed();
     }
 

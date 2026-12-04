@@ -51,6 +51,7 @@ final class RailPowerRenderer {
         @Override
         public AABB getRenderBoundingBox(TransformerBank.Bank bank) {
             AABB bounds = new AABB(bank.getBlockPos()).inflate(5);
+            if (bank.jumper() != null) bounds = bounds.minmax(new AABB(bank.jumper().near(), bank.jumper().far()).inflate(0.2));
             return bank.transmission() == null ? bounds : bounds.minmax(new AABB(bank.transmission()));
         }
 
@@ -64,6 +65,7 @@ final class RailPowerRenderer {
             state.live = bank.live();
             Vec3 origin = Vec3.atBottomCenterOf(bank.getBlockPos());
             state.tap = bank.tap() == null ? null : bank.tap().subtract(origin);
+            state.jumper = bank.jumper() == null ? List.of() : bank.jumper().points().stream().map(point -> point.subtract(origin)).toList();
             state.transmission = bank.transmission() == null ? null
                 : TransmissionExtension.terminal(bank.transmission()).subtract(origin);
             state.transmissionBushing = TransformerBank.transmissionTerminal(bank.getBlockPos(), facing).subtract(origin);
@@ -75,6 +77,8 @@ final class RailPowerRenderer {
             pose.pushPose();
             pose.translate(0.5, 0, 0.5);
             if (state.tap != null) beam(feeder, state.bushing, state.tap, state.lightCoords, pose, collector);
+            for (int i = 1; i < state.jumper.size(); i++)
+                beam(feeder, state.jumper.get(i - 1), state.jumper.get(i), state.lightCoords, pose, collector);
             if (state.transmission != null) beam(feeder, state.transmissionBushing, state.transmission, state.lightCoords, pose, collector);
             pose.rotateDegrees(Axis.YP, state.yaw);
             pose.translate(-0.44, 1.58, 0);
@@ -102,6 +106,7 @@ final class RailPowerRenderer {
         boolean live;
         Vec3 bushing;
         Vec3 tap;
+        List<Vec3> jumper;
         Vec3 transmissionBushing;
         Vec3 transmission;
     }

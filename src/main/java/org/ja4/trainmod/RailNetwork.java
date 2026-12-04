@@ -52,6 +52,10 @@ final class RailNetwork {
             return !broken.isEmpty() && crosses(from, to, broken::contains);
         }
 
+        boolean unballasted(Level level, double from, double to) {
+            return crosses(from, to, cell -> TrackBlock.unballasted(level.getBlockState(cell)));
+        }
+
         boolean crosses(double from, double to, Predicate<BlockPos> visit) {
             double low = Math.min(from, to), high = Math.max(from, to);
             if (high - low <= 1e-8) return false;
@@ -88,8 +92,10 @@ final class RailNetwork {
     }
 
     static Rail railAt(Level level, BlockPos pos) {
-        return nearest(railsAt(level, pos, false), TrackGeometry.origin(pos), Vec3.ZERO, -1);
+        return nearest(linedRailsAt(level, pos), TrackGeometry.origin(pos), Vec3.ZERO, -1);
     }
+
+    static List<Rail> linedRailsAt(Level level, BlockPos pos) { return railsAt(level, pos, false); }
 
     private static List<Rail> railsAt(Level level, BlockPos pos, boolean physical) {
         if (!level.isLoaded(pos)) return List.of();

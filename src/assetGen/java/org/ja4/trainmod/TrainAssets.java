@@ -35,6 +35,7 @@ public final class TrainAssets {
         assets.vehicles();
         assets.station();
         assets.trafficEquipment();
+        assets.tracksideBoards();
         assets.festive();
         assets.tools();
         assets.rosterItems();
@@ -950,7 +951,7 @@ public final class TrainAssets {
         texture("block/station_iron", 0x334440, 16);
         texture("block/station_lantern_glass", 0xffd380, 16);
         texture("block/station_orange", 0xee7a22, 16);
-        stationConcrete();
+        saveImage("block/station_concrete", concreteTexture());
         var pavement = Map.of("concrete", "trainmod:block/station_concrete", "stripe", "trainmod:block/station_orange",
             "particle", "trainmod:block/station_concrete");
         int slab = StationGeometry.SLAB_HEIGHT;
@@ -968,12 +969,13 @@ public final class TrainAssets {
         stationLamp(woodwork);
         stationSign(woodwork);
         stationBooth(woodwork);
-        stationTicket();
+        stationTicket("passenger_ticket", 0x733c34, 0xffdb94, 0x93452f);
+        stationTicket("golden_ticket", 0x99510e, 0xffff61, 0x9e4b12);
         write("data/minecraft/tags/block/mineable/axe.json",
             Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:station_bench", "trainmod:ticket_booth")));
     }
 
-    private void stationConcrete() throws IOException {
+    private static BufferedImage concreteTexture() {
         var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
         var speckles = new java.util.Random(458);
         for (int z = 0; z < 32; z++) {
@@ -986,7 +988,7 @@ public final class TrainAssets {
                 image.setRGB(x, z, 0xff000000 | grade << 16 | (grade - 1) << 8 | (grade - 4));
             }
         }
-        saveImage("block/station_concrete", image);
+        return image;
     }
 
     private void stationBlock(String id, Map<String, ?> variants) throws IOException {
@@ -1081,6 +1083,53 @@ public final class TrainAssets {
         loot("interlocking_sign", "trainmod:interlocking_sign");
     }
 
+    private void tracksideBoards() throws IOException {
+        blueProtectionBoard();
+        whistleStone();
+    }
+
+    private void blueProtectionBoard() throws IOException {
+        String id = "blue_sign";
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+            boolean edge = x == 0 || x == 15 || y == 0 || y == 15;
+            image.setRGB(x, y, edge ? 0xffa6ccf5 : 0xff2452a3);
+        }
+        saveImage("block/" + id, image);
+        var plate = cube(7.3, 6, 3, 8.7, 15, 13, "steel");
+        var faces = new HashMap<String, Object>();
+        for (String side : FACES) faces.put(side, side.equals("east") || side.equals("west")
+            ? Map.of("texture", "#plate", "uv", List.of(0, 0, 16, 16)) : Map.of("texture", "#steel"));
+        plate.put("faces", faces);
+        model(id, Map.of("plate", "trainmod:block/" + id, "steel", "trainmod:block/steel_web",
+            "particle", "trainmod:block/" + id), List.of(cube(7.25, 0, 7.25, 8.75, 10, 8.75, "steel"), plate));
+        stationBlock(id, stationFacing(id, ""));
+    }
+
+    private void whistleStone() throws IOException {
+        String id = "whistle_board";
+        var image = concreteTexture();
+        var glyph = List.of("11000000011", "11000000011", "01000100010", "01101110110",
+            "00111011100", "00110001100", "00110001100");
+        for (int y = 0; y < glyph.size(); y++) for (int x = 0; x < glyph.get(y).length(); x++) {
+            if (glyph.get(y).charAt(x) == '0') continue;
+            for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
+                int u = 5 + 2 * x + dx, v = 6 + 2 * y + dy;
+                int shade = (image.getRGB(u, v) & 255) / 4;
+                image.setRGB(u, v, 0xff000000 | shade << 16 | shade << 8 | shade);
+            }
+        }
+        saveImage("block/" + id, image);
+        var stone = cube(5, 0, 2, 11, 15, 14, "concrete");
+        var faces = new HashMap<String, Object>();
+        for (String side : FACES) faces.put(side, side.equals("east") || side.equals("west")
+            ? Map.of("texture", "#lettered", "uv", List.of(0, 0, 16, 16)) : Map.of("texture", "#concrete"));
+        stone.put("faces", faces);
+        model(id, Map.of("lettered", "trainmod:block/" + id, "concrete", "trainmod:block/station_concrete",
+            "particle", "trainmod:block/station_concrete"), List.of(stone));
+        stationBlock(id, stationFacing(id, ""));
+    }
+
     private void stationBooth(Map<String, String> textures) throws IOException {
         var lower = List.of(cube(1, 0, 2, 15, 14.5, 15, "wood"), cube(0.75, 0, 1.65, 15.25, 1.45, 15.3, "maroon"),
             cube(1.35, 3, 1.65, 14.65, 12.5, 2, "maroon"), cube(2.2, 3.8, 1.55, 13.8, 11.7, 1.65, "wood"),
@@ -1119,21 +1168,21 @@ public final class TrainAssets {
                 "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:" + id))))));
     }
 
-    private void stationTicket() throws IOException {
+    private void stationTicket(String id, int border, int paper, int ink) throws IOException {
         var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
         var pen = image.createGraphics();
-        pen.setColor(new java.awt.Color(0x733c34));
+        pen.setColor(new java.awt.Color(border));
         pen.fillRect(1, 4, 14, 8);
-        pen.setColor(new java.awt.Color(0xffdb94));
+        pen.setColor(new java.awt.Color(paper));
         pen.fillRect(2, 5, 12, 6);
-        pen.setColor(new java.awt.Color(0x93452f));
+        pen.setColor(new java.awt.Color(ink));
         pen.fillRect(3, 6, 2, 4);
         pen.fillRect(7, 6, 6, 1);
         pen.fillRect(7, 8, 4, 1);
         pen.dispose();
         image.setRGB(1, 7, 0);
         image.setRGB(14, 7, 0);
-        generatedItem("passenger_ticket", image);
+        generatedItem(id, image);
     }
 
     private void generatedItemModel(String id, BufferedImage image) throws IOException {
@@ -1208,6 +1257,8 @@ public final class TrainAssets {
         shapeless("trolley", 1, "trainmod:open_passenger_car", "minecraft:copper_block", "minecraft:redstone", "minecraft:lever");
         shapeless("timetable", 1, "minecraft:book", "minecraft:paper", "minecraft:ink_sac");
         shapeless("interlocking_sign", 1, "trainmod:station_sign", "minecraft:iron_nugget");
+        shapeless("blue_sign", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:blue_dye");
+        shapeless("whistle_board", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:white_dye");
         shapeless("ctc_board", 1, "minecraft:iron_block", "minecraft:redstone", "minecraft:glass_pane", "minecraft:lever");
         shapeless("ctc_config_terminal", 1, "minecraft:copper_ingot", "minecraft:iron_ingot", "minecraft:redstone", "minecraft:compass");
         shapeless("searchlight_signal", 1, "minecraft:iron_ingot", "minecraft:copper_ingot", "minecraft:redstone_torch", "minecraft:glass_pane");

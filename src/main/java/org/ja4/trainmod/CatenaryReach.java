@@ -114,6 +114,13 @@ final class CatenaryReach {
             if (route != null && route.covers(offset)) feeds.add(new Visit(route.at(offset), circuit, 0));
         }
 
+        void join(Catenary.Attachment first, Catenary.Attachment second, double length) {
+            var near = routes.get(new Key(first.rail(), first.offset()));
+            var far = routes.get(new Key(second.rail(), second.offset()));
+            if (near != null && far != null && near.covers(first.distance()) && far.covers(second.distance()))
+                near.at(first.distance()).connect(far.at(second.distance()), length);
+        }
+
         Map<Key, Line> build(Level level) {
             var turnouts = new HashMap<BlockPos, List<Map.Entry<Key, Route>>>();
             for (var entry : routes.entrySet()) {

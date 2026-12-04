@@ -137,6 +137,24 @@ final class RailwayBlocks {
             return null;
         }
 
+        static BlockPos standAt(ServerLevel level, BlockPos turnout) {
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                var stand = turnout.relative(direction);
+                if (controls(level, stand, turnout)) return stand;
+            }
+            for (BlockPos offset : EXTRA_REACH) {
+                var stand = turnout.offset(offset);
+                if (controls(level, stand, turnout)) return stand;
+            }
+            return turnout;
+        }
+
+        private static boolean controls(ServerLevel level, BlockPos stand, BlockPos turnout) {
+            if (!level.isLoaded(stand) || !(level.getBlockState(stand).getBlock() instanceof Stand)) return false;
+            var connection = connection(level, stand);
+            return connection != null && connection.position.equals(turnout);
+        }
+
         static boolean hasRemotePower(ServerLevel level, BlockPos turnout) {
             for (BlockPos offset : EXTRA_REACH) {
                 BlockPos pos = turnout.offset(offset);
@@ -184,7 +202,7 @@ final class RailwayBlocks {
 
         @Override
         protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
-            TrafficControl.get(level).unpair(pos);
+            TrafficControl.get(level).removeEquipment(level, pos);
             InterlockingSigns.get(level).removeStand(pos);
             if (state.getValue(BlockStateProperties.POWERED)) scheduleRemoteTurnouts(level, pos);
         }

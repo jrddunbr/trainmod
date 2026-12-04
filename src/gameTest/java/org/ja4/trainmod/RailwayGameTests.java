@@ -89,6 +89,7 @@ final class RailwayGameTests {
         new Case("treecutters_from_above", RailwayAdditionsGameTest::treecuttersFromAbove),
         new Case("creative_bore", RailwayGameTests::creativeBore),
         new Case("turnout_redstone", RailwayGameTests::turnoutRedstone),
+        new Case("turnout_track_upgrade", RailwayGameTests::turnoutTrackUpgrade),
         new Case("fuel_and_legacy_stock", RailwayAdditionsGameTest::fuelAndLegacyStock),
         new Case("railcar_identity", RailwayAdditionsGameTest::railcarIdentity),
         new Case("railroad_roster", RailwayAdditionsGameTest::railroadRoster),
@@ -127,16 +128,34 @@ final class RailwayGameTests {
         new Case("bridges_and_cabin", RailwayAdditionsGameTest::bridgesAndCabin),
         new Case("passenger_station", PassengerStationGameTest::run),
         new Case("trolley_service", TrafficGameTest::trolley, 800),
+        new Case("trolley_timetable_copy", TrafficGameTest::timetableCopy),
+        new Case("golden_ticket", TrafficGameTest::goldenTicket),
         new Case("trolley_bidirectional_platforms", TrafficGameTest::bidirectionalPlatforms, 1200),
         new Case("trolley_consist", TrafficGameTest::trolleyConsist),
+        new Case("trolley_cab_handoff", TrafficGameTest::trolleyCabHandoff),
+        new Case("trolley_turnout_resume", TrafficGameTest::trolleyTurnoutResume),
+        new Case("trolley_reverse_route", TrafficGameTest::trolleyReverseRoute),
+        new Case("trolley_switchback", TrafficGameTest::trolleySwitchback, 300),
+        new Case("trolley_stopped_train_clearance", TrafficGameTest::trolleyStoppedTrainClearance, 180),
+        new Case("trolley_passing_track", TrafficGameTest::trolleyPassingTrack),
         new Case("trolley_unreachable_station", TrafficGameTest::unavailableStation, 400),
         new Case("ctc_towers", TrafficGameTest::towers),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
+        new Case("ctc_cab_destination", TrafficGameTest::cabDestination, 160),
         new Case("ctc_interlocking", TrafficGameTest::interlocking),
         new Case("ctc_signal_masts", TrafficGameTest::signalMasts),
+        new Case("ctc_crossover_signals", TrafficGameTest::crossoverSignals),
+        new Case("ctc_crossover_boundary", TrafficGameTest::crossoverBoundary),
+        new Case("ctc_crossover_release", TrafficGameTest::crossoverRelease),
+        new Case("ctc_shared_station_lead", TrafficGameTest::sharedStationLead),
+        new Case("ctc_south_wye_signal_pairing", TrafficGameTest::southWyeSignalPairing),
         new Case("ctc_boundaries", TrafficGameTest::ctcBoundaries),
+        new Case("ctc_tower_territories", TrafficGameTest::towerTerritories),
         new Case("ctc_yard_connectivity", TrafficGameTest::yardConnectivity),
+        new Case("ctc_wye_alignment", TrafficGameTest::wyeAlignment),
         new Case("ctc_interlocking_names", TrafficGameTest::interlockingNames),
+        new Case("ctc_equipment_names", TrafficGameTest::equipmentNames),
+        new Case("ctc_track_protection", TrafficGameTest::trackProtection, 120),
         new Case("wide_steel_girder", RailwayAdditionsGameTest::wideGirder),
         new Case("coupled_movement", RailwayGameTests::coupledMovement),
         new Case("impact_coupling", RailwayGameTests::impactCoupling),
@@ -452,6 +471,90 @@ final class RailwayGameTests {
         var point = new Vec3(block.getX() + x, block.getY() + y, block.getZ() + z);
         return new net.minecraft.world.item.context.UseOnContext(player, InteractionHand.MAIN_HAND,
             new net.minecraft.world.phys.BlockHitResult(point, Direction.UP, block, false));
+    }
+
+    private static void turnoutTrackUpgrade(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setGameMode(GameType.SURVIVAL);
+            var root = test.absolutePos(new BlockPos(10, 10, 4));
+            player.setPos(TrackGeometry.origin(root).add(1, 1, -1));
+            var kind = TrackGeometry.Kind.TURNOUT_45;
+            var kit = Trainmod.TRACK_ITEMS.get(kind).get();
+            var stack = new ItemStack(kit);
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            player.setYRot(0);
+            piece(level, root.north(2), TrackGeometry.Kind.STRAIGHT_6, 0, true);
+            straight(level, root.south(4), 0);
+            var bare = root.south(2);
+            level.setBlockAndUpdate(bare, level.getBlockState(bare).setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED));
+            for (var offset : kind.shape(0, true).cells()) level.setBlockAndUpdate(root.offset(offset).below(), Blocks.STONE.defaultBlockState());
+            var ctc = TrafficControl.get(level);
+            var board = root.west(4);
+            level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+            var signal = root.south(2).west();
+            level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            var binding = TrafficSignal.bindings(level, signal).getFirst();
+            test.assertTrue(ctc.pair(level, signal, ctc.towerAt(board), binding.rail(), binding.route(),
+                binding.direction(), binding.distance()), "Pair a signal to the original straight");
+            var original = ctc.device(signal);
+            var signalPoint = RailRouting.physical(level, original.key()).point(original.distance());
+            var branch = root.east(2).south(4);
+            straight(level, branch, 0);
+            var click = useAt(player, root, 0.8, TrackGeometry.RAIL_HEIGHT, 0.5);
+            test.assertTrue(!kit.useOn(click).consumesAction() && stack.getCount() == 1,
+                "An unrelated rail in the diverging path blocks the upgrade");
+            level.removeBlock(branch, false);
+            var parked = vehicle(level, TrainVehicle.Kind.TROLLEY, root.south());
+            test.assertTrue(!kit.useOn(click).consumesAction() && stack.getCount() == 1,
+                "Occupied track cannot be replaced");
+            parked.discard();
+            var preview = kit.preview(level, click, player);
+            test.assertTrue(preview != null && preview.upgrade() != null && preview.supported() && preview.root().equals(root),
+                "The matching installed track has a supported upgrade at the original placement");
+            test.assertTrue(clickTrack(player, root, 0.8).consumesAction() && stack.isEmpty(),
+                "A right-click with a turnout kit upgrades a matching run of track");
+            test.assertTrue(level.getBlockState(root).is(Trainmod.TRACK.get(kind)) && TrackBlock.ballasted(level.getBlockState(root))
+                && TrackBlock.unballasted(level.getBlockState(bare)) && TrackBlock.unballasted(level.getBlockState(branch)),
+                "The original ballast conditions carry over and a new diverging segment is unballasted");
+            var approach = at(level, root.north());
+            test.assertTrue(approach != null && RailNetwork.next(level, approach.rail(), true).rail().root().equals(root),
+                "The rest of the old straight stays connected after the upgrade");
+            var relocated = ctc.device(signal);
+            test.assertTrue(relocated.id().equals(original.id()) && relocated.rail().equals(root)
+                && RailRouting.physical(level, relocated.key()).point(relocated.distance()).distanceToSqr(signalPoint) < 1e-8,
+                "The signal keeps its identity and physical boundary after the upgrade");
+
+            var crossover = test.absolutePos(new BlockPos(6, 18, 3));
+            var scissors = TrackGeometry.Kind.SCISSORS_LONG;
+            for (var offset : scissors.shape(0, true).cells()) {
+                level.setBlockAndUpdate(crossover.offset(offset).below(), Blocks.STONE.defaultBlockState());
+            }
+            for (int i = 0; i <= scissors.scissorsRun(); i++) straight(level, crossover.south(i), 0);
+            var scissorsKit = Trainmod.TRACK_ITEMS.get(scissors).get();
+            var scissorsStack = new ItemStack(scissorsKit);
+            player.setPos(TrackGeometry.origin(crossover.east(4).south(5)).add(0, 1, -1));
+            player.setItemInHand(InteractionHand.MAIN_HAND, scissorsStack);
+            var main = useAt(player, crossover, 0.8, TrackGeometry.RAIL_HEIGHT, 0.5);
+            test.assertTrue(!scissorsKit.useOn(main).consumesAction() && scissorsStack.getCount() == 1,
+                "A scissors crossover requires both through tracks");
+            for (int i = 0; i <= scissors.scissorsRun(); i++) straight(level, crossover.east(3).south(i), 0);
+            test.assertTrue(clickTrack(player, crossover.east(3).south(5), 0.8).consumesAction() && scissorsStack.isEmpty(),
+                "Clicking either of the two complete parallel tracks upgrades them into a crossover");
+            var rails = RailNetwork.linedRailsAt(level, crossover);
+            test.assertTrue(rails.size() == 4 && rails.get(0).startOpen() && rails.get(0).endOpen()
+                && rails.get(1).startOpen() && rails.get(1).endOpen(), "The crossover starts with both straight routes lined");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    private static net.minecraft.world.InteractionResult clickTrack(ServerPlayer player, BlockPos pos, double x) {
+        var hit = new BlockHitResult(Vec3.atLowerCornerOf(pos).add(x, TrackGeometry.RAIL_HEIGHT, 0.5), Direction.UP, pos, false);
+        return player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
     private static void flatGroundGrades(GameTestHelper test) {

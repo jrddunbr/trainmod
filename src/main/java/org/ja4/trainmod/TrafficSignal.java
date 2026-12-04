@@ -11,14 +11,16 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.Vec3;
 
-final class TrafficSignal extends HorizontalDirectionalBlock {
+final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBlock {
     static final IntegerProperty SEGMENT = IntegerProperty.create("segment", 0, 2);
     static final net.minecraft.world.level.block.state.properties.BooleanProperty TALL =
         net.minecraft.world.level.block.state.properties.BooleanProperty.create("tall");
@@ -84,6 +86,11 @@ final class TrafficSignal extends HorizontalDirectionalBlock {
 
     static BlockPos base(BlockPos pos, BlockState state) { return pos.below(state.getValue(SEGMENT)); }
 
+    @Override
+    public @org.jspecify.annotations.Nullable BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return state.getValue(SEGMENT) == 0 ? new DispatchLabel(pos, state) : null;
+    }
+
     static int light(BlockState state) {
         return state.getValue(TALL) && state.getValue(SEGMENT) != 2 || state.getValue(LAMP) == 0 ? 0 : 5;
     }
@@ -124,7 +131,7 @@ final class TrafficSignal extends HorizontalDirectionalBlock {
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
         BlockPos base = base(pos, state);
-        TrafficControl.get(level).unpair(base);
+        TrafficControl.get(level).removeEquipment(level, base);
         if (!state.getValue(TALL)) return;
         for (int part = 0; part <= 2; part++) {
             BlockPos at = base.above(part);
@@ -156,6 +163,7 @@ final class TrafficSignal extends HorizontalDirectionalBlock {
             }
         }
         var ctc = TrafficControl.get(level);
+        if (!(level.getBlockEntity(pos) instanceof DispatchLabel)) DispatchLabel.refresh(level, pos);
         var device = ctc.device(pos);
         var tower = device == null ? null : ctc.tower(device.tower());
         var aspect = tower == null ? TrafficControl.Aspect.STOP : ctc.aspect(pos);
@@ -195,15 +203,15 @@ final class TrafficSignal extends HorizontalDirectionalBlock {
             if (!level.isLoaded(cell) || !RailNetwork.isRail(level.getBlockState(cell))) continue;
             for (var rail : RailNetwork.physicalRailsAt(level, cell)) {
                 if (!seen.add(RailRouting.Key.of(rail))) continue;
-                double distance = rail.project(origin);
+                double distance = hanging ? rail.path().projectHorizontally(origin.subtract(rail.origin())) : rail.project(origin);
                 Vec3 tangent = rail.path().tangent(distance);
                 if (Math.abs(tangent.dot(travel)) < 0.70) continue;
                 int direction = tangent.dot(travel) > 0 ? 1 : -1;
                 Vec3 delta = origin.subtract(rail.point(distance));
                 double right = -delta.dot(SwitchLayout.lateral(tangent.scale(direction)));
-                double along = Math.abs(delta.dot(tangent));
-                if (along > 0.15 || (hanging ? Math.abs(right) > 0.5 || delta.y < 1.8
-                    : right < 0.55 || right > 3.5 || delta.y > 1.6)) continue;
+                double along = Math.abs(delta.dot(hanging ? tangent.multiply(1, 0, 1).normalize() : tangent));
+                if (along > 0.15 || (hanging ? Math.abs(right) > 1.5 || delta.y < 1.8
+                    : right < -1.5 || right > 3.5 || Math.abs(right) < 0.55 || delta.y > 1.6)) continue;
                 var point = rail.point(distance);
                 boolean atExit = (direction > 0 ? rail.path().length - distance : distance) < 1e-5;
                 bindings.add(new Binding(rail.root(), rail.route(), direction, distance, delta.lengthSqr(),

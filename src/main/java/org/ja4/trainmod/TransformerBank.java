@@ -1,6 +1,9 @@
 package org.ja4.trainmod;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -30,6 +33,18 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
     static final int CAPACITY = 64_000;
     static final int TRACK_OFFSET = 3;
     static final IntegerProperty PART = IntegerProperty.create("part", 0, 11);
+
+    record Jumper(Vec3 near, Vec3 far) {
+        private static final double RISE = 0.14;
+        static final Codec<Jumper> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Vec3.CODEC.fieldOf("near").forGetter(Jumper::near),
+            Vec3.CODEC.fieldOf("far").forGetter(Jumper::far)
+        ).apply(instance, Jumper::new));
+
+        double length() { return near.distanceTo(far) + 2 * RISE; }
+
+        List<Vec3> points() { return List.of(near, near.add(0, RISE, 0), far.add(0, RISE, 0), far); }
+    }
 
     TransformerBank(Properties properties) {
         super(properties);
@@ -141,6 +156,7 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
         private long available;
         private long capacity = CAPACITY;
         private Vec3 tap;
+        private Jumper jumper;
         private BlockPos transmission;
 
         Bank(BlockPos pos, BlockState state) { super(Trainmod.TRANSFORMER_BANK_ENTITY.get(), pos, state); }
@@ -173,19 +189,21 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
             invalidateInput(level, worldPosition, getBlockState());
         }
 
-        void updateMeter(long available, long capacity, Vec3 tap, BlockPos transmission) {
+        void updateMeter(long available, long capacity, Vec3 tap, BlockPos transmission, Jumper jumper) {
             if (this.available == available && this.capacity == capacity && java.util.Objects.equals(this.tap, tap)
-                && java.util.Objects.equals(this.transmission, transmission)) return;
+                && java.util.Objects.equals(this.transmission, transmission) && java.util.Objects.equals(this.jumper, jumper)) return;
             this.available = available;
             this.capacity = capacity;
             this.tap = tap;
             this.transmission = transmission;
+            this.jumper = jumper;
             if (level != null) level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
         }
 
         float meterFraction() { return (float) ((double) available / capacity); }
         boolean live() { return available >= CatenaryPower.DRAW; }
         Vec3 tap() { return tap; }
+        Jumper jumper() { return jumper; }
         BlockPos transmission() { return transmission; }
 
         @Override
@@ -195,6 +213,7 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
             available = input.getLongOr("Available", 0);
             capacity = Math.max(CAPACITY, input.getLongOr("Capacity", CAPACITY));
             tap = input.read("Tap", Vec3.CODEC).orElse(null);
+            jumper = input.read("Jumper", Jumper.CODEC).orElse(null);
             transmission = input.read("Transmission", BlockPos.CODEC).orElse(null);
         }
 
@@ -210,6 +229,7 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
             tag.putLong("Available", available);
             tag.putLong("Capacity", capacity);
             if (tap != null) tag.store("Tap", Vec3.CODEC, tap);
+            if (jumper != null) tag.store("Jumper", Jumper.CODEC, jumper);
             if (transmission != null) tag.store("Transmission", BlockPos.CODEC, transmission);
             return tag;
         }

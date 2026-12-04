@@ -111,10 +111,19 @@ final class ClientRailPowerSmokeTest {
                 if (!hasColor(PlacementGhosts.transformerPreview(kit, context), PlacementGhosts.TRANSFORMER) || ++ticks < 5) return;
                 capture(client, "rail-power-transformer-preview.png");
                 LogUtils.getLogger().info("TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview");
+                ticks = 0;
                 phase++;
+                server.execute(() -> prepareDoubleFeed(server.getPlayerList().getPlayer(playerId), yard.east(17)));
             }
             case 4 -> {
-                if (++ticks >= 24) client.stop();
+                if (!(client.level.getBlockEntity(doubleBank(yard.east(17))) instanceof TransformerBank.Bank doubleBank)
+                    || doubleBank.jumper() == null || !doubleBank.live() || ++ticks < 20) return;
+                capture(client, "rail-power-double-track-jumper.png");
+                LogUtils.getLogger().info("TRAINMOD RAIL POWER CLIENT PASSED synchronized double-track feeder jumper");
+                phase++;
+            }
+            case 5 -> {
+                if (++ticks >= 28) client.stop();
             }
         }
     }
@@ -157,6 +166,25 @@ final class ClientRailPowerSmokeTest {
     private static BlockPos previewPos(BlockPos root) { return root.north().west(3); }
 
     private static BlockPos bankPos(BlockPos root) { return root.north(3).west(3); }
+
+    private static BlockPos doubleBank(BlockPos root) { return root.south(2).west(3); }
+
+    private static void prepareDoubleFeed(ServerPlayer player, BlockPos root) {
+        var level = player.level();
+        for (int x = -7; x <= 6; x++) for (int z = -5; z <= 11; z++) {
+            level.setBlockAndUpdate(root.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+        }
+        CatenaryPowerGameTest.straightLine(level, root, -2, 10);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), -2, 10);
+        for (int z : new int[]{0, 8})
+            CatenaryPowerGameTest.pole(level, root.south(z).west(), Trainmod.CATENARY_DOUBLE.get(), Direction.EAST);
+        CatenaryPowerGameTest.installBank(level, doubleBank(root), Direction.EAST).energy.set(32_000);
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        player.getAbilities().flying = true;
+        player.onUpdateAbilities();
+        player.teleportTo(level, root.getX() - 5.5, root.getY() + 2.5, root.getZ() - 4.5, Set.of(), -56, 11, true);
+    }
 
     private static void prepare(ServerPlayer player) {
         var level = player.level();

@@ -74,10 +74,11 @@ public final class CatenaryPower {
     }
 
     record SharedApproach(boolean firstEnd, boolean secondEnd, double length) {}
-    private record Tap(CatenaryReach.Key route, double distance, Vec3 point) {}
+    private record Tap(CatenaryReach.Key route, double distance, Vec3 point, Wire wire) {}
     record Contact(Vec3 point, Circuit circuit) {}
     record Range(double from, double to, boolean powered) {}
-    private record Feed(Tap tap, BlockPos transmission, Junction junction) {}
+    private record CrossFeed(Catenary.Attachment near, Catenary.Attachment far, TransformerBank.Jumper jumper) {}
+    private record Feed(Tap tap, BlockPos transmission, Junction junction, CrossFeed crossFeed) {}
     private record Graph(Map<Route, List<Section>> sections, Map<CatenaryReach.Key, CatenaryReach.Line> reach,
                          Map<BlockPos, Feed> feeds, Map<Junction, Circuit> circuits) {
         Circuit circuitAt(RailNetwork.Rail rail, int height, double distance) {
@@ -225,7 +226,7 @@ public final class CatenaryPower {
             BlockPos tip = TransmissionLines.nearestBankTip(level, pos, facing, lines.keySet());
             if (tap == null && tip == null) continue;
             Junction junction = tip == null ? new Junction() : lines.get(tip);
-            feeds.put(pos, new Feed(tap, tip, junction));
+            feeds.put(pos, new Feed(tap, tip, junction, tap == null ? null : findCrossFeed(level, tap, sections)));
         }
         Map<Junction, List<BlockPos>> grouped = new HashMap<>();
         feeds.forEach((pos, feed) -> grouped.computeIfAbsent(feed.junction.root(), ignored -> new ArrayList<>()).add(pos));
@@ -235,6 +236,7 @@ public final class CatenaryPower {
         sections.values().forEach(parts -> parts.forEach(section -> reach.add(section.path, section.height())));
         feeds.values().forEach(feed -> {
             if (feed.tap != null) reach.feed(feed.tap.route, feed.tap.distance, circuits.get(feed.junction.root()));
+            if (feed.crossFeed != null) reach.join(feed.crossFeed.near, feed.crossFeed.far, feed.crossFeed.jumper.length());
         });
         return new Graph(sections, reach.build(level), feeds, circuits);
     }
@@ -324,10 +326,30 @@ public final class CatenaryPower {
                     double score = offset + angle + 2 * Math.abs(dy) + 0.1 * Math.abs(contact.y - (root.getY() + 3));
                     if (score >= bestScore) continue;
                     bestScore = score;
-                    best = new Tap(new CatenaryReach.Key(rail, section.height()), distance, contact);
+                    best = new Tap(new CatenaryReach.Key(rail, section.height()), distance, contact, section.wire);
                 }
             }
             if (best != null) break;
+        }
+        return best;
+    }
+
+    private static CrossFeed findCrossFeed(Level level, Tap tap, Map<Route, List<Section>> sections) {
+        CrossFeed best = null;
+        double closest = 2.5 * 2.5;
+        for (var near : List.of(tap.wire.start, tap.wire.span.end())) {
+            var state = level.getBlockState(near.tower());
+            double distance = tap.point.subtract(near.contact()).horizontalDistanceSqr();
+            if (distance > closest || !(state.getBlock() instanceof CatenaryTower tower) || tower.kind != CatenaryTower.Kind.DOUBLE)
+                continue;
+            for (var far : Catenary.attachments(level, near.tower(), state)) {
+                if (far.contact().subtract(near.contact()).horizontalDistanceSqr() < 1.5 * 1.5) continue;
+                var parts = sections.getOrDefault(new Route(far.rail()), List.of());
+                if (parts.stream().noneMatch(section -> section.height() == far.offset() && section.covers(far.distance()))) continue;
+                best = new CrossFeed(near, far, new TransformerBank.Jumper(near.contact(), far.contact()));
+                closest = distance;
+                break;
+            }
         }
         return best;
     }
@@ -441,7 +463,8 @@ public final class CatenaryPower {
                 Circuit circuit = feed == null ? null : graph.circuits.get(feed.junction.root());
                 bank.updateMeter(circuit == null ? 0 : readings.computeIfAbsent(circuit, key -> key.available(level)),
                     circuit == null ? TransformerBank.CAPACITY : (long) circuit.banks.size() * TransformerBank.CAPACITY,
-                    feed == null || feed.tap == null ? null : feed.tap.point, feed == null ? null : feed.transmission);
+                    feed == null || feed.tap == null ? null : feed.tap.point, feed == null ? null : feed.transmission,
+                    feed == null || feed.crossFeed == null ? null : feed.crossFeed.jumper);
             }
         }
         CatenaryOverlay.send(level);

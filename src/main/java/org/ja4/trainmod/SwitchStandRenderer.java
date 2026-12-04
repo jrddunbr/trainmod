@@ -25,6 +25,7 @@ final class SwitchStandRenderer implements BlockEntityRenderer<SwitchStand, Swit
 
     static final class State extends BlockEntityRenderState {
         float rotation;
+        DispatchLabelRenderer.@org.jspecify.annotations.Nullable Label label;
     }
 
     @Override
@@ -32,13 +33,15 @@ final class SwitchStandRenderer implements BlockEntityRenderer<SwitchStand, Swit
 
     @Override
     public AABB getRenderBoundingBox(SwitchStand stand) {
-        return new AABB(stand.getBlockPos()).expandTowards(0, 0.25, 0);
+        var bounds = new AABB(stand.getBlockPos()).expandTowards(0, 0.45, 0);
+        return stand.displayName().isEmpty() ? bounds : bounds.inflate(2, 0, 2);
     }
 
     @Override
     public void extractRenderState(SwitchStand stand, State render, float partial, Vec3 camera,
                                    ModelFeatureRenderer.CrumblingOverlay breakProgress) {
         BlockEntityRenderer.super.extractRenderState(stand, render, partial, camera, breakProgress);
+        render.label = DispatchLabelRenderer.label(stand, camera, 1.4);
         var level = stand.getLevel();
         if (level == null) return;
         double now = level.getGameTime() + partial;
@@ -61,5 +64,6 @@ final class SwitchStandRenderer implements BlockEntityRenderer<SwitchStand, Swit
         head.forEach((color, model) -> collector.submitModelPart(model, pose, MATERIAL, state.lightCoords,
             OverlayTexture.NO_OVERLAY, null, 0xff000000 | color, 0));
         pose.popPose();
+        if (state.label != null) state.label.submit(pose, collector, state.lightCoords, camera);
     }
 }

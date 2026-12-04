@@ -1,30 +1,42 @@
 package org.ja4.trainmod;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
 import org.ja4.trainmod.TrafficPanelLayout.Point;
+import org.ja4.trainmod.TrafficPanelLayout.Track;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 final class RailwayConsoleScreen extends Screen {
-    private record Track(List<Point> points, TrafficDiagram.Edge edge, int continuation) {
-        Track(List<Point> points, TrafficDiagram.Edge edge) { this(points, edge, 0); }
-    }
+    private static final Component TIMETABLE_NAME = Component.translatable("gui.trainmod.timetable_name");
+    private static final int TIMETABLE_COLUMNS_TOP = 60;
+    private static final int TIMETABLE_ROWS_TOP = 79;
+
     private record Caption(String text, int x, int y, int color) {}
+    private record BoardControl(int node, ScreenRectangle bounds, Button button) {}
+    private record InterlockingBlock(String name, ScreenRectangle bounds) {}
 
     private final String token;
     private RailwayConsole.Page page;
     private final List<Track> tracks = new ArrayList<>();
+    private final List<BoardControl> boardControls = new ArrayList<>();
+    private final List<InterlockingBlock> interlockingBlocks = new ArrayList<>();
     private final java.util.Set<TrafficDiagram.Edge> buffers = new java.util.HashSet<>();
     private EditBox field;
     private Point[] positions = new Point[0];
+    private Point[] devicePoints = new Point[0];
     private boolean[] connected = new boolean[0];
     private int listPage;
     private int refresh;
@@ -33,6 +45,7 @@ final class RailwayConsoleScreen extends Screen {
     private int span;
     private int panelHeight;
     private int scrollX, scrollY, overflowX, overflowY, dragAxis;
+    private boolean trackPlan;
 
     private RailwayConsoleScreen(RailwayConsole.View view) {
         super(Component.literal("Railway"));
@@ -45,9 +58,17 @@ final class RailwayConsoleScreen extends Screen {
         if (gui.screen() instanceof RailwayConsoleScreen screen && screen.token.equals(view.token())) {
             var updated = RailwayConsole.decode(view);
             var focused = screen.field != null && screen.field.isFocused();
+            var focusedDevice = screen.boardControls.stream().filter(control -> control.button == screen.getFocused())
+                .map(control -> screen.page.nodes().get(control.node)).findFirst();
             screen.page = updated;
+            if (updated.editor() != null) screen.field = null;
             screen.rebuildWidgets();
             if (focused && screen.field != null) screen.setInitialFocus(screen.field);
+            else focusedDevice.ifPresent(device -> screen.boardControls.stream().filter(control -> {
+                var node = updated.nodes().get(control.node);
+                return control.button.isActive() && node.signal() == device.signal() && node.name().equals(device.name());
+            })
+                .findFirst().ifPresent(control -> screen.setInitialFocus(control.button)));
         } else {
             gui.setScreen(new RailwayConsoleScreen(view));
         }
@@ -76,30 +97,37 @@ final class RailwayConsoleScreen extends Screen {
     @Override
     protected void init() {
         span = Math.min(page.refresh() ? 620 : page.editor() != null ? 480 : 350, width - 16);
-        panelHeight = Math.min(270, height - 16);
+        panelHeight = Math.min(page.refresh() ? 360 : 270, height - 16);
         left = (width - span) / 2;
         top = (height - panelHeight) / 2;
         tracks.clear();
+        boardControls.clear();
+        interlockingBlocks.clear();
         buffers.clear();
         String existing = field == null ? null : field.getValue();
         field = null;
         if (page.refresh()) {
             board(existing);
         } else if (page.editor() != null) {
-            timetable(page.editor());
+            timetable(page.editor(), existing);
         } else {
-            list();
+            list(existing);
         }
         button("Done", left + span - 60, top + panelHeight - 25, 52, 18, this::onClose);
     }
 
-    private void timetable(RailwayConsole.Editor editor) {
+    private void timetable(RailwayConsole.Editor editor, String existing) {
+        int labelWidth = font.width(TIMETABLE_NAME) + 14;
+        field = new EditBox(font, left + labelWidth, top + 34, span - labelWidth - 8, 20, TIMETABLE_NAME);
+        field.setMaxLength(Timetable.MAX_NAME_LENGTH);
+        field.setValue(existing == null ? page.field() : existing);
+        addRenderableWidget(field);
         int column = (span - 24) / 2;
         int route = left + 8, stations = left + span - column - 8;
-        int step = Math.min(22, Math.max(10, (panelHeight - 108) / 6));
+        int step = timetableRowHeight();
         for (int i = 0; i < editor.stops().size(); i++) {
             var stop = editor.stops().get(i);
-            int y = top + 57 + i * step;
+            int y = top + TIMETABLE_ROWS_TOP + i * step;
             int actions = route + column - 60;
             action("↑", actions, y, 18, step - 2, stop.up());
             action("↓", actions + 20, y, 18, step - 2, stop.down());
@@ -107,7 +135,7 @@ final class RailwayConsoleScreen extends Screen {
         }
         for (int i = 0; i < editor.stations().size(); i++) {
             var station = editor.stations().get(i);
-            action(station.label(), stations, top + 57 + i * step, column, step - 2, station.action());
+            action(station.label(), stations, top + TIMETABLE_ROWS_TOP + i * step, column, step - 2, station.action());
         }
         int navY = top + panelHeight - 47;
         action("‹", route, navY, 22, 17, editor.routeBack());
@@ -118,18 +146,33 @@ final class RailwayConsoleScreen extends Screen {
         action(editor.loop() ? "Loop forever" : "Run once", route + 100, top + panelHeight - 25, 88, 18, editor.toggleLoop());
     }
 
+    private int timetableRowHeight() {
+        return Math.min(22, Math.max(10, (panelHeight - TIMETABLE_ROWS_TOP - 52) / 6));
+    }
+
     private void action(String label, int x, int y, int width, int height, int action) {
         button(label, x, y, width, height, () -> send(action)).active = action >= 0;
     }
 
-    private void list() {
-        int rows = Math.max(1, (panelHeight - 74) / 22);
-        int lastPage = Math.max(0, (page.choices().size() - 1) / rows);
+    private void list(String existing) {
+        int first = 0;
+        if (page.field() != null) {
+            int formWidth = span - 104;
+            field = new EditBox(font, left + 8, top + 42, formWidth, 20, Component.literal(page.title()));
+            field.setMaxLength(48);
+            field.setValue(existing == null ? page.field() : existing);
+            addRenderableWidget(field);
+            var submit = page.choices().getFirst();
+            button(submit.label(), left + span - 90, top + 42, 82, 20, () -> send(submit.action()));
+            first = 1;
+        }
+        int rows = Math.max(1, (panelHeight - 74) / 22 - first);
+        int lastPage = Math.max(0, (page.choices().size() - 1 - first) / rows);
         listPage = Math.min(listPage, lastPage);
-        int start = listPage * rows;
+        int start = first + listPage * rows;
         for (int j = 0; j < rows && j + start < page.choices().size(); j++) {
             var choice = page.choices().get(j + start);
-            button(choice.label(), left + 8, top + 42 + j * 22, span - 16, 20, () -> send(choice.action()));
+            button(choice.label(), left + 8, top + 42 + (first + j) * 22, span - 16, 20, () -> send(choice.action()));
         }
         if (lastPage > 0) {
             button("Previous", left + 8, top + panelHeight - 25, 65, 18, () -> scroll(-1)).active = listPage > 0;
@@ -156,11 +199,10 @@ final class RailwayConsoleScreen extends Screen {
             var restore = page.choices().get(2);
             button(restore.label(), left + span - 160, top + panelHeight - 25, 94, 18, () -> send(restore.action()));
         }
-        int graphHeight = Math.max(8, panelHeight - 161), graphWidth = Math.max(20, span - 128);
+        int graphHeight = Math.max(8, panelHeight - 154), graphWidth = Math.max(20, span - 128);
         var layout = TrafficPanelLayout.arrange(page.nodes(), page.edges(), left + 64, top + 83, graphWidth, graphHeight);
         overflowX = layout.width() - graphWidth;
         overflowY = layout.height() - graphHeight;
-        scrollX = Math.clamp(scrollX, 0, overflowX);
         positions = layout.points();
         connected = layout.connected();
         var lanes = new java.util.HashMap<List<Integer>, Integer>();
@@ -193,17 +235,28 @@ final class RailwayConsoleScreen extends Screen {
             if (edge.from() == edge.to() || start.y() == end.y() && interveningJunction(edge, start, end)) lane++;
             tracks.add(new Track(layout.track(edge.from(), edge.to(), lane), edge));
         }
-        separateTracks();
-        int lastTrack = tracks.stream().flatMap(track -> track.points.stream()).mapToInt(Point::y).max().orElse(graphTop());
+        boolean useTrackPlan = !routeSchematic();
+        if (useTrackPlan) drawTrackPlan(graphWidth, graphHeight);
+        int lastTrack = tracks.stream().flatMap(track -> track.points().stream()).mapToInt(Point::y).max().orElse(graphTop());
         overflowY = Math.max(overflowY, lastTrack + 18 - graphBottom());
+        controls(lastTrack);
+        if (useTrackPlan && !trackPlan) centerTrackPlan();
+        trackPlan = useTrackPlan;
+        scrollX = Math.clamp(scrollX, 0, overflowX);
         scrollY = Math.clamp(scrollY, 0, overflowY);
-        controls();
+        scrollControls();
     }
 
     private int graphLeft() { return left + 8; }
     private int graphTop() { return top + 65; }
     private int graphRight() { return left + span - 8; }
-    private int graphBottom() { return top + panelHeight - 60; }
+    private int graphBottom() { return top + panelHeight - 42; }
+    private int viewRight() { return graphRight() - (overflowY > 0 ? 6 : 0); }
+    private int viewBottom() { return graphBottom() - (overflowX > 0 ? 6 : 0); }
+
+    private boolean inGraphContent(double x, double y) {
+        return x >= graphLeft() && x < viewRight() && y >= graphTop() && y < viewBottom();
+    }
 
     private boolean inGraph(double x, double y) {
         return page.refresh() && x >= graphLeft() && x < graphRight() && y >= graphTop() && y < graphBottom();
@@ -215,12 +268,13 @@ final class RailwayConsoleScreen extends Screen {
         if (overflowY == 0) horizontal += vertical;
         else scrollY = Math.clamp(scrollY - (int) Math.round(vertical * 20), 0, overflowY);
         scrollX = Math.clamp(scrollX - (int) Math.round(horizontal * 20), 0, overflowX);
+        scrollControls();
         return true;
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && inGraph(event.x(), event.y())) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && inGraph(event.x(), event.y())) {
             if (overflowY > 0 && event.x() >= graphRight() - 6) dragAxis = 2;
             else if (overflowX > 0 && event.y() >= graphBottom() - 6) dragAxis = 1;
             if (dragAxis != 0) {
@@ -253,6 +307,7 @@ final class RailwayConsoleScreen extends Screen {
         int scroll = (int) Math.round(((horizontal ? x : y) - start - thumb / 2.0) * overflow / Math.max(1, size - thumb));
         if (horizontal) scrollX = Math.clamp(scroll, 0, overflow);
         else scrollY = Math.clamp(scroll, 0, overflow);
+        scrollControls();
     }
 
     private int barLength(boolean horizontal) {
@@ -272,52 +327,63 @@ final class RailwayConsoleScreen extends Screen {
             x + (horizontal ? offset + thumb : 5), y + (horizontal ? 5 : offset + thumb), 0xffa59571);
     }
 
-    private void separateTracks() {
+    private boolean routeSchematic() {
         var proposed = List.copyOf(tracks);
         tracks.clear();
-        int nextContinuation = 1;
         for (var track : proposed) {
             var route = avoidCrossing(track);
-            if (route != null) tracks.add(route);
-            else {
-                var from = track.points.getFirst();
-                var to = track.points.getLast();
-                tracks.add(continuation(track.edge, from, to, nextContinuation));
-                tracks.add(continuation(track.edge, to, from, nextContinuation++));
-            }
+            if (route == null) return false;
+            tracks.add(route);
         }
+        return true;
+    }
+
+    private void drawTrackPlan(int graphWidth, int graphHeight) {
+        var layout = TrafficTrackPlan.arrange(page.nodes(), page.edges(), left + 64, top + 83, graphWidth, graphHeight);
+        positions = layout.points();
+        connected = layout.connected();
+        overflowX = Math.max(0, layout.width() - graphWidth);
+        overflowY = 0;
+        tracks.clear();
+        buffers.clear();
+        for (int i = 0; i < page.edges().size(); i++) {
+            var edge = page.edges().get(i);
+            tracks.add(new Track(layout.tracks().get(i), edge));
+            if (!edge.external() && edge.terminal() != null && edge.terminal().buffer()) buffers.add(edge);
+        }
+    }
+
+    private void centerTrackPlan() {
+        int x = 0, y = 0, count = 0;
+        for (int i = 0; i < page.nodes().size(); i++) {
+            if (!connected[i]) continue;
+            x += positions[i].x();
+            y += positions[i].y();
+            count++;
+        }
+        if (count == 0) return;
+        scrollX = x / count - (graphLeft() + viewRight()) / 2;
+        scrollY = y / count - (graphTop() + viewBottom()) / 2;
     }
 
     private @org.jspecify.annotations.Nullable Track avoidCrossing(Track track) {
         if (!crosses(track)) return track;
-        var from = track.points.getFirst();
-        var to = track.points.getLast();
+        var from = track.points().getFirst();
+        var to = track.points().getLast();
         for (int lane = 1; lane <= 7; lane++) for (int side : new int[]{1, -1}) {
-            var detour = new Track(TrafficPanelLayout.track(from, to, lane * side), track.edge);
-            if (detour.points.stream().allMatch(point -> point.y() >= graphTop() + 5) && !crosses(detour)) return detour;
+            var detour = new Track(TrafficPanelLayout.track(from, to, lane * side), track.edge());
+            if (detour.points().stream().allMatch(point -> point.y() >= graphTop() + 5) && !crosses(detour)) return detour;
         }
         return null;
-    }
-
-    private Track continuation(TrafficDiagram.Edge edge, Point at, Point toward, int number) {
-        int x = Integer.signum(toward.x() - at.x());
-        int y = Integer.signum(toward.y() - at.y());
-        for (var step : List.of(new Point(x, y), new Point(x, 0), new Point(0, y), new Point(-x, 0), new Point(0, -y))) {
-            if (step.x() == 0 && step.y() == 0) continue;
-            var end = new Point(at.x() + 10 * step.x(), at.y() + 10 * step.y());
-            var test = new Track(List.of(at, end), edge, number);
-            if (!crosses(test)) return test;
-        }
-        return new Track(List.of(at), edge, number);
     }
 
     private boolean crosses(Track track) {
         for (var other : tracks) {
             var junctions = new ArrayList<Point>(2);
-            if (track.edge.from() == other.edge.from() || track.edge.from() == other.edge.to()) junctions.add(positions[track.edge.from()]);
-            if (track.edge.to() >= 0 && (track.edge.to() == other.edge.to() || track.edge.to() == other.edge.from()))
-                junctions.add(positions[track.edge.to()]);
-            if (TrafficPanelLayout.intersects(track.points, other.points, junctions)) return true;
+            if (track.edge().from() == other.edge().from() || track.edge().from() == other.edge().to()) junctions.add(positions[track.edge().from()]);
+            if (track.edge().to() >= 0 && (track.edge().to() == other.edge().to() || track.edge().to() == other.edge().from()))
+                junctions.add(positions[track.edge().to()]);
+            if (TrafficPanelLayout.intersects(track.points(), other.points(), junctions)) return true;
         }
         return false;
     }
@@ -359,32 +425,114 @@ final class RailwayConsoleScreen extends Screen {
         return left && right;
     }
 
-    private void controls() {
-        var devices = new ArrayList<Integer>();
-        for (int i = 0; i < page.nodes().size(); i++) if (!page.nodes().get(i).local()) devices.add(i);
-        devices.sort(java.util.Comparator.comparingInt((Integer id) -> positions[id].x()).thenComparingInt(id -> positions[id].y()));
-        int columns = Math.max(1, (span - 30) / 28);
-        int lastPage = Math.max(0, (devices.size() - 1) / columns);
-        listPage = Math.min(listPage, lastPage);
-        int start = listPage * columns;
-        int visible = Math.min(columns, devices.size() - start);
-        int lastX = left + 15 - 28;
-        for (int col = 0; col < visible; col++) {
-            int id = devices.get(col + start);
-            var node = page.nodes().get(id);
-            String caption = (node.signal() ? "S" : "W") + (col + start + 1);
-            int x = Math.clamp(positions[id].x() - 12, lastX + 28,
-                left + span - 40 - 28 * (visible - 1 - col));
-            lastX = x;
-            var button = Button.builder(Component.literal(caption), pressed -> send(node.action()))
-                .bounds(x, top + panelHeight - 49, 25, 16)
-                .tooltip(Tooltip.create(Component.literal(node.label()))).build();
-            button.active = node.action() >= 0;
-            addRenderableWidget(button);
+    private void controls(int lastTrack) {
+        var individual = new ArrayList<Integer>();
+        var groups = new LinkedHashMap<UUID, List<Integer>>();
+        var occupied = new ArrayList<ScreenRectangle>();
+        devicePoints = new Point[page.nodes().size()];
+        int orphan = 0;
+        int columns = Math.max(1, (graphRight() - graphLeft() - 20) / 36);
+        for (int i = 0; i < page.nodes().size(); i++) {
+            var node = page.nodes().get(i);
+            if (!connected[i]) {
+                positions[i] = new Point(graphLeft() + 22 + orphan % columns * 36, lastTrack + 24 + orphan / columns * 28);
+                orphan++;
+            }
+            var lamp = node.signal() ? TrafficPanelLayout.signalPoint(node, positions[i], tracks) : positions[i];
+            devicePoints[i] = lamp;
+            occupied.add(new ScreenRectangle(lamp.x() - 4, lamp.y() - 3, 9, 7));
+            if (node.signal()) {
+                overflowY = Math.max(overflowY, lamp.y() + 9 - graphBottom());
+                if (node.action() >= 0) addBoardControl(i, new ScreenRectangle(lamp.x() - 3, lamp.y() - 3, 7, 7));
+                continue;
+            }
+            if (node.interlockingId() == null) individual.add(i);
+            else groups.computeIfAbsent(node.interlockingId(), ignored -> new ArrayList<>()).add(i);
         }
-        if (lastPage > 0) {
-            button("‹", left + 13, top + panelHeight - 25, 24, 18, () -> scroll(-1)).active = listPage > 0;
-            button("›", left + 40, top + panelHeight - 25, 24, 18, () -> scroll(1)).active = listPage < lastPage;
+        for (var members : groups.values()) {
+            members.sort(Comparator.comparingInt((Integer i) -> positions[i].x()).thenComparingInt(i -> positions[i].y()));
+            String name = page.nodes().get(members.getFirst()).interlocking();
+            int buttonWidth = members.stream().mapToInt(i -> controlWidth(i)).max().orElseThrow();
+            int perRow = Math.clamp((graphRight() - graphLeft() - 24) / (buttonWidth + 4), 1, members.size());
+            int rows = Math.ceilDiv(members.size(), perRow);
+            int groupWidth = Math.max(perRow * (buttonWidth + 4) + 6, Math.min(span - 38, font.width(name) + 16));
+            int x = (positions[members.getFirst()].x() + positions[members.getLast()].x()) / 2;
+            int y = members.stream().mapToInt(i -> positions[i].y()).max().orElseThrow() + 7;
+            var bounds = controlPlace(occupied, lastTrack, x, y, groupWidth, rows * 19 + 16);
+            interlockingBlocks.add(new InterlockingBlock(name, bounds));
+            for (int i = 0; i < members.size(); i++) {
+                int row = i / perRow;
+                int count = Math.min(perRow, members.size() - row * perRow);
+                int start = bounds.left() + (groupWidth - (count * (buttonWidth + 4) - 4)) / 2;
+                addBoardControl(members.get(i), new ScreenRectangle(start + i % perRow * (buttonWidth + 4),
+                    bounds.top() + 14 + row * 19, buttonWidth, 15));
+            }
+        }
+        individual.sort(Comparator.comparingInt((Integer i) -> positions[i].y()).thenComparingInt(i -> devicePoint(i).x()));
+        for (int id : individual) {
+            var at = positions[id];
+            var bounds = controlPlace(occupied, lastTrack, devicePoint(id).x(), at.y() + 7, controlWidth(id), 15);
+            addBoardControl(id, bounds);
+        }
+    }
+
+    private int controlWidth(int id) {
+        return Math.clamp(font.width(page.nodes().get(id).name()) + 10, 23, 108);
+    }
+
+    private Point devicePoint(int id) {
+        return devicePoints[id];
+    }
+
+    private ScreenRectangle controlPlace(List<ScreenRectangle> occupied, int lastTrack, int x, int y, int w, int h) {
+        int leftEdge = graphLeft() + 4;
+        int rightEdge = Math.max(leftEdge + w, graphRight() + overflowX - 10);
+        int center = Math.clamp(x - w / 2, leftEdge, rightEdge - w);
+        for (int dy = 0; dy <= 54; dy += 9) for (int dx : new int[]{0, -12, 12, -24, 24, -42, 42}) {
+            int left = Math.clamp(center + dx, leftEdge, rightEdge - w);
+            var candidate = new ScreenRectangle(left, y + dy, w, h);
+            var margin = new ScreenRectangle(left - 2, y + dy - 2, w + 4, h + 4);
+            if (occupied.stream().noneMatch(margin::overlaps) && trackClear(margin))
+                return placeControl(occupied, candidate);
+        }
+        int bottom = occupied.stream().mapToInt(ScreenRectangle::bottom).max().orElse(lastTrack);
+        return placeControl(occupied, new ScreenRectangle(center, Math.max(bottom, lastTrack) + 7, w, h));
+    }
+
+    private ScreenRectangle placeControl(List<ScreenRectangle> occupied, ScreenRectangle bounds) {
+        occupied.add(bounds);
+        overflowX = Math.max(overflowX, bounds.right() + 10 - graphRight());
+        overflowY = Math.max(overflowY, bounds.bottom() + 10 - graphBottom());
+        return bounds;
+    }
+
+    private void addBoardControl(int id, ScreenRectangle bounds) {
+        var node = page.nodes().get(id);
+        String name = node.name();
+        if (!node.signal() && font.width(name) > bounds.width() - 8)
+            name = font.plainSubstrByWidth(name, bounds.width() - 14) + "…";
+        var builder = Button.builder(Component.literal(name), pressed -> send(node.action()))
+            .bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height());
+        var button = new Button.Plain(builder) {
+            @Override
+            public boolean isMouseOver(double x, double y) {
+                return inGraphContent(x, y) && super.isMouseOver(x, y);
+            }
+        };
+        button.active = node.action() >= 0;
+        button.setTooltip(Tooltip.create(Component.literal(node.label())));
+        addWidget(button);
+        boardControls.add(new BoardControl(id, bounds, button));
+    }
+
+    private void scrollControls() {
+        var viewport = new ScreenRectangle(graphLeft(), graphTop(), Math.max(0, viewRight() - graphLeft()),
+            Math.max(0, viewBottom() - graphTop()));
+        for (var control : boardControls) {
+            control.button.setX(control.bounds.left() - scrollX);
+            control.button.setY(control.bounds.top() - scrollY);
+            control.button.visible = viewport.overlaps(control.button.getRectangle());
+            if (!control.button.visible && getFocused() == control.button) setFocused(null);
         }
     }
 
@@ -413,14 +561,14 @@ final class RailwayConsoleScreen extends Screen {
         if (page.refresh()) {
             for (int x : new int[]{left + 7, left + span - 9}) for (int y : new int[]{top + 7, top + panelHeight - 9})
                 graphics.fill(x, y, x + 3, y + 3, 0xffb7a788);
-            graphics.fill(left + 8, top + 65, left + span - 8, top + panelHeight - 60, 0xff252521);
-            graphics.fill(left + 8, top + panelHeight - 56, left + span - 8, top + panelHeight - 29, 0xff343430);
-            int right = graphRight() - (overflowY > 0 ? 6 : 0), bottom = graphBottom() - (overflowX > 0 ? 6 : 0);
-            boolean pointing = mouseX >= graphLeft() && mouseX < right && mouseY >= graphTop() && mouseY < bottom;
-            graphics.enableScissor(graphLeft(), graphTop(), right, bottom);
+            graphics.fill(graphLeft(), graphTop(), graphRight(), graphBottom(), 0xff252521);
+            boolean pointing = inGraphContent(mouseX, mouseY);
+            graphics.enableScissor(graphLeft(), graphTop(), viewRight(), viewBottom());
             graphics.pose().pushMatrix().translate(-scrollX, -scrollY);
             String hover = drawGraph(graphics, pointing ? mouseX + scrollX : -100, pointing ? mouseY + scrollY : -100);
             graphics.pose().popMatrix();
+            for (var control : boardControls) if (!page.nodes().get(control.node).signal())
+                control.button.extractRenderState(graphics, pointing ? mouseX : -100, pointing ? mouseY : -100, partialTick);
             graphics.disableScissor();
             scrollbar(graphics, true, scrollX, overflowX);
             scrollbar(graphics, false, scrollY, overflowY);
@@ -430,15 +578,16 @@ final class RailwayConsoleScreen extends Screen {
             var editor = page.editor();
             int column = (span - 24) / 2;
             int route = left + 8, stations = left + span - column - 8;
-            int step = Math.min(22, Math.max(10, (panelHeight - 108) / 6));
+            int step = timetableRowHeight();
             int bottom = top + panelHeight - 52;
-            graphics.fill(route, top + 38, route + column, bottom, 0xff263840);
-            graphics.fill(stations, top + 38, stations + column, bottom, 0xff263840);
-            graphics.text(font, "Scheduled stops", route + 4, top + 43, 0xfff2e5c8);
-            graphics.text(font, "Add a station", stations + 4, top + 43, 0xfff2e5c8);
+            graphics.text(font, TIMETABLE_NAME, route, top + 40, 0xfff2e5c8);
+            graphics.fill(route, top + TIMETABLE_COLUMNS_TOP, route + column, bottom, 0xff263840);
+            graphics.fill(stations, top + TIMETABLE_COLUMNS_TOP, stations + column, bottom, 0xff263840);
+            graphics.text(font, "Scheduled stops", route + 4, top + TIMETABLE_COLUMNS_TOP + 5, 0xfff2e5c8);
+            graphics.text(font, "Add a station", stations + 4, top + TIMETABLE_COLUMNS_TOP + 5, 0xfff2e5c8);
             for (int i = 0; i < editor.stops().size(); i++) {
                 var label = editor.stops().get(i).label();
-                int y = top + 57 + i * step;
+                int y = top + TIMETABLE_ROWS_TOP + i * step;
                 graphics.text(font, font.plainSubstrByWidth(label, column - 66), route + 4, y + (step - 9) / 2, 0xfff2e5c8);
                 if (mouseX >= route && mouseX < route + column - 60 && mouseY >= y && mouseY < y + step
                     && font.width(label) > column - 66) graphics.setTooltipForNextFrame(font, Component.literal(label), mouseX, mouseY);
@@ -453,89 +602,112 @@ final class RailwayConsoleScreen extends Screen {
         String hover = "";
         var labels = new java.util.HashSet<String>();
         var captions = new ArrayList<Caption>();
+        BoardControl hovered = null;
+        BoardControl focused = null;
+        for (var control : boardControls) {
+            var from = devicePoint(control.node);
+            var bounds = control.bounds;
+            if (bounds.containsPoint(mouseX, mouseY) || near(from, mouseX, mouseY, 3)) hovered = control;
+            if (control.button.isFocused()) focused = control;
+            // A short stem labels a control directly below its device. Distant controls use a shared highlight.
+            if (!page.nodes().get(control.node).signal() && from.x() >= bounds.left() + 3
+                && from.x() < bounds.right() - 3 && bounds.top() - from.y() <= 18)
+                graphics.fill(from.x(), from.y() + 3, from.x() + 1, bounds.top(), 0xff696254);
+        }
         for (var track : tracks) {
-            var edge = track.edge;
-            int color = !edge.occupied().isEmpty() ? 0xffed5647 : edge.unknown() ? 0xff8b8170
+            var edge = track.edge();
+            boolean closed = edge.protection() != TrackProtection.Status.OPEN;
+            int color = closed ? edge.protection().color : !edge.occupied().isEmpty() ? 0xffed5647 : edge.unknown() ? 0xff8b8170
                 : edge.external() ? 0xffaea28c : 0xffe9dab3;
             int travel = 0;
-            int length = trackLength(track.points);
-            for (int j = 1; j < track.points.size(); j++) {
-                Point a = track.points.get(j - 1), b = track.points.get(j);
-                int steps = Math.max(1, trackLength(List.of(a, b)));
+            int length = trackLength(track.points());
+            int grayLength = Math.min(10, length / 2);
+            for (int j = 1; j < track.points().size(); j++) {
+                Point a = track.points().get(j - 1), b = track.points().get(j);
+                int steps = trackLength(List.of(a, b));
+                if (steps == 0) continue;
                 for (int i = 0; i <= steps; i++) {
                     int x = a.x() + (b.x() - a.x()) * i / steps;
                     int y = a.y() + (b.y() - a.y()) * i / steps;
+                    int offset = travel + i;
+                    boolean unselected = edge.unselectedFrom() && offset < grayLength
+                        || edge.unselectedTo() && length - offset < grayLength;
                     if (!edge.unknown() && !edge.external() || (travel + i) % 7 < 4)
-                        graphics.fill(x, y, x + 2, y + 2, color);
+                        graphics.fill(x, y, x + 2, y + 2, unselected && !closed ? 0xff787878 : color);
                     if (Math.abs(mouseX - x) < 5 && Math.abs(mouseY - y) < 5)
-                        hover = !edge.occupied().isEmpty() ? edge.occupied() : edge.external() ? "Outside CTC territory"
+                        hover = closed ? edge.protection().description + (edge.occupied().isEmpty() ? "" : " · " + edge.occupied())
+                            : !edge.occupied().isEmpty() ? edge.occupied() : unselected ? "Turnout not aligned"
+                            : edge.external() ? "Outside CTC territory"
                             : edge.unknown() ? "Occupancy unknown" : "Clear track";
                 }
                 travel += steps;
             }
-            if (track.continuation > 0) {
-                var end = track.points.getLast();
-                String tag = "↔" + track.continuation;
-                caption(captions, tag, end.x(), end.y() - 11, color);
-                if (near(end, mouseX, mouseY, 7)) hover = "Track continues at " + tag;
-            } else if (edge.to() < 0) {
-                Point end = track.points.getLast();
-                if (edge.external() && !buffers.contains(edge)) {
-                    int direction = end.x() < track.points.getFirst().x() ? -1 : 1;
-                    for (int step = 0; step < 5; step++)
-                        graphics.fill(end.x() - step * direction, end.y() - step, end.x() - step * direction + 1, end.y() + step + 1, color);
-                } else graphics.fill(end.x() - 1, end.y() - 2, end.x() + 2, end.y() + 3, color);
-            }
+            if (edge.to() < 0) drawTrackEnd(graphics, track, color);
             var stations = edge.stations().stream().sorted(java.util.Comparator.comparingDouble(TrafficDiagram.Label::distance)
                 .thenComparing(TrafficDiagram.Label::name)).toList();
             for (int i = 0; i < stations.size(); i++) {
                 var station = stations.get(i);
                 if (!labels.add(station.name() + ":" + station.distance() + ":" + edge.from())) continue;
-                var label = along(track.points, length * (i + 1) / (stations.size() + 1));
+                var label = along(track.points(), length * (i + 1) / (stations.size() + 1));
                 caption(captions, station.name(), label.x(), label.y() + 4, 0xffe9dab3);
             }
         }
-        var interlockings = new java.util.LinkedHashMap<String, List<Point>>();
         for (int i = 0; i < page.nodes().size(); i++) {
-            if (!connected[i]) continue;
-            var p = positions[i];
             var node = page.nodes().get(i);
-            if (!node.interlocking().isEmpty()) interlockings.computeIfAbsent(node.interlocking(), key -> new ArrayList<>()).add(p);
-            int x = node.signal() ? p.x() + (node.anchor() == i ? -3 : 3) : p.x();
-            int y = node.signal() ? p.y() - 5 : p.y();
+            var point = devicePoint(i);
+            int x = point.x(), y = point.y();
+            if (node.signal() && connected[i]) {
+                var anchor = positions[i];
+                int dx = anchor.x() - x, dy = anchor.y() - y;
+                int steps = Math.max(Math.abs(dx), Math.abs(dy));
+                for (int step = 1; step < steps; step++) {
+                    int stemX = x + (int) Math.round((double) dx * step / steps);
+                    int stemY = y + (int) Math.round((double) dy * step / steps);
+                    graphics.fill(stemX, stemY, stemX + 1, stemY + 1, 0xff827969);
+                }
+            }
             graphics.fill(x - 2, y - 2, x + 3, y + 3, 0xff151512);
             graphics.fill(x - 1, y - 1, x + 2, y + 2, node.color() | 0xff000000);
             if (Math.abs(mouseX - x) < 4 && Math.abs(mouseY - y) < 5) hover = node.label();
         }
-        interlockings.forEach((name, members) -> {
-            interlockingCaption(captions, name, members);
-        });
         for (var caption : captions) graphics.centeredText(font, caption.text, caption.x, caption.y, caption.color);
+        for (var block : interlockingBlocks) {
+            var bounds = block.bounds;
+            graphics.fill(bounds.left(), bounds.top(), bounds.right(), bounds.bottom(), 0xffa17d48);
+            graphics.fill(bounds.left() + 1, bounds.top() + 1, bounds.right() - 1, bounds.bottom() - 1, 0xff343027);
+            String title = font.plainSubstrByWidth(block.name, bounds.width() - 10);
+            graphics.centeredText(font, title, bounds.left() + bounds.width() / 2, bounds.top() + 3, 0xffe8b66a);
+        }
+        var highlighted = hovered != null ? hovered : focused;
+        if (highlighted != null) {
+            var point = devicePoint(highlighted.node);
+            var bounds = highlighted.bounds;
+            graphics.outline(point.x() - 3, point.y() - 3, 7, 7, 0xffe8b66a);
+            if (!page.nodes().get(highlighted.node).signal())
+                graphics.outline(bounds.left() - 1, bounds.top() - 1, bounds.width() + 2, bounds.height() + 2, 0xffe8b66a);
+        }
+        if (hovered != null) hover = page.nodes().get(hovered.node).label();
         return hover;
     }
 
-    private void interlockingCaption(List<Caption> captions, String name, List<Point> members) {
-        String label = font.plainSubstrByWidth(name, span - 32);
-        int half = font.width(label) / 2 + 2;
-        int minX = members.stream().mapToInt(Point::x).min().orElseThrow();
-        int maxX = members.stream().mapToInt(Point::x).max().orElseThrow();
-        int minY = members.stream().mapToInt(Point::y).min().orElseThrow();
-        int maxY = members.stream().mapToInt(Point::y).max().orElseThrow();
-        int x = (minX + maxX) / 2, y = (minY + maxY) / 2;
-        var above = new Point(x, minY - 13);
-        var below = new Point(x, maxY + 7);
-        var west = new Point(minX - half - 5, y - 3);
-        var east = new Point(maxX + half + 5, y - 3);
-        boolean belowCenter = y >= (graphTop() + graphBottom() + overflowY) / 2;
-        var placements = belowCenter ? List.of(below, west, east, above) : List.of(above, east, west, below);
-        for (var at : placements) {
-            if (at.x() - half < graphLeft() || at.x() + half > graphRight() + overflowX || at.y() < graphTop() + 2
-                || at.y() + 9 > graphBottom() + overflowY || !captionClear(captions, at.x(), at.y(), half, true)) continue;
-            captions.add(new Caption(label, at.x(), at.y(), 0xffe8b66a));
-            return;
+    private void drawTrackEnd(GuiGraphicsExtractor graphics, Track track, int color) {
+        var end = track.points().getLast();
+        var before = track.points().reversed().stream().filter(point -> !point.equals(end)).findFirst().orElse(end);
+        double angle = Math.atan2(end.y() - before.y(), end.x() - before.x());
+        double compass = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+        int dx = (int) Math.round(Math.cos(compass)), dy = (int) Math.round(Math.sin(compass));
+        if (track.edge().external() && !buffers.contains(track.edge())) {
+            for (int step = 0; step < 5; step++) for (int across = -step; across <= step; across++) {
+                int x = end.x() - step * dx - across * dy;
+                int y = end.y() - step * dy + across * dx;
+                graphics.fill(x, y, x + 1, y + 1, color);
+            }
+        } else {
+            for (int across = -2; across <= 2; across++) {
+                int x = end.x() - across * dy, y = end.y() + across * dx;
+                graphics.fill(x, y, x + 2, y + 2, color);
+            }
         }
-        var at = belowCenter ? west : east;
-        caption(captions, name, at.x(), at.y(), 0xffe8b66a);
     }
 
     private void caption(List<Caption> captions, String name, int x, int y, int color) {
@@ -555,24 +727,28 @@ final class RailwayConsoleScreen extends Screen {
     }
 
     private boolean captionClear(List<Caption> captions, int center, int y, int halfWidth, boolean avoidTrack) {
-        int leftEdge = center - halfWidth, rightEdge = center + halfWidth;
         for (var label : captions) if (Math.abs(label.y - y) < 10
             && Math.abs(label.x - center) < halfWidth + font.width(label.text) / 2 + 1) return false;
+        var bounds = new ScreenRectangle(center - halfWidth, y - 1, 2 * halfWidth + 1, 10);
+        if (interlockingBlocks.stream().anyMatch(block -> block.bounds.overlaps(bounds))
+            || boardControls.stream().anyMatch(control -> control.bounds.overlaps(bounds))) return false;
         if (!avoidTrack) return true;
         for (int i = 0; i < page.nodes().size(); i++) {
-            if (!connected[i]) continue;
-            var point = positions[i];
-            int lampY = point.y() - (page.nodes().get(i).signal() ? 5 : 0);
-            if (point.x() + 5 >= leftEdge && point.x() - 5 <= rightEdge && lampY >= y - 2 && lampY <= y + 8) return false;
+            var lamp = devicePoint(i);
+            if (bounds.overlaps(new ScreenRectangle(lamp.x() - 4, lamp.y() - 3, 9, 7))) return false;
         }
-        for (var track : tracks) for (int i = 1; i < track.points.size(); i++) {
-            var a = track.points.get(i - 1);
-            var b = track.points.get(i);
-            int minX = Math.max(leftEdge, Math.min(a.x(), b.x())), maxX = Math.min(rightEdge, Math.max(a.x(), b.x()));
+        return trackClear(bounds);
+    }
+
+    private boolean trackClear(ScreenRectangle bounds) {
+        for (var track : tracks) for (int i = 1; i < track.points().size(); i++) {
+            var a = track.points().get(i - 1);
+            var b = track.points().get(i);
+            int minX = Math.max(bounds.left(), Math.min(a.x(), b.x())), maxX = Math.min(bounds.right(), Math.max(a.x(), b.x()));
             if (minX > maxX) continue;
             int fromY = a.x() == b.x() ? a.y() : a.y() + (b.y() - a.y()) * (minX - a.x()) / (b.x() - a.x());
             int toY = a.x() == b.x() ? b.y() : a.y() + (b.y() - a.y()) * (maxX - a.x()) / (b.x() - a.x());
-            if (Math.max(fromY, toY) >= y - 1 && Math.min(fromY, toY) <= y + 9) return false;
+            if (Math.max(fromY, toY) >= bounds.top() && Math.min(fromY, toY) <= bounds.bottom()) return false;
         }
         return true;
     }

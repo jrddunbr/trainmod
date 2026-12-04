@@ -155,8 +155,19 @@ public final class TrainClient {
     }
 
     @SubscribeEvent
-    static void registerFuelHud(RegisterGuiLayersEvent event) {
+    static void registerHud(RegisterGuiLayersEvent event) {
         event.registerAbove(VanillaGuiLayers.HOTBAR, Identifier.fromNamespaceAndPath(Trainmod.ID, "fuel_gauges"), TrainFuelHud::extract);
+        if (!ModList.get().isLoaded("jade")) {
+            event.registerAbove(VanillaGuiLayers.CROSSHAIR, Identifier.fromNamespaceAndPath(Trainmod.ID, "timetable"), (graphics, delta) -> {
+                var client = Minecraft.getInstance();
+                if (client.player == null || client.player.isSpectator() || client.gui.hud.isHidden() || client.gui.screen() != null
+                    || !(client.hitResult instanceof EntityHitResult hit) || !(hit.getEntity() instanceof TrainVehicle car)) return;
+                car.nextTimetableStop().ifPresent(stop -> {
+                    var label = net.minecraft.network.chat.Component.translatable("tooltip.trainmod.timetable_next_stop", stop);
+                    graphics.centeredText(client.font, label, graphics.guiWidth() / 2, graphics.guiHeight() / 2 + 13, 0xfff2e5c8);
+                });
+            });
+        }
     }
 
     @SubscribeEvent
@@ -180,24 +191,25 @@ public final class TrainClient {
         event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
+        event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());
         event.registerBlockEntityRenderer(Trainmod.CATENARY_ANCHOR.get(), context -> new CatenaryRenderer());
         event.registerBlockEntityRenderer(Trainmod.TRANSFORMER_BANK_ENTITY.get(), context -> new RailPowerRenderer.BankRenderer());
     }
 
     @SubscribeEvent
-    static void restoreSwitchRenderers(net.neoforged.neoforge.event.level.ChunkEvent.Load event) {
+    static void restoreTrackRenderers(net.neoforged.neoforge.event.level.ChunkEvent.Load event) {
         var chunk = event.getChunk();
         if (!chunk.getLevel().isClientSide()) return;
-        // Old worlds contain the same switch blocks without a renderer block entity.
+        // Old worlds contain these blocks without the block entities used by their renderers.
         var sections = chunk.getSections();
         for (int index = 0; index < sections.length; index++) {
             var section = sections[index];
-            if (!section.maybeHas(TrainClient::hasSwitchRenderer)) continue;
+            if (!section.maybeHas(TrainClient::hasTrackRenderer)) continue;
             int baseY = chunk.getSectionYFromSectionIndex(index) * 16;
             for (int y = 0; y < 16; y++) {
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
-                        if (hasSwitchRenderer(section.getBlockState(x, y, z))) {
+                        if (hasTrackRenderer(section.getBlockState(x, y, z))) {
                             chunk.getBlockEntity(new net.minecraft.core.BlockPos(chunk.getPos().getMinBlockX() + x, baseY + y,
                                 chunk.getPos().getMinBlockZ() + z), net.minecraft.world.level.chunk.LevelChunk.EntityCreationType.IMMEDIATE);
                         }
@@ -207,8 +219,9 @@ public final class TrainClient {
         }
     }
 
-    private static boolean hasSwitchRenderer(net.minecraft.world.level.block.state.BlockState state) {
+    private static boolean hasTrackRenderer(net.minecraft.world.level.block.state.BlockState state) {
         return state.getBlock() instanceof RailwayBlocks.Stand
+            || state.getBlock() instanceof TrafficSignal && state.getValue(TrafficSignal.SEGMENT) == 0
             || state.getBlock() instanceof TrackBlock.Turnout turnout && turnout.panel(state) != null;
     }
 

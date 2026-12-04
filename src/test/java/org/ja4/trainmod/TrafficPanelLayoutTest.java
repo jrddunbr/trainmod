@@ -100,6 +100,12 @@ final class TrafficPanelLayoutTest {
         }
         var scrollable = TrafficPanelLayout.arrange(approachSignals, endsRemoved, 0, 0, 65, 20);
         assertTrue(scrollable.width() > 65 && scrollable.height() > 20);
+        var scrollablePoints = scrollable.points();
+        assertTrue(scrollablePoints[16].y() - scrollablePoints[18].y() >= 28
+            && scrollablePoints[14].y() - scrollablePoints[16].y() >= 28,
+            "The compact viewport leaves room between yard tracks for the signal controls");
+        assertTrue(scrollablePoints[5].x() - scrollablePoints[4].x() >= 32,
+            "Adjacent controls keep their column spacing on a narrow board");
     }
 
     @Test
@@ -131,6 +137,32 @@ final class TrafficPanelLayoutTest {
     }
 
     @Test
+    void opposingSignalsSitOnTheirRightSidesOnARotatedTrackPlan() {
+        var southbound = signal(0, 0, 1);
+        var northbound = signal(0, 0, -1);
+        var nodes = List.of(southbound, node(1, 0, 14), northbound);
+        var edge = trace(0, 1, 0, 0, 0, 14);
+        var plan = TrafficTrackPlan.arrange(nodes, List.of(edge), 0, 0, 400, 100);
+        var tracks = List.of(new TrafficPanelLayout.Track(plan.tracks().getFirst(), edge));
+        var anchor = plan.points()[0];
+        assertEquals(new TrafficPanelLayout.Point(anchor.x(), anchor.y() + 6), TrafficPanelLayout.signalPoint(southbound, anchor, tracks));
+        assertEquals(new TrafficPanelLayout.Point(anchor.x(), anchor.y() - 6), TrafficPanelLayout.signalPoint(northbound, anchor, tracks));
+    }
+
+    @Test
+    void diagonalSignalUsesItsTravelDirectionAtTheEndOfAnEdge() {
+        var edge = trace(0, 1, 0, 0, 6, 6);
+        var anchor = new TrafficPanelLayout.Point(30, 30);
+        var tracks = List.of(new TrafficPanelLayout.Track(List.of(new TrafficPanelLayout.Point(10, 10), anchor), edge));
+        assertEquals(new TrafficPanelLayout.Point(26, 34), TrafficPanelLayout.signalPoint(signal(1, 1, 1), anchor, tracks));
+        assertEquals(new TrafficPanelLayout.Point(34, 26), TrafficPanelLayout.signalPoint(signal(1, -1, -1), anchor, tracks));
+    }
+
+    private static RailwayConsole.Node signal(int anchor, double travelX, double travelZ) {
+        return new RailwayConsole.Node("Signal", 0, -1, anchor, true, "", 0, 0, false, "S1", null, travelX, travelZ);
+    }
+
+    @Test
     void branchAndReturnLinesUseOnlyHorizontalVerticalAndDiagonalSegments() {
         var start = new TrafficPanelLayout.Point(20, 10);
         for (int x : new int[]{5, 20, 23, 120}) for (int y : new int[]{2, 10, 38}) for (int lane = 0; lane <= 2; lane++) {
@@ -144,6 +176,40 @@ final class TrafficPanelLayoutTest {
                 assertTrue(dx == 0 || dy == 0 || dx == dy);
             }
         }
+    }
+
+    @Test
+    void trackPlanDrawsAContinuousWyeAndShortensTheLongApproach() {
+        var nodes = List.of(node(0, -180, 0), node(1, 0, 0), node(2, 12, 0), node(3, 6, 6));
+        var edges = List.of(trace(0, 1, -180, 0, 180, 0), trace(1, 2, 0, 0, 12, 0),
+            trace(1, 3, 0, 0, 3, 3, 0, 3, 3, 0), trace(3, 2, 6, 6, 6, -6),
+            trace(3, -1, 6, 6, 3, 0, 3, 3));
+        var plan = TrafficTrackPlan.arrange(nodes, edges, 0, 0, 200, 160);
+        assertEquals(edges.size(), plan.tracks().size());
+        for (int i = 0; i < edges.size(); i++) {
+            var edge = edges.get(i);
+            var track = plan.tracks().get(i);
+            assertEquals(plan.points()[edge.from()], track.getFirst());
+            if (edge.to() >= 0) assertEquals(plan.points()[edge.to()], track.getLast());
+        }
+        assertTrue(plan.tracks().get(2).size() >= 4, "The route retains its intermediate bends");
+        assertTrue(plan.points()[1].x() - plan.points()[0].x() < plan.points()[2].x() - plan.points()[1].x(),
+            "The long empty approach uses less board space than the wye");
+        assertTrue(plan.points()[3].y() > plan.points()[1].y(), "The branch stays on its physical side of the main");
+
+        var outside = new java.util.ArrayList<>(edges);
+        var distant = trace(2, -1, 12, 0, 180, -70, 200, -20);
+        outside.add(new TrafficDiagram.Edge(2, -1, 400, false, "", true, 1, List.of(), null, false, false, distant.trace()));
+        var withLead = TrafficTrackPlan.arrange(nodes, outside, 0, 0, 200, 160);
+        var lead = withLead.tracks().getLast();
+        assertEquals(withLead.points()[2], lead.getFirst());
+        assertTrue(withLead.width() <= plan.width() + 45 && lead.getLast().y() < lead.getFirst().y(),
+            "An approach outside tower territory keeps its direction without taking up the canvas");
+    }
+
+    private static TrafficDiagram.Edge trace(int from, int to, int... deltas) {
+        int[] coordinates = java.util.Arrays.stream(deltas).map(delta -> delta * TrafficDiagram.TRACE_UNITS_PER_BLOCK).toArray();
+        return new TrafficDiagram.Edge(from, to, 0, false, "", false, 0, List.of(), null, false, false, coordinates);
     }
 
     private static TrafficPanelLayout.Point[] layout(List<RailwayConsole.Node> nodes, TrafficDiagram.Edge... edges) {

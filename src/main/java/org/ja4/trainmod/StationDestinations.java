@@ -72,6 +72,15 @@ final class StationDestinations extends SavedData {
         }
     }
 
+    void trackUpgraded(ServerLevel level, TrackUpgrade upgrade) {
+        stops.replaceAll((sign, stop) -> {
+            var at = upgrade.relocate(level, stop.rail(), stop.route(), stop.distance(), 1);
+            if (at == null) return stop;
+            setDirty();
+            return new Stop(sign, stop.name(), at.rail().root(), at.rail().route(), at.distance(), stop.id());
+        });
+    }
+
     static List<RailRouting.Goal> berths(ServerLevel level, Stop stop, double engineLength, double trainLength) {
         var key = new RailRouting.Key(stop.rail(), stop.route());
         var marker = List.of(new RailRouting.Goal(key, stop.distance(), 0));

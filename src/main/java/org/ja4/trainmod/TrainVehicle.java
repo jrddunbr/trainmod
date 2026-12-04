@@ -154,6 +154,8 @@ final class TrainVehicle extends VehicleEntity {
     private static final double ONE_MPH = 0.44704 / 20;
     private static final double COUPLING_NOTICE_RADIUS = 16;
     private static final int MAX_CONSIST_VEHICLES = 24;
+    static final double TROLLEY_TOP_SPEED = P5a.TOP_SPEED * 2 / 3;
+    private static final double AUTOMATIC_TRAIN_CLEARANCE = 0.5;
     private static final int BALLAST_RECHECK_DISTANCE = 32;
     private static final int BALLAST_RECHECK_BATCH = 4;
 
@@ -228,12 +230,21 @@ final class TrainVehicle extends VehicleEntity {
         SynchedEntityData.defineId(TrainVehicle.class, Trainmod.CARGO_SUMMARY_DATA.get());
     private static final EntityDataAccessor<Boolean> TICKETED =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<String> TIMETABLE_NAME =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Optional<Component>> TIMETABLE_NEXT_STOP =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.OPTIONAL_COMPONENT);
     private final @Nullable TrolleyOperation trolley;
     private static final String CREW_TAG = "trainmod_trolley_driver";
     private static final List<String> CREW_NAMES = List.of("Arthur", "Clara", "Edwin", "Elsie", "Frank", "Helen", "Walter", "Ruth");
     private @Nullable UUID destination;
+    private RailRouting.@Nullable TrackDestination trackDestination;
     private boolean ticketBoarding;
+    private final Set<UUID> goldenRiders = new HashSet<>();
     private Set<UUID> pendingSignals = Set.of();
+    private Set<BlockPos> pendingPoints = Set.of();
+    private long nextRouteRequest;
+    private int lastRouteDirection;
     private final @Nullable CatenaryWorkCar catenaryCrew;
     private @Nullable UUID craneOwner;
     private final float[] previousPantograph = {Pantographs.folded(0, null), Pantographs.folded(1, null)};
@@ -252,6 +263,8 @@ final class TrainVehicle extends VehicleEntity {
         super.defineSynchedData(builder);
         builder.define(BANK, 0f);
         builder.define(TICKETED, false);
+        builder.define(TIMETABLE_NAME, "");
+        builder.define(TIMETABLE_NEXT_STOP, Optional.empty());
         builder.define(FRONT_SEAT, -1);
         builder.define(REAR_SEAT, -1);
         builder.define(FRONT_COUPLED, -1);
@@ -538,7 +551,7 @@ final class TrainVehicle extends VehicleEntity {
                 && getPassengers().stream().noneMatch(net.minecraft.world.entity.npc.villager.Villager.class::isInstance);
         if (passenger instanceof Player player && level() instanceof ServerLevel server) {
             var service = automaticTrolley(server);
-            if (service != null && !ticketBoarding && !service.trolley.authorizedRider(player.getUUID())) return false;
+            if (service != null && !ticketBoarding && !hasGoldenRide(player) && !service.trolley.authorizedRider(player.getUUID())) return false;
             if (trolley != null) return service != null ? entityData.get(REAR_SEAT) < 0 : getPassengers().size() < 2;
         }
         if (treecuttersCrew != null) return passenger instanceof TreecuttersWorker && getPassengers().isEmpty();
@@ -708,6 +721,7 @@ final class TrainVehicle extends VehicleEntity {
         boolean wasDriver = getControllingPassenger() == passenger;
         super.removePassenger(passenger);
         if (passenger instanceof Player && level() instanceof ServerLevel level) {
+            goldenRiders.remove(passenger.getUUID());
             var service = automaticTrolley(level);
             if (service != null) service.trolley.leave(passenger.getUUID());
         }
@@ -751,20 +765,37 @@ final class TrainVehicle extends VehicleEntity {
         if (!(level() instanceof ServerLevel level)) {
             return InteractionResult.SUCCESS;
         }
+        ItemStack held = player.getItemInHand(hand);
+        if (held.is(Trainmod.GOLDEN_TICKET.get())) {
+            boardWithGoldenTicket(level, player);
+            return InteractionResult.SUCCESS;
+        }
         if (RosterItem.heldBy(player)) {
             if (player instanceof ServerPlayer server) RosterMenu.open(server, this);
             return InteractionResult.SUCCESS;
         }
-        ItemStack held = player.getItemInHand(hand);
+        if (held.is(Trainmod.TIMETABLE.get()) && player instanceof ServerPlayer server) {
+            var saved = held.get(Trainmod.TIMETABLE_ROUTE.get());
+            if (saved == null || saved.stops().isEmpty()) {
+                var coach = timetableCoach(level, automaticTrolley(level));
+                var route = coach == null ? null : coach.trolley.installedRoute();
+                if (route == null) Timetable.ensureNamed(level, held);
+                else held.set(Trainmod.TIMETABLE_ROUTE.get(), route);
+                message(server, route == null ? "timetable_missing" : "timetable_copied");
+                return InteractionResult.SUCCESS;
+            }
+            if (trolley != null) {
+                RailwayConsole.start(server, this, hand);
+                return InteractionResult.SUCCESS;
+            }
+        }
         boolean secondary = player.isSecondaryUseActive();
         var frame = currentFrame(position());
         Vec3 local = frame.local(position().add(hit));
         var control = secondary && kind.passengerCar() ? null : clickedControl(player, frame, local);
         int clickedEnd = control == null ? -1 : control.couplerEnd();
         var crew = trolley != null && control == null ? trolleyDriver() : null;
-        if (trolley != null && held.is(Trainmod.TIMETABLE.get()) && player instanceof ServerPlayer server) {
-            RailwayConsole.start(server, this, hand);
-        } else if ((kind.powered || kind == Kind.TENDER) && held.is(Items.COMPASS) && player instanceof ServerPlayer server) {
+        if ((kind.powered || kind == Kind.TENDER) && held.is(Items.COMPASS) && player instanceof ServerPlayer server) {
             TrainVehicle engine = kind == Kind.TENDER ? directSteamEngine(level) : this;
             if (engine != null) RailwayConsole.destination(server, engine);
         } else if (held.is(Trainmod.COUPLER.get())) {
@@ -1026,6 +1057,8 @@ final class TrainVehicle extends VehicleEntity {
         return isAlive() && (treecuttersActive() || working && (kind == Kind.TUNNEL_BORE || kind == Kind.BALLAST_CAR));
     }
 
+    boolean maintenanceActive() { return sortsCargo() || isAlive() && kind == Kind.CATENARY_CAR && craneEnabled(); }
+
     private void sortTrainCargo(ServerLevel level) {
         var train = loadedTrain(level).stream().filter(TrainVehicle::isAlive).distinct().toList();
         if (train.stream().noneMatch(car -> car.sortsCargo() && car.getUUID().compareTo(getUUID()) < 0)) {
@@ -1135,9 +1168,36 @@ final class TrainVehicle extends VehicleEntity {
 
     boolean ticketedConsist() { return entityData.get(TICKETED); }
 
+    String timetableName() { return entityData.get(TIMETABLE_NAME); }
+
+    Optional<Component> nextTimetableStop() { return entityData.get(TIMETABLE_NEXT_STOP); }
+
     void installService(Timetable.Route route, int first) { if (trolley != null) trolley.install(route, first); }
 
-    void setDestination(@Nullable UUID destination) { this.destination = destination; }
+    private @Nullable TrainVehicle timetableCoach(ServerLevel level, @Nullable TrainVehicle active) {
+        if (active != null) return active;
+        if (trolley != null && trolley.installedRoute() != null) return this;
+        if (links[0] == null && links[1] == null) return null;
+        for (var car : loadedTrain(level)) {
+            if (car.trolley != null && car.trolley.installedRoute() != null) return car;
+        }
+        return null;
+    }
+
+    void setDestination(@Nullable UUID destination) {
+        if (level() instanceof ServerLevel level) TrafficControl.get(level).cancelCabApproach(level, this);
+        this.destination = destination;
+        trackDestination = null;
+        pendingSignals = Set.of();
+        pendingPoints = Set.of();
+        nextRouteRequest = 0;
+        lastRouteDirection = 0;
+    }
+
+    void setTrackDestination(RailRouting.TrackDestination destination) {
+        setDestination(null);
+        trackDestination = destination;
+    }
 
     double trafficSpeed() { return speed; }
 
@@ -1171,11 +1231,23 @@ final class TrainVehicle extends VehicleEntity {
         if (!kind.passengerCar()) return;
         var service = automaticTrolley(level);
         entityData.set(TICKETED, service != null);
+        if (tickCount % 5 == 0) updateTimetableDisplay(level, service);
         if (service == null) return;
         for (var passenger : List.copyOf(getPassengers())) {
-            if (passenger instanceof Player && !service.trolley.authorizedRider(passenger.getUUID())) passenger.stopRiding();
+            if (passenger instanceof Player player && !hasGoldenRide(player)
+                && !service.trolley.authorizedRider(player.getUUID())) player.stopRiding();
         }
         if (coachDeck != null) coachDeck.enforceTickets(this);
+    }
+
+    private void updateTimetableDisplay(ServerLevel level, @Nullable TrainVehicle service) {
+        var coach = timetableCoach(level, service);
+        var route = coach == null ? null : coach.trolley.installedRoute();
+        entityData.set(TIMETABLE_NAME, route == null ? "" : route.name());
+        var next = route == null ? null : service == null ? route.stops().getFirst() : service.trolley.destination();
+        var station = next == null ? null : StationDestinations.get(level).byId(next);
+        entityData.set(TIMETABLE_NEXT_STOP, next == null ? Optional.empty() : Optional.of(station == null
+            ? Component.translatable("tooltip.trainmod.timetable_unavailable_stop") : Component.literal(station.name())));
     }
 
     boolean startTicketedRide(Player player) {
@@ -1185,6 +1257,37 @@ final class TrainVehicle extends VehicleEntity {
         } finally {
             ticketBoarding = false;
         }
+    }
+
+    boolean hasGoldenRide(Player player) {
+        return player.isCreative() && goldenRiders.contains(player.getUUID());
+    }
+
+    private void boardWithGoldenTicket(ServerLevel level, Player player) {
+        if (!player.isCreative()) {
+            message(player, "golden_ticket_creative");
+            return;
+        }
+        boolean sneaking = player.isShiftKeyDown();
+        player.setShiftKeyDown(false);
+        var cars = loadedTrain(level);
+        for (var car : cars) if (car.kind.passengerCar() && car.startGoldenRide(player)) return;
+        if (automaticTrolley(level) == null) {
+            for (var car : cars) if (!car.kind.passengerCar() && car.hasDriverSeat() && car.startGoldenRide(player)) return;
+        }
+        player.setShiftKeyDown(sneaking);
+        message(player, "golden_ticket_no_seat");
+    }
+
+    private boolean startGoldenRide(Player player) {
+        boolean alreadyRiding = player.getVehicle() == this;
+        if (trolley != null && (alreadyRiding ? entityData.get(FRONT_SEAT) == player.getId() : entityData.get(REAR_SEAT) >= 0))
+            return false;
+        goldenRiders.add(player.getUUID());
+        boardFront = false;
+        if (alreadyRiding || player.startRiding(this)) return true;
+        goldenRiders.remove(player.getUUID());
+        return false;
     }
 
     private @Nullable Entity trolleyDriver() {
@@ -1242,7 +1345,13 @@ final class TrainVehicle extends VehicleEntity {
                 speed = 0;
                 return;
             }
-            speed = Math.copySign(Math.min(Math.min(0.18, Math.abs(speed) + 0.025), Math.abs(limit)), limit);
+            speed = Math.copySign(Math.min(Math.min(TROLLEY_TOP_SPEED, Math.abs(speed) + 0.025), Math.abs(limit)), limit);
+            if (crossesTrack(level, train, speed, cell -> TrackProtection.signed(level, cell)
+                || TrackBlock.unballasted(level.getBlockState(cell)))) {
+                trolley.held("Waiting for track to reopen");
+                speed = 0;
+                return;
+            }
             if (moveConsist(level, null, train, Set.of())) {
                 energy.commit();
                 trolley.moved();
@@ -1321,7 +1430,10 @@ final class TrainVehicle extends VehicleEntity {
         var stationId = engine.trolleyAutomatic() ? engine.trolley.terminus() : engine.destination;
         var station = stationId == null ? null : StationDestinations.get(level).byId(stationId);
         var number = engine.railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(engine::getDisplayName);
-        return number.getString() + " · " + (station != null ? station.name() : "No destination set");
+        String heading = station != null ? station.name()
+            : !engine.trolleyAutomatic() && engine.trackDestination != null
+                ? "Track at " + engine.trackDestination.cell().toShortString() : "No destination set";
+        return number.getString() + " · " + heading;
     }
 
     boolean approachingSignal(ServerLevel level, TrafficControl.Device signal) {
@@ -1329,7 +1441,9 @@ final class TrainVehicle extends VehicleEntity {
         return pendingSignals.contains(signal.id());
     }
 
-    boolean approachingRail(BlockPos rail) { return trolley != null && trolley.approaching(rail); }
+    boolean approachingRail(BlockPos rail) {
+        return trolleyAutomatic() ? trolley.approaching(rail) : pendingPoints.contains(rail);
+    }
 
     boolean passedSignal(TrafficControl.Device signal) {
         if (trolleyAutomatic() && trolley.reversing() && level() instanceof ServerLevel server) {
@@ -1341,7 +1455,9 @@ final class TrainVehicle extends VehicleEntity {
         var physical = RailRouting.physical(server, signal.key());
         if (physical == null) return false;
         int direction = position.tangent().dot(physical.path().tangent(signal.distance()).scale(signal.direction())) > 0 ? 1 : -1;
-        for (double offset = 0; offset < kind.length / 2; offset += 0.25) {
+        int samples = (int) Math.ceil(kind.length / 0.5);
+        for (int i = 0; i <= samples; i++) {
+            double offset = kind.length * i / (2 * samples);
             var nose = RailNetwork.advance(level(), position, offset * direction);
             if (nose == null) continue;
             double boundary = TrafficControl.facingDistance(server, signal, nose.rail(), nose.forward() * direction);
@@ -1350,18 +1466,39 @@ final class TrainVehicle extends VehicleEntity {
         return false;
     }
 
-    private void requestTrafficRoute(ServerLevel level, boolean reverse) {
-        if ((tickCount & 7) != 0) return;
+    private void requestTrafficRoute(ServerLevel level, int direction) {
+        long now = level.getGameTime();
+        if (now < nextRouteRequest && (direction == 0 || direction == lastRouteDirection)) return;
+        nextRouteRequest = now + 8;
         pendingSignals = Set.of();
+        pendingPoints = Set.of();
         var controller = TrafficControl.get(level);
-        if (!controller.hasSignals()) return;
-        var stop = destination == null ? null : StationDestinations.get(level).byId(destination);
         var position = cursor();
         if (position == null) return;
-        if (reverse) position = new RailNetwork.Position(position.rail(), position.distance(), -position.forward());
-        var path = stop == null ? RailRouting.lined(level, position, 3 * TrafficControl.DISPATCH_LOOKAHEAD)
-            : RailRouting.find(level, position, new RailRouting.Key(stop.rail(), stop.route()), stop.distance()).path();
-        if (path != null) pendingSignals = controller.reserveAhead(level, this, path);
+        var reverse = new RailNetwork.Position(position.rail(), position.distance(), -position.forward());
+        var stop = destination == null ? null : StationDestinations.get(level).byId(destination);
+        var goal = trackDestination != null ? trackDestination.goal(level)
+            : stop == null ? null : new RailRouting.Goal(new RailRouting.Key(stop.rail(), stop.route()), stop.distance(), 0);
+        if (goal == null) {
+            lastRouteDirection = direction;
+            if (trackDestination == null && controller.hasSignals())
+                pendingSignals = controller.reserveAhead(level, this,
+                    RailRouting.lined(level, direction < 0 ? reverse : position, 3 * TrafficControl.DISPATCH_LOOKAHEAD));
+            return;
+        }
+        if (direction == 0) direction = lastRouteDirection;
+        if (direction != 0 && lastRouteDirection != 0 && direction != lastRouteDirection)
+            controller.cancelCabApproach(level, this);
+        var workSite = trackDestination != null ? trackDestination.cell() : RailRouting.cell(level, goal);
+        var forwardPath = direction < 0 ? null : RailRouting.findForCab(level, position, goal, workSite);
+        var reversePath = direction > 0 ? null : RailRouting.findForCab(level, reverse, goal, workSite);
+        boolean backing = reversePath != null && (forwardPath == null || reversePath.length() < forwardPath.length());
+        var path = backing ? reversePath : forwardPath;
+        lastRouteDirection = path == null ? direction : backing ? -1 : 1;
+        if (path == null || path.length() < 1e-5) return;
+        var request = controller.reserveCabRoute(level, this, path);
+        pendingSignals = request.signals();
+        pendingPoints = request.approaches();
     }
 
     private void driveIfSelected(ServerLevel level) {
@@ -1377,12 +1514,15 @@ final class TrainVehicle extends VehicleEntity {
                     activeDriver = engineer.rider.getUUID();
                     activeStand = engineer.stand.getUUID();
                     previousJump = false;
+                    nextRouteRequest = 0;
+                    lastRouteDirection = 0;
                 }
                 drive(level, engineer, train);
                 return;
             }
         }
         pendingSignals = Set.of();
+        pendingPoints = Set.of();
         activeDriver = null;
         activeStand = null;
         speed = 0;
@@ -1453,7 +1593,7 @@ final class TrainVehicle extends VehicleEntity {
         boolean reverse = (keys & TrainControls.REVERSE) != 0;
         int orientation = stand != this && linkedEnd(stand.getUUID()) == stand.linkedEnd(getUUID()) ? -1 : 1;
         double throttle = (forward == reverse ? 0 : forward ? 1 : -1) * orientation;
-        requestTrafficRoute(level, throttle == 0 ? speed < 0 : throttle < 0);
+        requestTrafficRoute(level, (int) Math.signum(speed != 0 ? speed : throttle));
         if (kind == Kind.PRR_P5A && speedStep == 0) throttle = 0;
         boolean electric = throttle != 0 && consist.stream().anyMatch(member -> member.vehicle.kind.overhead());
         try (var energy = electric ? Transaction.openRoot() : null) {
@@ -1477,6 +1617,7 @@ final class TrainVehicle extends VehicleEntity {
         boolean symmetric = kind == Kind.LOCOMOTIVE || kind.overhead() || batteryShunter;
         double maxSpeed = switch (kind) {
             case PRR_P5A -> P5a.TOP_SPEED * speedStep / P5a.SPEED_STEPS;
+            case TROLLEY -> TROLLEY_TOP_SPEED;
             case BATTERY_SHUNTER -> 0.12;
             default -> throttle >= 0 || symmetric ? 0.24 : 0.14;
         };
@@ -1539,7 +1680,7 @@ final class TrainVehicle extends VehicleEntity {
             TrainVehicle vehicle = member.vehicle;
             if (!vehicle.kind.powered) continue;
             vehicle.lastAudioTick = level.getGameTime();
-            vehicle.setAudio(horn && (vehicle.kind == Kind.LOCOMOTIVE || vehicle.kind.steam()), bell);
+            vehicle.setAudio(horn && (vehicle.kind == Kind.LOCOMOTIVE || vehicle.kind == Kind.TROLLEY || vehicle.kind.steam()), bell);
         }
     }
 
@@ -1689,8 +1830,13 @@ final class TrainVehicle extends VehicleEntity {
                 return false;
             }
         }
+        if (!trolleyAutomatic() && crossesTrack(level, consist, travel, cell -> TrackProtection.signed(level, cell)
+            && (driver == null || !cell.equals(cabDestinationCell(level))))) {
+            stop(driver, "blue_protection");
+            return false;
+        }
         if (!trolleyAutomatic() && coupleOnImpact(level, consist, targets, own, driver != null)) return true;
-        int blocked = blockedPosition(level, consist, targets, own);
+        int blocked = blockedPosition(level, consist, targets, own, trolleyAutomatic() ? AUTOMATIC_TRAIN_CLEARANCE : -0.08);
         if (blocked >= 0) {
             var car = consist.get(blocked).vehicle;
             stop(driver, Component.translatable("message.trainmod.vehicle_clearance", car.getDisplayName(),
@@ -1700,6 +1846,15 @@ final class TrainVehicle extends VehicleEntity {
         if (wearTrack(level, driver, consist, current, travel)) {
             stop(driver, "broken_track");
             return false;
+        }
+        if (trolleyAutomatic()) {
+            var leading = consist.get(leadingMember(consist, travel));
+            var cursor = leading.vehicle.cursor();
+            if (cursor != null && RailNetwork.crossesNewCell(level, cursor, travel * leading.movement,
+                cell -> TracksideBoard.marks(level, cell, TracksideBoard.Kind.WHISTLE))) {
+                var horn = leading.vehicle.kind.powered ? leading.vehicle : this;
+                horn.playTrainSound(level, horn.kind.steam() ? Trainmod.WHISTLE.get() : Trainmod.HORN.get(), 1.8f);
+            }
         }
         for (int i = 0; i < consist.size(); i++) {
             TrainVehicle vehicle = consist.get(i).vehicle;
@@ -1730,17 +1885,33 @@ final class TrainVehicle extends VehicleEntity {
         return true;
     }
 
+    private @Nullable BlockPos cabDestinationCell(ServerLevel level) {
+        if (trackDestination != null) return trackDestination.cell();
+        var stop = destination == null ? null : StationDestinations.get(level).byId(destination);
+        return stop == null ? null : RailRouting.cell(level,
+            new RailRouting.Goal(new RailRouting.Key(stop.rail(), stop.route()), stop.distance(), 0));
+    }
+
+    private static boolean crossesTrack(ServerLevel level, List<Member> consist, double travel, java.util.function.Predicate<BlockPos> condition) {
+        for (var member : consist) {
+            var current = member.vehicle.cursor();
+            if (current == null) continue;
+            double movement = travel * member.movement;
+            var stock = member.vehicle.kind;
+            for (double axle : new double[]{VehicleModels.frontAxle(stock), VehicleModels.rearAxle(stock)}) {
+                var wheel = RailNetwork.advance(level, current, axle);
+                if (wheel != null && RailNetwork.crossesNewCell(level, wheel, movement, condition)) return true;
+            }
+        }
+        return false;
+    }
+
     private boolean wearTrack(ServerLevel level, ServerPlayer driver, List<Member> consist,
                               RailNetwork.Position current, double travel) {
         if (consist.stream().anyMatch(member -> member.vehicle.kind == Kind.BALLAST_CAR
             && member.vehicle.working && member.vehicle.ballastPortions() > 0)) return false;
         // Roll once when the leading wheel enters a new track block, regardless of the number of cars.
-        int leading = 0;
-        for (int i = 1; i < consist.size(); i++) {
-            Member member = consist.get(i);
-            int leadingEnd = travel * consist.get(leading).movement > 0 ? 0 : 1;
-            if (member.parent == leading && member.parentEnd == leadingEnd) leading = i;
-        }
+        int leading = leadingMember(consist, travel);
         Member first = consist.get(leading);
         double movement = travel * first.movement;
         var center = leading == 0 ? current : first.vehicle.cursor();
@@ -1751,6 +1922,16 @@ final class TrainVehicle extends VehicleEntity {
         return wheel != null && RailNetwork.crossesNewCell(level, wheel, movement, cell ->
             TrackBlock.unballasted(level.getBlockState(cell)) && random.nextFloat() < 0.05f
                 && TrackWork.damage(level, driver, cell));
+    }
+
+    private static int leadingMember(List<Member> consist, double travel) {
+        int leading = 0;
+        for (int i = 1; i < consist.size(); i++) {
+            Member member = consist.get(i);
+            int leadingEnd = travel * consist.get(leading).movement > 0 ? 0 : 1;
+            if (member.parent == leading && member.parentEnd == leadingEnd) leading = i;
+        }
+        return leading;
     }
 
     private List<RailNetwork.Position> travelPositions(ServerLevel level, List<Member> consist,
@@ -2014,6 +2195,10 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean canMoveTo(ServerLevel level, RailNetwork.Position target, Set<UUID> own) {
+        return canMoveTo(level, target, own, -0.08);
+    }
+
+    private boolean canMoveTo(ServerLevel level, RailNetwork.Position target, Set<UUID> own, double clearance) {
         Vec3 point = target.point();
         Vec3 forward = target.tangent().multiply(1, 0, 1).normalize();
         Vec3 left = new Vec3(forward.z, 0, -forward.x);
@@ -2034,18 +2219,18 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return level.getEntitiesOfClass(TrainVehicle.class, search, car -> car != this
-                && !own.contains(car.getUUID()) && vehiclesOverlap(point, forward, car)).isEmpty()
+                && !own.contains(car.getUUID()) && vehiclesOverlap(point, forward, car, clearance)).isEmpty()
             && level.getEntitiesOfClass(AbstractMinecart.class, search,
                 cart -> cart.position().distanceToSqr(point) < 1.5 * 1.5).isEmpty();
     }
 
-    private boolean vehiclesOverlap(Vec3 point, Vec3 forward, TrainVehicle other) {
+    private boolean vehiclesOverlap(Vec3 point, Vec3 forward, TrainVehicle other, double clearance) {
         Vec3 separation = other.position().subtract(point).multiply(1, 0, 1);
         double distance = separation.length();
         Vec3 axis = separation.normalize();
         return point.y < other.getY() + other.kind.height && other.getY() < point.y + kind.height
             && (distance < 0.01 || distance < extent(forward, axis, kind)
-                + extent(other.facing(), axis, other.kind) - 0.08);
+                + extent(other.facing(), axis, other.kind) + clearance);
     }
 
     private static double extent(Vec3 forward, Vec3 axis, Kind kind) {
@@ -2102,10 +2287,15 @@ final class TrainVehicle extends VehicleEntity {
 
     private static int blockedPosition(ServerLevel level, List<Member> consist, List<RailNetwork.Position> targets,
                                        Set<UUID> own) {
+        return blockedPosition(level, consist, targets, own, -0.08);
+    }
+
+    private static int blockedPosition(ServerLevel level, List<Member> consist, List<RailNetwork.Position> targets,
+                                       Set<UUID> own, double clearance) {
         for (int i = 0; i < consist.size(); i++) {
             var car = consist.get(i).vehicle;
             var target = targets.get(i);
-            if (!car.canMoveTo(level, target, own)
+            if (!car.canMoveTo(level, target, own, clearance)
                 || car.handbrakeApplied() && target.point().distanceToSqr(car.position()) > 1e-6) return i;
         }
         return -1;
@@ -2130,6 +2320,8 @@ final class TrainVehicle extends VehicleEntity {
         cars.addAll(coupledCars(level, 1));
         return cars;
     }
+
+    boolean consistLoaded(ServerLevel level) { return consist(level) != null; }
 
     TreecuttersCrew activeTreecuttersCrew() { return isAlive() && treecuttersActive() ? treecuttersCrew : null; }
 
@@ -2418,6 +2610,9 @@ final class TrainVehicle extends VehicleEntity {
             entityData.set(FUEL_LEVELS, speedStep);
         }
         destination = input.read("DispatchDestination", UUIDUtil.CODEC).orElse(null);
+        trackDestination = input.read("TrackDestination", RailRouting.TrackDestination.CODEC).orElse(null);
+        goldenRiders.clear();
+        goldenRiders.addAll(input.read("GoldenRiders", UUIDUtil.CODEC.listOf()).orElse(List.of()));
         if (trolley != null) trolley.load(input);
         entityData.set(RAILCAR_IDENTITY, input.read("RailcarIdentity", RailcarIdentity.CODEC));
         railRoot = input.read("Rail", BlockPos.CODEC).orElse(null);
@@ -2456,6 +2651,8 @@ final class TrainVehicle extends VehicleEntity {
     protected void addAdditionalSaveData(ValueOutput output) {
         if (kind == Kind.PRR_P5A) output.putInt("SpeedStep", speedStep);
         if (destination != null) output.store("DispatchDestination", UUIDUtil.CODEC, destination);
+        if (trackDestination != null) output.store("TrackDestination", RailRouting.TrackDestination.CODEC, trackDestination);
+        if (!goldenRiders.isEmpty()) output.store("GoldenRiders", UUIDUtil.CODEC.listOf(), List.copyOf(goldenRiders));
         if (trolley != null) trolley.save(output);
         railcarIdentity().ifPresent(identity -> output.store("RailcarIdentity", RailcarIdentity.CODEC, identity));
         if (railRoot != null) {

@@ -9,7 +9,12 @@ import java.util.List;
 
 /** Place connected track sections on schematic lanes, with a column for each section along a route. */
 final class TrafficPanelLayout {
+    private static final int COLUMN_SPACING = 32;
+    private static final int ROW_SPACING = 28;
+    private static final int DETOUR_SPACING = 12;
+
     record Point(int x, int y) {}
+    record Track(List<Point> points, TrafficDiagram.Edge edge) {}
     record Layout(Point[] points, int[] yardDirections, boolean[] connected, int[] terminals, int width, int height) {
         List<Point> track(int first, int second, int lane) {
             int yard = yardDirections[first] != 0 ? yardDirections[first] : yardDirections[second];
@@ -44,6 +49,37 @@ final class TrafficPanelLayout {
 
     private TrafficPanelLayout() {}
 
+    static Point signalPoint(RailwayConsole.Node signal, Point anchor, List<Track> tracks) {
+        double travelX = signal.travelX(), travelY = signal.travelZ();
+        double best = 0;
+        for (var track : tracks) {
+            var edge = track.edge;
+            var trace = edge.trace();
+            if (trace.length < 4) continue;
+            for (int end = 0; end < 2; end++) {
+                boolean from = end == 0;
+                if ((from ? edge.from() : edge.to()) != signal.anchor()) continue;
+                int i = from ? 2 : trace.length - 2;
+                int east = trace[i], south = trace[i + 1];
+                double length = Math.hypot(east, south);
+                if (length == 0) continue;
+                double alignment = (signal.travelX() * east + signal.travelZ() * south) / length;
+                if (Math.abs(alignment) <= best + 1e-6) continue;
+                var points = from ? track.points : track.points.reversed();
+                var onRail = points.stream().filter(point -> !point.equals(anchor)).findFirst().orElse(null);
+                if (onRail == null) continue;
+                // Trace deltas face into the ending anchor, while the drawn leg is measured outward from it.
+                int sign = (alignment > 0) == from ? 1 : -1;
+                travelX = sign * (onRail.x - anchor.x);
+                travelY = sign * (onRail.y - anchor.y);
+                best = Math.abs(alignment);
+            }
+        }
+        double length = Math.hypot(travelX, travelY);
+        return length == 0 ? new Point(anchor.x, anchor.y - 6)
+            : new Point(anchor.x - (int) Math.round(6 * travelY / length), anchor.y + (int) Math.round(6 * travelX / length));
+    }
+
     static List<Point> track(Point from, Point to, int lane) {
         if (lane < 0) return track(new Point(from.x, -from.y), new Point(to.x, -to.y), -lane).stream()
             .map(point -> new Point(point.x, -point.y)).toList();
@@ -55,7 +91,7 @@ final class TrafficPanelLayout {
             return top == from ? points : points.reversed();
         }
         int direction = to.x >= from.x ? 1 : -1;
-        int y = Math.max(from.y, to.y) + 8 * lane;
+        int y = Math.max(from.y, to.y) + DETOUR_SPACING * lane;
         int gap = Math.abs(to.x - from.x);
         int fromRun = Math.min(y - from.y, gap / 2), toRun = Math.min(y - to.y, (gap + 1) / 2);
         if (gap <= 4) {
@@ -176,8 +212,8 @@ final class TrafficPanelLayout {
             columns = Math.max(columns, spaceColumns(links, positions, component, x, false));
         }
 
-        width = Math.max(width, columns * 24);
-        height = Math.max(height, (rows - 1) * 8);
+        width = Math.max(width, columns * COLUMN_SPACING);
+        height = Math.max(height, (rows - 1) * ROW_SPACING);
 
         Point[] layout = new Point[count];
         for (int i = 0; i < count; i++) {

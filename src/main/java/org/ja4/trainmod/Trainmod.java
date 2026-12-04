@@ -153,12 +153,18 @@ public final class Trainmod {
 
     static final DeferredBlock<TrafficBoard> CTC_BOARD = BLOCKS.registerBlock("ctc_board", TrafficBoard::new,
         p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+    static final DeferredBlock<TracksideBoard> BLUE_SIGN = BLOCKS.registerBlock("blue_sign",
+        p -> new TracksideBoard(TracksideBoard.Kind.BLUE, p), p -> p.strength(1).sound(SoundType.METAL).noOcclusion().noCollision());
+    static final DeferredBlock<TracksideBoard> WHISTLE_BOARD = BLOCKS.registerBlock("whistle_board",
+        p -> new TracksideBoard(TracksideBoard.Kind.WHISTLE, p), p -> p.strength(1).sound(SoundType.STONE).noOcclusion().noCollision());
     static final DeferredBlock<TrafficSignal> SEARCHLIGHT = BLOCKS.registerBlock("searchlight_signal", TrafficSignal::new,
         p -> p.strength(1.5f).noOcclusion().noCollision()
             .lightLevel(TrafficSignal::light));
     static final DeferredBlock<TrafficSignal> POSITION_SIGNAL = BLOCKS.registerBlock("color_position_signal", TrafficSignal::new,
         p -> p.strength(1.5f).noOcclusion().noCollision()
             .lightLevel(TrafficSignal::light));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DispatchLabel>> SIGNAL_LABEL =
+        BLOCK_ENTITIES.register("signal_label", () -> new BlockEntityType<>(DispatchLabel::new, SEARCHLIGHT.get(), POSITION_SIGNAL.get()));
     static final DeferredItem<TrafficTerminal> CTC_TERMINAL =
         ITEMS.registerItem("ctc_config_terminal", TrafficTerminal::new, p -> p.stacksTo(1));
     static final DeferredItem<Timetable> TIMETABLE =
@@ -191,6 +197,8 @@ public final class Trainmod {
     static final DeferredBlock<TicketBooth> TICKET_BOOTH = BLOCKS.registerBlock("ticket_booth", TicketBooth::new,
         p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredItem<Item> PASSENGER_TICKET = ITEMS.registerSimpleItem("passenger_ticket");
+    static final DeferredItem<Item> GOLDEN_TICKET = ITEMS.registerItem("golden_ticket", p ->
+        new Item(p.stacksTo(1).rarity(net.minecraft.world.item.Rarity.UNCOMMON)));
     static final DeferredBlock<BridgeBlock> WOOD_TRESTLE = bridge("wood_trestle", BridgeBlock.Kind.TRESTLE,
         net.minecraft.world.level.block.SoundType.WOOD);
     static final DeferredBlock<BridgeBlock> STEEL_GIRDER = bridge("steel_girder", BridgeBlock.Kind.GIRDER,
@@ -256,6 +264,8 @@ public final class Trainmod {
         ITEMS.registerItem("wide_steel_girder", p -> new WideGirder.Kit(WIDE_STEEL_GIRDER.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerSimpleBlockItem(STAND);
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
+        ITEMS.registerSimpleBlockItem(BLUE_SIGN);
+        ITEMS.registerSimpleBlockItem(WHISTLE_BOARD);
         ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
         ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
         var retiredSignal = ITEMS.registerSimpleBlockItem(SIGNAL);

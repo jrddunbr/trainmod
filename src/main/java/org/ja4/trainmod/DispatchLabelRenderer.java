@@ -1,0 +1,54 @@
+package org.ja4.trainmod;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+final class DispatchLabelRenderer implements BlockEntityRenderer<DispatchLabel, DispatchLabelRenderer.State> {
+    record Label(Component text, Vec3 anchor) {
+        void submit(PoseStack pose, SubmitNodeCollector collector, int light, CameraRenderState camera) {
+            collector.submitNameTag(pose, anchor, 0, text, false, light, camera);
+        }
+    }
+
+    static final class State extends BlockEntityRenderState {
+        @Nullable Label label;
+    }
+
+    static @Nullable Label label(DispatchLabel block, Vec3 camera, double height) {
+        var name = block.displayName();
+        if (name.isEmpty() || camera.distanceToSqr(Vec3.atCenterOf(block.getBlockPos())) > 12 * 12) return null;
+        return new Label(Component.literal(name), new Vec3(0.5, height - 0.5, 0.5));
+    }
+
+    @Override
+    public State createRenderState() { return new State(); }
+
+    @Override
+    public AABB getRenderBoundingBox(DispatchLabel signal) {
+        return new AABB(signal.getBlockPos()).inflate(2, 0.25, 2).expandTowards(0, 2, 0);
+    }
+
+    @Override
+    public void extractRenderState(DispatchLabel signal, State render, float partial, Vec3 camera,
+                                   ModelFeatureRenderer.CrumblingOverlay breakProgress) {
+        BlockEntityRenderer.super.extractRenderState(signal, render, partial, camera, breakProgress);
+        var state = signal.getBlockState();
+        double height = state.getValue(TrafficSignal.TALL) ? 2.0
+            : state.getValue(BlockStateProperties.HANGING) ? 0.05 : 1.25;
+        render.label = label(signal, camera, height);
+    }
+
+    @Override
+    public void submit(State state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
+        if (state.label != null) state.label.submit(pose, collector, state.lightCoords, camera);
+    }
+}

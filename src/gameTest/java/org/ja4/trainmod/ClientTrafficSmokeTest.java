@@ -71,18 +71,39 @@ final class ClientTrafficSmokeTest {
         if (phase == 13 && client.gui.screen() == null) {
             Screenshot.grab(client.gameDirectory, "ctc-signals-night.png", client.gameRenderer.mainRenderTarget(), 1,
                 result -> LogUtils.getLogger().info("{}", result.getString()));
-            LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board");
-            client.stop();
             phase++;
+            server.execute(() -> {
+                var player = server.getPlayerList().getPlayer(user);
+                if (!(player.level().getEntity(trolley) instanceof TrainVehicle car)) return;
+                var lever = car.currentFrame(car.position()).world(new Vec3(0, 1.24, 1.32)).subtract(car.position());
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                car.interact(player, InteractionHand.MAIN_HAND, lever);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(net.minecraft.world.item.Items.COMPASS));
+                car.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.85, 0));
+            });
+            return;
+        }
+        if (phase == 28 && client.gui.screen() == null) {
+            if (!(client.hitResult instanceof net.minecraft.world.phys.EntityHitResult hit)
+                || !(hit.getEntity() instanceof TrainVehicle car) || !car.getUUID().equals(trolley)
+                || !car.timetableName().equals("Quarry Shuttle")
+                || car.nextTimetableStop().stream().noneMatch(stop -> stop.getString().equals("Depot"))) return;
+            Screenshot.grab(client.gameDirectory, "timetable-hover.png", client.gameRenderer.mainRenderTarget(), 1,
+                result -> LogUtils.getLogger().info("{}", result.getString()));
+            phase = 7;
+            openEquipment(server, user, signal);
             return;
         }
         if (!(client.gui.screen() instanceof RailwayConsoleScreen screen)) return;
         switch (phase) {
             case 1 -> {
+                if (screen.page().editor() == null || screen.page().field().isBlank()) return;
+                for (var child : screen.children()) if (child instanceof net.minecraft.client.gui.components.EditBox field)
+                    field.setValue("Quarry Shuttle");
                 if (add(screen, "+ Quarry")) phase++;
             }
             case 2 -> {
-                if (stops(screen, "1. Quarry") && add(screen, "+ Depot")) phase++;
+                if (stops(screen, "1. Quarry") && "Quarry Shuttle".equals(screen.page().field()) && add(screen, "+ Depot")) phase++;
             }
             case 3 -> arrangeRoute(client, screen);
             case 4 -> {
@@ -90,7 +111,7 @@ final class ClientTrafficSmokeTest {
                 server.execute(() -> {
                     var player = server.getPlayerList().getPlayer(user);
                     var route = player.getMainHandItem().get(Trainmod.TIMETABLE_ROUTE.get());
-                    if (route == null || route.stops().size() != 3 || !route.closed() || route.loop()) return;
+                    if (route == null || route.stops().size() != 3 || !route.closed() || route.loop() || !route.name().equals("Quarry Shuttle")) return;
                     if (player.level().getEntity(trolley) instanceof TrainVehicle car) {
                         car.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.85, 0));
                     }
@@ -100,7 +121,8 @@ final class ClientTrafficSmokeTest {
                 if (screen.page().title().equals("Motor coach timetable") && choose(screen, "1. Quarry")) delay = 10;
             }
             case 6 -> {
-                phase++;
+                phase = 28;
+                delay = 20;
                 screen.onClose();
                 server.execute(() -> {
                     var player = server.getPlayerList().getPlayer(user);
@@ -109,9 +131,9 @@ final class ClientTrafficSmokeTest {
                         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                         car.interact(player, InteractionHand.MAIN_HAND, hit);
                         if (!car.trolleyRunning()) return;
+                        var pos = car.position();
+                        player.teleportTo(player.level(), pos.x - 2, car.getY(), pos.z, Set.of(), -90, 30, true);
                     }
-                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Trainmod.CTC_TERMINAL.get()));
-                    RailwayConsole.pairing(player, signal, InteractionHand.MAIN_HAND);
                 });
             }
             case 7 -> {
@@ -143,16 +165,48 @@ final class ClientTrafficSmokeTest {
                     choose(screen, "Switch to manual");
             }
             case 10 -> {
-                if (screen.page().note().equals("Manual dispatch") && screen.page().nodes().stream().allMatch(node -> node.action() >= 0)) {
-                    phase++;
+                if (screen.page().note().equals("Manual dispatch") && screen.page().nodes().stream().allMatch(node -> node.action() >= 0)
+                    && screen.page().nodes().stream().anyMatch(node -> node.label().startsWith("Summit W1  |  Normal"))
+                    && screen.page().edges().stream().anyMatch(edge -> edge.unselectedFrom() || edge.unselectedTo())
+                    && clickSignal(screen, "S1")) {
+                    phase = 26;
                     delay = 5;
                 }
+            }
+            case 26 -> {
+                if (screen.page().nodes().stream().anyMatch(node -> node.label().equals("S1  |  CLEAR"))
+                    && clickSignal(screen, "S1")) phase++;
+            }
+            case 27 -> {
+                if (screen.page().nodes().stream().anyMatch(node -> node.label().equals("S1  |  STOP | Held at stop"))) phase = 11;
             }
             case 11 -> {
                 Screenshot.grab(client.gameDirectory, "ctc-board.png", client.gameRenderer.mainRenderTarget(), 1,
                     result -> LogUtils.getLogger().info("{}", result.getString()));
+                screen.resize(screen.width, 166);
+                var points = screen.children().stream().filter(child -> child instanceof net.minecraft.client.gui.components.Button button
+                    && button.getMessage().getString().equals("W1")).map(net.minecraft.client.gui.components.Button.class::cast)
+                    .findFirst().orElseThrow();
+                int unscrolled = points.getY();
+                for (int i = 0; i < 16; i++) {
+                    screen.mouseScrolled(screen.width / 2.0, 85, 0, -0.5);
+                    double x = points.getX() + points.getWidth() / 2.0, y = points.getY() + points.getHeight() / 2.0;
+                    var click = new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(
+                        com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0));
+                    if (points.getY() < unscrolled && points.isMouseOver(x, y) && screen.mouseClicked(click, false)
+                        && screen.getFocused() == points) {
+                        screen.mouseReleased(click);
+                        phase = 17;
+                        return;
+                    }
+                }
+                LogUtils.getLogger().error("TRAINMOD TRAFFIC CLIENT FAILED to scroll to and operate Summit W1");
+                client.stop();
+            }
+            case 17 -> {
+                if (screen.page().nodes().stream().noneMatch(node -> node.label().startsWith("Summit W1  |  Reverse"))) return;
                 screen.onClose();
-                phase++;
+                phase = 12;
                 delay = 15;
                 server.execute(() -> {
                     var player = server.getPlayerList().getPlayer(user);
@@ -160,8 +214,108 @@ final class ClientTrafficSmokeTest {
                     player.teleportTo(player.level(), camera.x, camera.y, camera.z, Set.of(), 0, 2, true);
                 });
             }
+            case 14 -> choose(screen, "Track coordinates…");
+            case 15 -> {
+                if (!screen.page().title().equals("Track destination")) return;
+                var route = screen.page().choices().stream().filter(choice -> choice.label().startsWith("Route 2")).findFirst();
+                if (route.isPresent()) {
+                    choose(screen, route.get().label());
+                } else if (screen.page().field().isEmpty()) {
+                    for (var child : screen.children()) if (child instanceof net.minecraft.client.gui.components.EditBox field)
+                        field.setValue(board.east(4).south(2).toShortString());
+                    screen.send(screen.page().choices().getFirst().action());
+                    delay = 5;
+                }
+            }
+            case 16 -> {
+                if (screen.page().note().endsWith("Track at " + board.east(4).south(2).toShortString())) {
+                    phase = 18;
+                    openEquipment(server, user, board.east(3).south(2));
+                }
+            }
+            case 18 -> choose(screen, "Name switch…");
+            case 19 -> {
+                if (screen.page().title().equals("Switch name")) {
+                    submitName(screen, "Quarry points");
+                    phase++;
+                }
+            }
+            case 20 -> {
+                if (screen.page().note().startsWith("Quarry points · ")
+                    && client.level.getBlockEntity(board.east(3).south(2)) instanceof DispatchLabel stand
+                    && stand.displayName().equals("Quarry points")) {
+                    phase++;
+                    openEquipment(server, user, signal);
+                }
+            }
+            case 21 -> choose(screen, "Name signal…");
+            case 22 -> {
+                if (screen.page().title().equals("Signal name")) {
+                    submitName(screen, "Quarry home");
+                    phase++;
+                }
+            }
+            case 23 -> {
+                if (screen.page().note().startsWith("Quarry home · ")
+                    && client.level.getBlockEntity(signal) instanceof DispatchLabel lamp && lamp.displayName().equals("Quarry home")) {
+                    phase++;
+                    server.execute(() -> {
+                        var player = server.getPlayerList().getPlayer(user);
+                        var level = player.level();
+                        var root = board.east(4).north(4);
+                        var bare = root.south(2);
+                        var blue = root.south(13).east();
+                        level.setBlockAndUpdate(bare, level.getBlockState(bare).setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED));
+                        level.setBlockAndUpdate(blue.below(), Blocks.STONE.defaultBlockState());
+                        level.setBlockAndUpdate(blue, Trainmod.BLUE_SIGN.get().defaultBlockState()
+                            .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.WEST));
+                        RailwayConsole.board(player, board);
+                    });
+                }
+            }
+            case 24 -> {
+                var edges = screen.page().edges();
+                if (edges.stream().anyMatch(edge -> edge.protection() == TrackProtection.Status.OUT_OF_SERVICE)
+                    && edges.stream().anyMatch(edge -> edge.protection() == TrackProtection.Status.PROTECTED)) {
+                    phase++;
+                    delay = 12;
+                }
+            }
+            case 25 -> {
+                Screenshot.grab(client.gameDirectory, "ctc-track-protection.png", client.gameRenderer.mainRenderTarget(), 1,
+                    result -> LogUtils.getLogger().info("{}", result.getString()));
+                LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board, including equipment names, coordinate destination, and blue protection");
+                phase++;
+                client.stop();
+            }
             default -> {}
         }
+    }
+
+    private static boolean clickSignal(RailwayConsoleScreen screen, String name) {
+        for (var child : screen.children()) if (child instanceof net.minecraft.client.gui.components.Button lamp
+            && lamp.getMessage().getString().equals(name) && lamp.getWidth() == 7 && lamp.getHeight() == 7) {
+            double x = lamp.getX() + 3, y = lamp.getY() + 3;
+            var click = new net.minecraft.client.input.MouseButtonEvent(x, y, new net.minecraft.client.input.MouseButtonInfo(
+                com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0));
+            if (!lamp.isActive() || !lamp.isMouseOver(x, y) || !screen.mouseClicked(click, false)) return false;
+            screen.mouseReleased(click);
+            return screen.getFocused() == lamp;
+        }
+        return false;
+    }
+
+    private static void openEquipment(net.minecraft.client.server.IntegratedServer server, UUID user, BlockPos pos) {
+        server.execute(() -> {
+            var player = server.getPlayerList().getPlayer(user);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Trainmod.CTC_TERMINAL.get()));
+            RailwayConsole.pairing(player, pos, InteractionHand.MAIN_HAND);
+        });
+    }
+
+    private static void submitName(RailwayConsoleScreen screen, String name) {
+        for (var child : screen.children()) if (child instanceof net.minecraft.client.gui.components.EditBox field) field.setValue(name);
+        screen.send(screen.page().choices().getFirst().action());
     }
 
     private static void existingTower(Minecraft client, net.minecraft.client.server.IntegratedServer server, UUID user) {
@@ -286,6 +440,10 @@ final class ClientTrafficSmokeTest {
         board = root.west(4).south(4);
         signal = root.west().south(5);
         BlockPos hanging = root.south(10).above(4);
+        BlockPos whistle = root.south(2).west();
+        level.setBlockAndUpdate(whistle.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(whistle, Trainmod.WHISTLE_BOARD.get().defaultBlockState()
+            .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.EAST));
         level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
         level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
@@ -300,9 +458,9 @@ final class ClientTrafficSmokeTest {
         signs.toggle(stand, markerId);
         var control = TrafficControl.get(level);
         var junction = RailwayBlocks.Stand.connection(level, stand);
-        control.pair(stand, control.towerAt(board), junction.position(), 0, 0, 0);
+        control.pair(level, stand, control.towerAt(board), junction.position(), 0, 0, 0);
         var target = TrafficSignal.bindings(level, hanging).getFirst();
-        control.pair(hanging, control.towerAt(board), target.rail(), target.route(), target.direction(), target.distance());
+        control.pair(level, hanging, control.towerAt(board), target.rail(), target.route(), target.direction(), target.distance());
         var viewing = Vec3.atBottomCenterOf(root.west(3).south(2));
         player.teleportTo(level, viewing.x, viewing.y, viewing.z, Set.of(), -60, 0, true);
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Trainmod.TIMETABLE.get()));

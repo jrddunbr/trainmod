@@ -49,7 +49,7 @@ final class TrafficBoard extends HorizontalDirectionalBlock {
 
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
-        TrafficControl.get(level).removeTower(pos);
+        TrafficControl.get(level).removeTower(level, pos);
     }
 
     @Override

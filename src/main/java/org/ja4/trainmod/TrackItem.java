@@ -23,7 +23,12 @@ import net.minecraft.world.phys.Vec3;
 
 final class TrackItem extends Item {
     record Placement(BlockPos root, int rotation, boolean left, boolean diagonalLow, TrackGeometry.Shape shape, double score,
-                     List<BlockPos> missingSupports) {
+                     List<BlockPos> missingSupports, TrackUpgrade upgrade) {
+        Placement(BlockPos root, int rotation, boolean left, boolean diagonalLow, TrackGeometry.Shape shape, double score,
+                  List<BlockPos> missingSupports) {
+            this(root, rotation, left, diagonalLow, shape, score, missingSupports, null);
+        }
+
         boolean supported() { return missingSupports.isEmpty(); }
     }
 
@@ -39,6 +44,7 @@ final class TrackItem extends Item {
                                 Consumer<Component> tooltip, TooltipFlag flag) {
         tooltip.accept(Component.translatable(kind.gradedCurve() ? "tooltip.trainmod.rising_curve"
             : kind.grade() ? "tooltip.trainmod.grade" : kind.flexibleStraight() ? "tooltip.trainmod.straight_track"
+            : kind.turnout() ? "tooltip.trainmod.turnout"
             : kind.handed() ? "tooltip.trainmod.handed_track" : "tooltip.trainmod.track")
             .withStyle(ChatFormatting.GRAY));
     }
@@ -48,7 +54,7 @@ final class TrackItem extends Item {
         if (!(context.getLevel() instanceof ServerLevel level) || !(context.getPlayer() instanceof ServerPlayer player)) {
             return InteractionResult.SUCCESS;
         }
-        Placement placement = findPlacement(level, context, player, kind, null);
+        Placement placement = pickPlacement(level, context, player, kind, null, false, true);
         if (placement == null || !place(level, player, kind, placement)) {
             player.sendOverlayMessage(Component.translatable("message.trainmod.track_site"));
             return InteractionResult.FAIL;
@@ -61,19 +67,36 @@ final class TrackItem extends Item {
 
     static Placement findPlacement(Level level, UseOnContext context, Player player,
                                    TrackGeometry.Kind kind, Boolean fixedHand) {
-        return pickPlacement(level, context, player, kind, fixedHand, false);
+        return pickPlacement(level, context, player, kind, fixedHand, false, false);
     }
 
     Placement preview(Level level, UseOnContext context, Player player) {
-        return pickPlacement(level, context, player, kind, null, true);
+        return pickPlacement(level, context, player, kind, null, true, true);
     }
 
     private static Placement pickPlacement(Level level, UseOnContext context, Player player,
-                                           TrackGeometry.Kind kind, Boolean fixedHand, boolean preview) {
+                                           TrackGeometry.Kind kind, Boolean fixedHand, boolean preview, boolean allowUpgrade) {
         BlockPos clicked = context.getClickedPos();
         Vec3 look = Vec3.directionFromRotation(0, player.getYRot());
         List<Placement> candidates = new ArrayList<>();
         if (RailNetwork.isRail(level.getBlockState(clicked))) {
+            if (allowUpgrade && kind.turnout() && level.getBlockState(clicked).getBlock() instanceof TrackBlock) {
+                var upgrades = new TrackUpgrade.Survey(level);
+                for (int rotation : kind.rotations()) {
+                    for (boolean left : new boolean[]{true, false}) {
+                        var shape = kind.shape(rotation, left);
+                        Vec3 heading = horizontal(shape.routes().getFirst().tangent(0));
+                        double alignment = heading.dot(look);
+                        if (alignment < 0.5) continue;
+                        boolean preferred = left == hand(player, context, heading, TrackGeometry.origin(clicked), fixedHand);
+                        if (!kind.scissors() && !preferred) continue;
+                        upgrades.find(player, clicked, rotation, left, kind, shape, alignment + (preferred ? 0.25 : 0),
+                            preview, candidates);
+                    }
+                }
+                var upgrade = best(candidates);
+                if (upgrade != null && upgrade.supported()) return upgrade;
+            }
             addSnapped(level, player, context, kind, fixedHand, look, RailNetwork.exposedPorts(level, clicked), null, candidates, preview);
         } else {
             BlockPos target = level.getBlockState(clicked).canBeReplaced() ? clicked : clicked.relative(context.getClickedFace());
@@ -99,7 +122,12 @@ final class TrackItem extends Item {
                 }
             }
         }
-        return candidates.stream().max(Comparator.comparing(Placement::supported).thenComparingDouble(Placement::score)).orElse(null);
+        return best(candidates);
+    }
+
+    private static Placement best(List<Placement> candidates) {
+        return candidates.stream().max(Comparator.comparing(Placement::supported)
+            .thenComparingDouble(Placement::score)).orElse(null);
     }
 
     private static void addSnapped(Level level, Player player, UseOnContext context, TrackGeometry.Kind kind,
@@ -167,12 +195,18 @@ final class TrackItem extends Item {
     static boolean place(ServerLevel level, ServerPlayer player, TrackGeometry.Kind kind, Placement placement) {
         TrackBlock block = Trainmod.TRACK.get(kind).get();
         var changes = new LinkedHashMap<BlockPos, BlockState>();
+        var upgrade = placement.upgrade();
+        if (upgrade != null && !upgrade.prepare(level, player, changes)) return false;
         List<BlockPos> cells = placement.shape().cells();
         for (int index = 0; index < cells.size(); index++) {
             BlockState state = block.segment(placement.rotation(), placement.left(), index, placement.diagonalLow());
-            if (kind.hasBallast()) state = state.setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED);
-            changes.put(placement.root().offset(cells.get(index)), state);
+            BlockPos cell = placement.root().offset(cells.get(index));
+            if (kind.hasBallast()) state = state.setValue(TrackBlock.CONDITION, upgrade == null
+                ? TrackBlock.Condition.UNBALLASTED : upgrade.condition(level, cell));
+            changes.put(cell, state);
         }
-        return TrackWork.apply(level, player, changes, level.getBlockState(placement.root().below()));
+        if (!TrackWork.apply(level, player, changes, level.getBlockState(placement.root().below()))) return false;
+        if (upgrade != null) upgrade.rebind(level);
+        return true;
     }
 }

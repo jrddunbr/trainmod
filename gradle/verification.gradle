@@ -89,6 +89,12 @@ runVerificationClient.configure {
         if (!clientModes.containsKey(mode)) {
             throw new GradleException("Unknown smokeMode '${mode}'. Choose ${clientModes.keySet().join(', ')}.")
         }
+        def options = clientDirectory.file('options.txt').asFile
+        def settings = options.isFile() ? options.readLines('UTF-8') : []
+        settings.removeAll { it.startsWith('soundCategory_music:') }
+        settings.add('soundCategory_music:0.0')
+        options.parentFile.mkdirs()
+        options.setText(settings.join('\n') + '\n', 'UTF-8')
         def fixture = clientDirectory.dir('saves/' + worldId.get()).asFile
         if (mode == 'reload') {
             if (!new File(fixture, 'level.dat').isFile()) {

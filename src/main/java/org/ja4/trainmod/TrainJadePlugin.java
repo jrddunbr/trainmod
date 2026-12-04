@@ -16,9 +16,27 @@ public final class TrainJadePlugin implements IWailaPlugin {
     @Override
     public void registerClient(IWailaClientRegistration registration) {
         registration.registerEntityComponent(RailcarIdentityProvider.INSTANCE, TrainVehicle.class);
+        registration.registerEntityComponent(TimetableProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(FuelGaugesProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(CargoSummaryProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(TreecutterStatusProvider.INSTANCE, TreecuttersWorker.class);
+    }
+
+    private enum TimetableProvider implements IEntityComponentProvider {
+        INSTANCE;
+
+        private static final Identifier ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "timetable");
+
+        @Override
+        public Identifier getUid() { return ID; }
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, EntityAccessor accessor, IPluginConfig config) {
+            if (accessor.getEntity() instanceof TrainVehicle car && !car.timetableName().isEmpty()) {
+                tooltip.add(Component.translatable("tooltip.trainmod.timetable_name", car.timetableName()));
+                car.nextTimetableStop().ifPresent(stop -> tooltip.add(Component.translatable("tooltip.trainmod.timetable_next_stop", stop)));
+            }
+        }
     }
 
     private enum CargoSummaryProvider implements IEntityComponentProvider {
