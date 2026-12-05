@@ -28,7 +28,7 @@ final class FreightModelsTest {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
                 case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
-                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR, TROLLEY -> VehicleModels.Legend.IDENTITY;
+                case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR, TROLLEY, BRIDGE_CAR -> VehicleModels.Legend.IDENTITY;
             };
             assertEquals(kind == TrainVehicle.Kind.MODEL_60 ? 2 : steam ? 3 : 4, surfaces.size(), kind.id());
             for (var direction : List.of(Direction.EAST, Direction.WEST)) {

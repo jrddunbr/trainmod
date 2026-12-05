@@ -15,7 +15,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class ClientDriveSmokeTest {
-    private enum Stage { WAIT_FOR_WORLD, WAIT_FOR_VEHICLE, FORWARD, BACKWARD, DONE }
+    private enum Stage { WAIT_FOR_WORLD, WAIT_FOR_VEHICLE, THROTTLE, FORWARD, BACKWARD, DONE }
 
     private static Stage stage = Stage.WAIT_FOR_WORLD;
     private static volatile int engineId = -1;
@@ -23,6 +23,8 @@ final class ClientDriveSmokeTest {
     private static volatile BlockPos trackStart;
     private static double turnaround;
     private static int drivingTicks;
+    private static int throttleTicks;
+    private static boolean loweringThrottle;
 
     @SubscribeEvent
     static void tick(ClientTickEvent.Pre event) {
@@ -48,9 +50,10 @@ final class ClientDriveSmokeTest {
                         return;
                     }
                     LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout joins");
-                    stage = Stage.FORWARD;
+                    stage = Stage.THROTTLE;
                 }
             }
+            case THROTTLE -> testThrottle(client);
             case FORWARD, BACKWARD -> drive(client);
             case DONE -> {}
         }
@@ -170,6 +173,26 @@ final class ClientDriveSmokeTest {
         return parts;
     }
 
+    private static void testThrottle(Minecraft client) {
+        if (++throttleTicks > 100 || !(client.player.getVehicle() instanceof TrainVehicle engine)) {
+            finish(client, "expected RS3 throttle steps in the cab gauge");
+            return;
+        }
+        var gauges = engine.fuelGauges();
+        int step = gauges.getLast().value();
+        if (step >= 4) loweringThrottle = true;
+        if (loweringThrottle && step == 3 && gauges.getFirst().supply() == FuelGauges.Supply.DIESEL
+            && gauges.getLast().supply() == FuelGauges.Supply.SPEED) {
+            client.options.keyLeft.setDown(false);
+            stage = Stage.FORWARD;
+            LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: RS3 throttle keys and diesel and speed gauges");
+            return;
+        }
+        boolean press = throttleTicks % 8 < 2;
+        client.options.keyRight.setDown(press && !loweringThrottle);
+        client.options.keyLeft.setDown(press && loweringThrottle);
+    }
+
     private static void drive(Minecraft client) {
         if (++drivingTicks > 220 || !(client.player.getVehicle() instanceof TrainVehicle engine)) {
             finish(client, "expected forward and reverse cab movement");
@@ -188,6 +211,8 @@ final class ClientDriveSmokeTest {
     private static void finish(Minecraft client, @org.jspecify.annotations.Nullable String failure) {
         client.options.keyUp.setDown(false);
         client.options.keyDown.setDown(false);
+        client.options.keyLeft.setDown(false);
+        client.options.keyRight.setDown(false);
         stage = Stage.DONE;
         if (failure == null) {
             LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: forward and reverse via normal client key mappings");

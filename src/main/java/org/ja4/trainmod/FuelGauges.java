@@ -18,10 +18,10 @@ final class FuelGauges {
     }
 
     record Gauge(Supply supply, int value) {
-        int percent() { return supply == Supply.SPEED ? value * 100 / P5a.SPEED_STEPS : value; }
+        int percent() { return supply == Supply.SPEED ? value * 100 / TrainControls.SPEED_STEPS : value; }
 
         Component label() {
-            if (supply == Supply.SPEED) return Component.translatable(supply.key, value, P5a.SPEED_STEPS);
+            if (supply == Supply.SPEED) return Component.translatable(supply.key, value, TrainControls.SPEED_STEPS);
             return Component.translatable("hud.trainmod.fuel.level", Component.translatable(supply.key), value);
         }
     }
@@ -37,7 +37,7 @@ final class FuelGauges {
         int primary = levels & 0xff;
         int secondary = (levels >>> 8) - 1;
         return switch (kind) {
-            case LOCOMOTIVE -> List.of(new Gauge(Supply.DIESEL, primary));
+            case LOCOMOTIVE -> List.of(new Gauge(Supply.DIESEL, primary), new Gauge(Supply.SPEED, Math.max(0, secondary)));
             case STEAM_LOCOMOTIVE, MODEL_60, TENDER, MODEL_60_TENDER ->
                 List.of(new Gauge(Supply.WATER, primary), new Gauge(Supply.COAL, Math.max(0, secondary)));
             case PRR_P5A -> List.of(new Gauge(Supply.SPEED, primary));

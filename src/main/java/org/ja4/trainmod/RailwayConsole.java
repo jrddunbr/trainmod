@@ -466,26 +466,29 @@ final class RailwayConsole {
     static void board(ServerPlayer player, BlockPos pos) {
         var level = player.level();
         var ctc = TrafficControl.get(level);
+        var survey = new TrafficBoardSurvey(level);
         open(player, () -> player.level() == level && near(player, pos) && level.getBlockState(pos).is(Trainmod.CTC_BOARD.get()),
             () -> {
                 var tower = ctc.place(pos);
+                var devices = ctc.devices(tower.id());
                 var snapshot = ctc.snapshot(level, tower);
                 var page = new Builder(tower.name());
                 page.field = tower.name();
                 page.note = tower.manual() ? "Manual dispatch" : "Automatic dispatch";
+                if (survey.refresh(devices, snapshot.missingChunks())) page.note += " · " + TrafficBoardSurvey.STATUS;
                 page.refresh = true;
                 page.edges = snapshot.edges();
                 page.choice("Rename", value -> {
                     if (!ctc.rename(tower, value)) player.sendOverlayMessage(Component.literal("Choose a unique tower name of up to 48 characters"));
                 });
                 page.choice(tower.manual() ? "Switch to automatic" : "Switch to manual", ignored -> ctc.changeMode(tower));
-                boolean restore = ctc.devices(tower.id()).isEmpty() && !ctc.removedTowers().isEmpty();
+                boolean restore = devices.isEmpty() && !ctc.removedTowers().isEmpty();
                 if (restore) page.choice("Restore tower…", ignored -> restoreTower(player, pos));
                 page.boardActions = new BoardActions(tower, restore, tower.manual()
                     ? snapshot.devices().stream().filter(view -> !view.local()).map(TrafficControl.DeviceView::device).toList()
                     : List.of());
                 var signs = InterlockingSigns.get(level);
-                int switches = ctc.devices(tower.id()).stream().filter(device -> !device.signal())
+                int switches = devices.stream().filter(device -> !device.signal())
                     .mapToInt(TrafficControl.Device::number).max().orElse(0);
                 for (int i = 0; i < snapshot.devices().size(); i++) {
                     var view = snapshot.devices().get(i);

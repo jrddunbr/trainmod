@@ -8,10 +8,8 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
@@ -39,7 +37,7 @@ final class ClientTrafficSmokeTest {
         var client = Minecraft.getInstance();
         var server = client.getSingleplayerServer();
         if (server == null || client.player == null || client.level == null) return;
-        if (++ticks > 400) {
+        if (++ticks > (SAVED ? 800 : 400)) {
             Object screen = client.gui.screen();
             if (screen instanceof RailwayConsoleScreen console) screen = console.page();
             LogUtils.getLogger().error("TRAINMOD TRAFFIC CLIENT FAILED at phase {} with screen {}", phase, screen);
@@ -339,7 +337,6 @@ final class ClientTrafficSmokeTest {
                     var tower = traffic.towers().stream().filter(candidate -> name.isEmpty() || candidate.name().equalsIgnoreCase(name))
                         .findFirst().orElse(null);
                     if (tower == null) continue;
-                    loadTowerTrack(level, traffic.devices(tower.id()));
                     var near = Vec3.atBottomCenterOf(tower.pos().east(2));
                     player.teleportTo(level, near.x, near.y, near.z, Set.of(), 90, 0, true);
                     board = tower.pos();
@@ -353,9 +350,21 @@ final class ClientTrafficSmokeTest {
                 var player = server.getPlayerList().getPlayer(user);
                 RailwayConsole.board(player, board);
             });
-        } else if (phase == 2 && client.gui.screen() instanceof RailwayConsoleScreen screen && !screen.page().edges().isEmpty()) {
-            LogUtils.getLogger().info("Captured tower {} with {} devices and {} sections", screen.page().title(),
-                screen.page().nodes().size(), screen.page().edges().size());
+        } else if (phase == 2 && client.gui.screen() instanceof RailwayConsoleScreen screen && !screen.page().edges().isEmpty()
+            && !screen.page().note().contains(TrafficBoardSurvey.STATUS)) {
+            var page = screen.page();
+            var attached = new java.util.HashSet<Integer>();
+            double longest = 0;
+            for (var edge : page.edges()) {
+                attached.add(edge.from());
+                if (edge.to() >= 0) {
+                    attached.add(edge.to());
+                    longest = Math.max(longest, edge.length());
+                }
+            }
+            long devices = page.nodes().stream().filter(node -> attached.contains(node.anchor())).count();
+            LogUtils.getLogger().info("Captured tower {} with {}/{} devices attached, {} sections and a {} block longest connection",
+                page.title(), devices, page.nodes().size(), page.edges().size(), longest);
             phase++;
             delay = 12;
         } else if (phase == 3) {
@@ -367,27 +376,6 @@ final class ClientTrafficSmokeTest {
             LogUtils.getLogger().info("TRAINMOD SAVED TRAFFIC CLIENT PASSED board capture");
             phase++;
             client.stop();
-        }
-    }
-
-    private static void loadTowerTrack(ServerLevel level, java.util.List<TrafficControl.Device> devices) {
-        var chunks = new java.util.HashSet<ChunkPos>();
-        var rails = devices.stream().map(TrafficControl.Device::rail).distinct().toList();
-        for (int i = 0; i < rails.size(); i++) {
-            var from = rails.get(i);
-            chunks.add(ChunkPos.containing(from));
-            for (int j = i + 1; j < rails.size(); j++) {
-                var to = rails.get(j);
-                int dx = to.getX() - from.getX(), dz = to.getZ() - from.getZ();
-                int steps = Math.max(Math.abs(dx), Math.abs(dz));
-                if (steps == 0 || steps > 128 || dx != 0 && dz != 0 && Math.abs(dx) != Math.abs(dz)) continue;
-                for (int step = 0; step < steps; step += 8)
-                    chunks.add(ChunkPos.containing(from.offset(step * dx / steps, 0, step * dz / steps)));
-            }
-        }
-        for (var chunk : chunks) {
-            level.setChunkForced(chunk.x(), chunk.z(), true);
-            level.getChunk(chunk.x(), chunk.z());
         }
     }
 

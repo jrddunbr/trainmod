@@ -7,7 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -21,6 +20,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.GrowingPlantBlock;
+import net.minecraft.world.level.block.HugeMushroomBlock;
 import net.minecraft.world.level.block.VegetationBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -38,20 +39,22 @@ final class TrackWork {
     static final int BORE_CUT_HEIGHT = 4;
     private static final int RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.STRAIGHT);
     private static final int BRIDGE_RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.BRIDGE_STRAIGHT);
-    private static final int BALLAST_DEPTH = 4;
+    static final int BALLAST_DEPTH = 4;
     static final int BALLAST_PORTIONS = 8;
 
     private TrackWork() {}
 
-    record Issue(String key, Object... details) {
+    record Issue(String key, Object[] details, @Nullable BlockPos site) {
+        Issue(String key, Object... details) { this(key, details, null); }
+
         Component message() { return Component.translatable("message.trainmod." + key, details); }
     }
 
-    private static Issue at(String key, BlockPos pos, Object... reason) {
+    static Issue at(String key, BlockPos pos, Object... reason) {
         Object[] details = new Object[reason.length + 1];
         details[0] = pos.toShortString();
         System.arraycopy(reason, 0, details, 1, reason.length);
-        return new Issue(key, details);
+        return new Issue(key, details, pos);
     }
 
     static Issue extendIfNeeded(ServerLevel level, ServerPlayer driver, TrainVehicle bore,
@@ -108,7 +111,7 @@ final class TrackWork {
         int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
         int rotation = RailwayBlocks.Ballast.heading((float) Math.toDegrees(Math.atan2(-heading.x, heading.z)));
         BlockState existingRoadbed = level.getBlockState(next.below());
-        boolean needsStone = lay && !TrackBlock.supported(level, next);
+        boolean needsStone = lay && (clearableVegetation(existingRoadbed) || !TrackBlock.supported(level, next));
         boolean bridge = bridgeFoundation(existingRoadbed);
         var trackKind = bridge ? TrackGeometry.Kind.BRIDGE_STRAIGHT : TrackGeometry.Kind.UNBALLASTED_STRAIGHT;
         List<SimpleContainer> gondolas = trailing.stream().map(car -> car.cargo).toList();
@@ -140,6 +143,9 @@ final class TrackWork {
             }
         }
         Set<BlockPos> cut = Set.copyOf(changes.keySet());
+        for (BlockPos cell : cut) {
+            if (level.isInWorldBounds(cell) && level.isLoaded(cell)) clearVegetation(level, cell, changes);
+        }
         var logs = new LinkedHashSet<BlockPos>();
         var cutLogs = changes.keySet().stream().filter(pos -> ConnectedLogs.isLog(level, pos)).toList();
         BlockPos foundation = next.below();
@@ -175,6 +181,7 @@ final class TrackWork {
             if (!mayBreak(level, driver, cell, old)) {
                 return at("bore_protected", cell);
             }
+            if (clearableVegetation(old)) continue;
             for (ItemStack drop : Block.getDrops(old, level, cell, null, driver, logs.contains(cell) ? axe : pickaxe)) {
                 if (!inventory.collect(cargo, drop)) return at("bore_full", next, drop.getHoverName());
             }
@@ -240,11 +247,6 @@ final class TrackWork {
 
     static int ballast(ServerLevel level, ServerPlayer driver, BlockPos below, int portions, TrainVehicle.BallastMode mode,
                        List<SimpleContainer> cargo) {
-        return ballast(level, driver, below, portions, mode, cargo, ignored -> {});
-    }
-
-    static int ballast(ServerLevel level, ServerPlayer driver, BlockPos below, int portions, TrainVehicle.BallastMode mode,
-                       List<SimpleContainer> cargo, Consumer<BlockPos> blockedByLeaves) {
         BlockPos above = below.above();
         BlockState state = level.getBlockState(above);
         if (portions == 0 || !(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
@@ -268,7 +270,7 @@ final class TrackWork {
         BlockPos cell = above.subtract(rails.getFirst().root());
         int placed = 0;
         for (int heading : ballastHeadings(shape, cell)) {
-            placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo, blockedByLeaves);
+            placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo);
             if (placed == blocks) break;
         }
         return used + BALLAST_PORTIONS * placed;
@@ -305,7 +307,7 @@ final class TrackWork {
         BlockState old = level.getBlockState(pos);
         boolean replacesSoil = ballastSoil(old);
         if (workerInWay(level, pos)
-            || !replacesSoil && (!ballastOpen(level, pos, old) || !TrackBlock.supported(level, pos))) {
+            || !replacesSoil && (!ballastOpen(old) || clearableVegetation(level.getBlockState(pos.below())) || !TrackBlock.supported(level, pos))) {
             return false;
         }
         return layBallast(level, driver, pos, ballast, cargo, replacesSoil);
@@ -318,42 +320,58 @@ final class TrackWork {
         }
         Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
         changes.put(pos, ballast);
-        clearGroundCover(level, pos, changes);
-        if (clearSurface) clearGroundCover(level, pos.above(), changes);
+        clearVegetation(level, pos, changes);
+        if (clearSurface) clearVegetation(level, pos.above(), changes);
         var inventory = new WorkCargo();
+        var vegetationDrops = new ArrayList<ItemStack>();
         for (BlockPos cell : changes.keySet()) {
             BlockState old = level.getBlockState(cell);
             if (old.isAir()) continue;
             if (!mayBreak(level, actor, cell, old)) return false;
-            for (ItemStack drop : Block.getDrops(old, level, cell, null, actor, new ItemStack(Items.IRON_PICKAXE))) {
+            var drops = Block.getDrops(old, level, cell, null, actor, new ItemStack(Items.IRON_PICKAXE));
+            if (clearableVegetation(old)) {
+                vegetationDrops.addAll(drops);
+                continue;
+            }
+            for (ItemStack drop : drops) {
                 if (!inventory.collect(cargo, drop)) return false;
             }
         }
+        for (ItemStack drop : vegetationDrops) inventory.insert(cargo, drop);
         if (!apply(level, actor, changes, level.getBlockState(pos.below()))) return false;
         inventory.commit();
         return true;
     }
 
-    private static void clearGroundCover(ServerLevel level, BlockPos pos, Map<BlockPos, BlockState> changes) {
+    static void clearVegetation(ServerLevel level, BlockPos pos, Map<BlockPos, BlockState> changes) {
         BlockState state = level.getBlockState(pos);
-        if (!ballastGroundCover(level, pos, state)) return;
-        changes.putIfAbsent(pos, Blocks.AIR.defaultBlockState());
+        if (!clearableVegetation(state)) return;
+        changes.putIfAbsent(pos, state.getFluidState().createLegacyBlock());
         if (state.getBlock() instanceof DoublePlantBlock) {
             DoubleBlockHalf half = state.getValue(DoublePlantBlock.HALF);
             BlockPos other = half == DoubleBlockHalf.LOWER ? pos.above() : pos.below();
             BlockState otherState = level.getBlockState(other);
-            if (otherState.is(state.getBlock()) && otherState.getValue(DoublePlantBlock.HALF) != half
-                && ballastGroundCover(level, other, otherState)) changes.putIfAbsent(other, Blocks.AIR.defaultBlockState());
+            if (otherState.is(state.getBlock()) && otherState.getValue(DoublePlantBlock.HALF) != half) {
+                changes.putIfAbsent(other, otherState.getFluidState().createLegacyBlock());
+            }
         }
     }
 
-    private static boolean ballastGroundCover(ServerLevel level, BlockPos pos, BlockState state) {
-        return state.getBlock() instanceof VegetationBlock && !state.hasBlockEntity() && state.getFluidState().isEmpty()
-            && state.getCollisionShape(level, pos).isEmpty();
+    static boolean clearableVegetation(BlockState state) {
+        var block = state.getBlock();
+        if (state.hasBlockEntity() || state.liquid() || state.is(BlockTags.LOGS) || block instanceof TicketBooth) return false;
+        return block instanceof VegetationBlock || block instanceof GrowingPlantBlock || block instanceof HugeMushroomBlock
+            || state.is(BlockTags.REPLACEABLE_BY_TREES) || state.is(BlockTags.FLOWERS) || state.is(BlockTags.CROPS)
+            || state.is(BlockTags.LEAVES) || state.is(BlockTags.CORALS) || state.is(BlockTags.WALL_CORALS)
+            || state.is(Blocks.MOSS_CARPET) || state.is(Blocks.BAMBOO) || state.is(Blocks.BAMBOO_SAPLING)
+            || state.is(Blocks.SUGAR_CANE) || state.is(Blocks.CACTUS) || state.is(Blocks.COCOA)
+            || state.is(Blocks.BIG_DRIPLEAF) || state.is(Blocks.BIG_DRIPLEAF_STEM) || state.is(Blocks.CHORUS_PLANT)
+            || state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MUDDY_MANGROVE_ROOTS)
+            || state.is(Blocks.RESIN_CLUMP) || state.is(Blocks.SNOW);
     }
 
-    private static boolean ballastOpen(ServerLevel level, BlockPos pos, BlockState state) {
-        return state.isAir() || ballastGroundCover(level, pos, state);
+    private static boolean ballastOpen(BlockState state) {
+        return state.isAir() || state.getFluidState().isEmpty() && clearableVegetation(state);
     }
 
     private static boolean ballastSoil(BlockState state) {
@@ -365,10 +383,8 @@ final class TrackWork {
     }
 
     private static int ballastRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, int rotation,
-                                      int crestWidth, int limit, List<SimpleContainer> cargo,
-                                      Consumer<BlockPos> blockedByLeaves) {
+                                      int crestWidth, int limit, List<SimpleContainer> cargo) {
         var material = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, rotation);
-        if (level.getBlockState(center).is(BlockTags.LEAVES)) blockedByLeaves.accept(center);
         int placed = replaceRoadbed(level, actor, center, material, cargo) ? 1 : 0;
         if (placed == limit || !level.getBlockState(center).is(Trainmod.BALLAST.get()) || !level.mayInteract(actor, center)) {
             return placed;
@@ -381,12 +397,11 @@ final class TrackWork {
         reached.add(center);
         var pendingCrest = new ArrayList<BlockPos>(2);
         placed += formCrest(level, actor, center, material, dx, dz, diagonal, crestWidth, reached,
-            pendingCrest, limit - placed, cargo, blockedByLeaves);
+            pendingCrest, limit - placed, cargo);
         if (placed == limit) return placed;
         var layers = new ArrayList<List<BlockPos>>();
         for (int depth = 1; depth <= BALLAST_DEPTH; depth++) {
-            layers.add(traceBallastLayer(level, actor, center.below(depth), dx, dz, diagonal, depth, crestWidth, reached,
-                blockedByLeaves));
+            layers.add(traceBallastLayer(level, actor, center.below(depth), dx, dz, diagonal, depth, crestWidth, reached));
         }
 
         // Settle from the lowest reachable layer up so each block has something to rest on.
@@ -405,7 +420,7 @@ final class TrackWork {
 
     private static int formCrest(ServerLevel level, ServerPlayer actor, BlockPos center, BlockState material, int dx, int dz,
                                  boolean diagonal, int width, Set<BlockPos> reached, List<BlockPos> pending, int limit,
-                                 List<SimpleContainer> cargo, Consumer<BlockPos> blockedByLeaves) {
+                                 List<SimpleContainer> cargo) {
         int stepsPerBlock = diagonal ? 2 : 1;
         int edge = width * stepsPerBlock;
         int placed = 0;
@@ -415,21 +430,18 @@ final class TrackWork {
                 if (step <= edge) {
                     if (!canWorkAt(level, actor, pos) || RailNetwork.isRail(level.getBlockState(pos.above()))) break;
                     BlockState state = level.getBlockState(pos);
-                    if (state.is(BlockTags.LEAVES)) blockedByLeaves.accept(pos);
-                    BlockPos abovePos = pos.above();
-                    BlockState above = level.getBlockState(abovePos);
-                    boolean open = ballastOpen(level, pos, state);
-                    if (ballastSoil(state) && above.is(BlockTags.LEAVES)) blockedByLeaves.accept(pos.above());
+                    BlockState above = level.getBlockState(pos.above());
+                    boolean open = ballastOpen(state);
                     BlockPos outward = slopeCell(center, dx, dz, (step + 1) * side, diagonal);
                     if (!open && !state.is(Trainmod.BALLAST.get())
-                        && (!ballastSoil(state) || !ballastOpen(level, abovePos, above)
+                        && (!ballastSoil(state) || !ballastOpen(above)
                             || !level.isLoaded(outward) || retainingWall(level, pos, outward))) break;
                     if (!state.is(Trainmod.BALLAST.get())) {
                         if (placed < limit && replaceRoadbed(level, actor, pos, material, cargo)) placed++;
                         else if (open) pending.add(pos);
                         else break;
                     }
-                } else if (!ballastCanReach(level, actor, pos, blockedByLeaves)) break;
+                } else if (!ballastCanReach(level, actor, pos)) break;
                 reached.add(pos);
             }
         }
@@ -437,10 +449,9 @@ final class TrackWork {
     }
 
     private static List<BlockPos> traceBallastLayer(ServerLevel level, ServerPlayer actor, BlockPos center, int dx, int dz,
-                                                     boolean diagonal, int depth, int crestWidth, Set<BlockPos> reached,
-                                                     Consumer<BlockPos> blockedByLeaves) {
+                                                     boolean diagonal, int depth, int crestWidth, Set<BlockPos> reached) {
         var layer = new ArrayList<BlockPos>();
-        if (reached.contains(center.above()) && ballastCanReach(level, actor, center, blockedByLeaves)) {
+        if (reached.contains(center.above()) && ballastCanReach(level, actor, center)) {
             reached.add(center);
             layer.add(center);
         }
@@ -454,7 +465,7 @@ final class TrackWork {
                 BlockPos pos = slopeCell(center, dx, dz, step * side, diagonal);
                 BlockPos inward = slopeCell(center, dx, dz, (step - 1) * side, diagonal);
                 if ((reached.contains(pos.above()) || reached.contains(inward))
-                    && ballastCanReach(level, actor, pos, blockedByLeaves)) {
+                    && ballastCanReach(level, actor, pos)) {
                     reached.add(pos);
                     if (step <= settleSteps) layer.add(pos);
                 }
@@ -474,11 +485,10 @@ final class TrackWork {
         return level.isInsideBuildHeight(pos) && level.isLoaded(pos) && level.mayInteract(actor, pos);
     }
 
-    private static boolean ballastCanReach(ServerLevel level, ServerPlayer actor, BlockPos pos, Consumer<BlockPos> blockedByLeaves) {
+    private static boolean ballastCanReach(ServerLevel level, ServerPlayer actor, BlockPos pos) {
         if (!canWorkAt(level, actor, pos)) return false;
         BlockState state = level.getBlockState(pos);
-        if (state.is(BlockTags.LEAVES)) blockedByLeaves.accept(pos);
-        return ballastOpen(level, pos, state) || state.is(Trainmod.BALLAST.get());
+        return ballastOpen(state) || state.is(Trainmod.BALLAST.get());
     }
 
     private static boolean retainingWall(ServerLevel level, BlockPos shoulder, BlockPos outward) {
@@ -490,10 +500,10 @@ final class TrackWork {
 
     private static boolean placeShoulder(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState material,
                                          List<SimpleContainer> cargo) {
-        if (!canWorkAt(level, actor, pos) || !ballastOpen(level, pos, level.getBlockState(pos))
+        if (!canWorkAt(level, actor, pos) || !ballastOpen(level.getBlockState(pos))
             || RailNetwork.isRail(level.getBlockState(pos.above())) || workerInWay(level, pos)) return false;
         BlockState ground = level.getBlockState(pos.below());
-        return ground.isFaceSturdy(level, pos.below(), net.minecraft.core.Direction.UP)
+        return !clearableVegetation(ground) && ground.isFaceSturdy(level, pos.below(), Direction.UP)
             && level.isUnobstructed(material, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())
             && layBallast(level, actor, pos, material, cargo, false);
     }

@@ -43,8 +43,11 @@ final class TreecuttersCrew {
     private static final double AXE_REACH_SQR = 2.5 * 2.5;
     private static final int LONG_REACH = 6;
     private static final int TEAM_RANGE = 16;
+    private static final int CONSTRUCTION_RANGE = 32;
 
-    private record Job(BlockPos pos, TrainVehicle anchor, boolean ballastLeaf) {}
+    private enum Work { CONSTRUCTION, TREE }
+
+    private record Job(BlockPos pos, TrainVehicle anchor, Work work) {}
 
     private final Map<BlockPos, Long> retryAfter = new HashMap<>();
     private final Map<BlockPos, Job> pending = new LinkedHashMap<>();
@@ -101,7 +104,7 @@ final class TreecuttersCrew {
     private Component workStatus(ServerLevel level, TrainVehicle car) {
         if (job != null) {
             var target = level.getBlockState(job.pos).getBlock().getName();
-            return Component.translatable(job.ballastLeaf ? "message.trainmod.treecutter_clearing_leaves"
+            return Component.translatable(job.work == Work.CONSTRUCTION ? "message.trainmod.treecutter_clearing_construction"
                 : "message.trainmod.treecutter_cutting", target);
         }
         if (pickup != null) {
@@ -191,8 +194,11 @@ final class TreecuttersCrew {
         TrainVehicle anchor = candidate.anchor;
         BlockPos pos = candidate.pos;
         if (!anchor.isAlive() || !workTrain.contains(anchor) || !level.isLoaded(pos)) return false;
-        if (candidate.ballastLeaf) return anchor.needsBallastLeaf(pos) && level.getBlockState(pos).is(BlockTags.LEAVES);
         Vec3 offset = Vec3.atCenterOf(pos).subtract(anchor.position());
+        if (candidate.work == Work.CONSTRUCTION) {
+            return pos.equals(anchor.constructionClearing(level)) && offset.horizontalDistanceSqr() <= CONSTRUCTION_RANGE * CONSTRUCTION_RANGE
+                && !ConnectedLogs.supportsTrack(level, pos) && !coveredTrack(level, pos, anchor.getBlockY());
+        }
         return ConnectedLogs.isLog(level, pos) && offset.horizontalDistanceSqr() <= WORKER_RANGE * WORKER_RANGE
             && !underRoof(level, anchor.blockPosition(), anchor.getBlockY() + CUT_RADIUS)
             && !coveredTrack(level, pos, anchor.getBlockY());
@@ -222,8 +228,9 @@ final class TreecuttersCrew {
         var scanned = new HashSet<BlockPos>();
         var overhead = new HashSet<BlockPos>();
         for (TrainVehicle stock : workTrain) {
-            for (BlockPos leaf : stock.ballastLeaves(level)) {
-                if (!retryAfter.containsKey(leaf)) pending.putIfAbsent(leaf, new Job(leaf, stock, true));
+            var clearing = stock.constructionClearing(level);
+            if (clearing != null && !retryAfter.containsKey(clearing)) {
+                pending.put(clearing, new Job(clearing, stock, Work.CONSTRUCTION));
             }
             BlockPos center = stock.blockPosition();
             if (!underRoof(level, center, center.getY() + CUT_RADIUS)) {
@@ -261,7 +268,7 @@ final class TreecuttersCrew {
     private void queueLog(ServerLevel level, BlockPos pos, TrainVehicle stock) {
         if (!claimedLogs.contains(pos) && !retryAfter.containsKey(pos) && !pending.containsKey(pos)
             && !ConnectedLogs.supportsTrack(level, pos) && !coveredTrack(level, pos, stock.getBlockY())) {
-            pending.put(pos, new Job(pos, stock, false));
+            pending.put(pos, new Job(pos, stock, Work.TREE));
         }
     }
 
@@ -272,13 +279,13 @@ final class TreecuttersCrew {
             .filter(candidate -> !retryAfter.containsKey(candidate.pos))
             .filter(candidate -> others.stream().noneMatch(crew -> crew.job.pos.equals(candidate.pos)
                 || crew.claimedLogs.contains(candidate.pos)))
-            .sorted(Comparator.<Job, Boolean>comparing(candidate -> !candidate.ballastLeaf)
+            .sorted(Comparator.comparing(Job::work)
                 .thenComparingDouble(candidate -> worker.distanceToSqr(Vec3.atCenterOf(candidate.pos)))).toList();
         for (Job candidate : candidates) {
             pending.remove(candidate.pos);
             if (!valid(level, candidate)) continue;
             var logs = new LinkedHashSet<BlockPos>();
-            if (!candidate.ballastLeaf && !ConnectedLogs.follow(level, List.of(candidate.pos),
+            if (!ConnectedLogs.follow(level, List.of(candidate.pos),
                 log -> !coveredTrack(level, log, candidate.anchor.getBlockY()), logs)) {
                 retryAfter.put(candidate.pos, now + 100);
                 continue;
@@ -293,7 +300,7 @@ final class TreecuttersCrew {
     private void workAtTree(ServerLevel level, TrainVehicle car, ServerPlayer actor, long now) {
         BlockPos pos = job.pos;
         boolean vertical = verticalReach(level, pos);
-        boolean longReach = job.ballastLeaf || now - walkStarted >= 20;
+        boolean longReach = now - walkStarted >= 20;
         if (!vertical && !canReach(level, worker.getEyePosition(), pos, longReach)) {
             if (now - walkStarted < WALK_TICKS && !outOfRange(car)) {
                 if ((now - walkStarted) % 10 == 0) {
@@ -309,8 +316,7 @@ final class TreecuttersCrew {
         }
         if (!vertical) worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(pos));
         worker.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
-        boolean done = job.ballastLeaf ? clearBallastLeaf(level, car, actor, pos, worker.getMainHandItem())
-            : fell(level, car, actor, pos, job.anchor.getBlockY(), worker.getMainHandItem());
+        boolean done = fell(level, car, actor, pos, job.anchor.getBlockY(), worker.getMainHandItem());
         if (!done) retryAfter.put(pos, now + 100);
         finishJob(now);
     }
@@ -330,7 +336,7 @@ final class TreecuttersCrew {
 
     private void walkToTree(ServerLevel level, BlockPos log, int railY) {
         var navigation = worker.getNavigation();
-        if (job.ballastLeaf && Math.abs(worker.getEyeY() - log.getY()) <= 2.5
+        if (job.work != Work.TREE && Math.abs(worker.getEyeY() - log.getY()) <= 2.5
             && navigation.moveTo(navigation.createPath(log, 4), 0.85)) return;
         for (int y = Math.min(log.getY() - 2, railY + CUT_RADIUS); y >= railY - CUT_RADIUS; y--) {
             BlockPos belowLog = log.atY(y);
@@ -440,11 +446,6 @@ final class TreecuttersCrew {
     private static boolean canCut(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState state) {
         return !ConnectedLogs.supportsTrack(level, pos) && !state.hasBlockEntity() && state.getDestroySpeed(level, pos) >= 0
             && TrackWork.mayBreak(level, actor, pos, state);
-    }
-
-    private static boolean clearBallastLeaf(ServerLevel level, TrainVehicle car, ServerPlayer actor, BlockPos pos, ItemStack axe) {
-        BlockState state = level.getBlockState(pos);
-        return state.is(BlockTags.LEAVES) && canCut(level, actor, pos, state) && harvest(level, car, actor, pos, List.of(pos), axe);
     }
 
     private static boolean harvest(ServerLevel level, TrainVehicle car, ServerPlayer actor, BlockPos root,

@@ -90,12 +90,30 @@ final class StationDestinations extends SavedData {
     }
 
     void update(ServerLevel level, BlockPos sign, String name, Vec3 front, UUID id, boolean trackLocation) {
-        Stop stop = name.isBlank() ? null : nearest(level, sign, name, front, id, trackLocation);
+        if (name.isBlank()) {
+            remove(sign);
+            return;
+        }
+        var previous = stops.get(sign);
+        Stop stop;
+        if (previous != null && previous.id().equals(id) && previous.trackLocation() == trackLocation
+            && !railLoaded(level, previous.rail())) {
+            stop = new Stop(previous.sign(), name, previous.rail(), previous.route(), previous.distance(), id, trackLocation);
+        } else {
+            stop = nearest(level, sign, name, front, id, trackLocation);
+        }
         if (stop == null) {
             remove(sign);
         } else if (!stop.equals(stops.put(stop.sign(), stop))) {
             setDirty();
         }
+    }
+
+    private static boolean railLoaded(ServerLevel level, BlockPos root) {
+        if (!level.isLoaded(root)) return false;
+        var state = level.getBlockState(root);
+        return !(state.getBlock() instanceof TrackBlock track)
+            || track.shape(state).cells().stream().allMatch(cell -> level.isLoaded(root.offset(cell)));
     }
 
     void trackUpgraded(ServerLevel level, TrackUpgrade upgrade) {

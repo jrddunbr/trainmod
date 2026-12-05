@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -13,8 +14,10 @@ import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 final class TrafficDiagram {
     static final double TERMINAL_REACH = 32;
@@ -52,7 +55,7 @@ final class TrafficDiagram {
             this(from, to, length, unknown, occupied, external, outward, stations, terminal, false, false, new int[0]);
         }
     }
-    record Diagram(List<TrafficControl.DeviceView> devices, List<Integer> anchors, List<Edge> edges) {}
+    record Diagram(List<TrafficControl.DeviceView> devices, List<Integer> anchors, List<Edge> edges, Set<ChunkPos> missingChunks) {}
     private record Leg(RailNetwork.Rail rail, double start, int direction, double length,
                        List<RailOccupancy.Range> ranges, List<RailOccupancy.Range> track, List<Label> stations,
                        @org.jspecify.annotations.Nullable Trace previous) {}
@@ -106,6 +109,12 @@ final class TrafficDiagram {
     private TrafficDiagram() {}
 
     static Diagram build(ServerLevel level, TrafficControl.Tower tower, List<TrafficControl.DeviceView> paired) {
+        Set<ChunkPos> missing = new LinkedHashSet<>();
+        for (var view : paired) {
+            var device = view.device();
+            recordMissing(level, device.pos(), missing);
+            incompleteTrack(level, device.rail(), missing);
+        }
         var borders = Borders.forTower(TrafficControl.get(level), tower);
         var devices = includeTurnouts(level, tower, paired, borders);
         var anchors = anchors(level, devices);
@@ -128,11 +137,11 @@ final class TrafficDiagram {
             for (var rail : RailNetwork.physicalRailsAt(level, device.rail())) {
                 double start = anchorDistance(level, device, rail);
                 if (Double.isNaN(start)) continue;
-                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, i, rail, start, -1);
-                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, i, rail, start, 1);
+                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, missing, i, rail, start, -1);
+                walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, missing, i, rail, start, 1);
             }
         }
-        return new Diagram(devices, anchors, classify(devices, edges));
+        return new Diagram(devices, anchors, classify(devices, edges), java.util.Collections.unmodifiableSet(missing));
     }
 
     private static List<TrafficControl.DeviceView> includeTurnouts(ServerLevel level, TrafficControl.Tower tower,
@@ -242,7 +251,7 @@ final class TrafficDiagram {
     private static void walk(ServerLevel level, Borders borders, List<TrafficControl.DeviceView> devices, List<Integer> anchors,
                              List<Occupant> occupied, Map<RailRouting.Key, List<StationDestinations.Stop>> stations,
                              Map<RailRouting.Key, List<TrackLocationSections.Name>> trackNames, List<Edge> edges, Set<Segment> signatures,
-                             int from, RailNetwork.Rail start, double distance,
+                             Set<ChunkPos> missing, int from, RailNetwork.Rail start, double distance,
                              int direction) {
         var queue = new ArrayDeque<Leg>();
         queue.add(new Leg(start, distance, direction, 0, List.of(), List.of(), List.of(), null));
@@ -298,7 +307,7 @@ final class TrafficDiagram {
             }
             var connections = RailNetwork.physicalConnections(level, leg.rail, end);
             if (connections.isEmpty()) {
-                boolean unloaded = unknownEnd(level, leg.rail, end);
+                boolean unloaded = unknownEnd(level, leg.rail, end, missing);
                 var endpoint = leg.rail.end(end);
                 var signature = new Segment(from, -1, Set.copyOf(track), endpoint);
                 if (signatures.add(signature)) {
@@ -458,8 +467,36 @@ final class TrafficDiagram {
     }
 
     static boolean unknownEnd(ServerLevel level, RailNetwork.Rail rail, boolean end) {
-        for (var cell : RailNetwork.portCells(rail.end(end))) if (!level.isLoaded(cell)) return true;
-        return false;
+        return unknownEnd(level, rail, end, null);
+    }
+
+    private static boolean unknownEnd(ServerLevel level, RailNetwork.Rail rail, boolean end, @Nullable Set<ChunkPos> missing) {
+        boolean incomplete = false;
+        for (var cell : RailNetwork.portCells(rail.end(end))) {
+            if (incompleteTrack(level, cell, missing)) incomplete = true;
+        }
+        return incomplete;
+    }
+
+    private static boolean incompleteTrack(ServerLevel level, BlockPos pos, @Nullable Set<ChunkPos> missing) {
+        if (recordMissing(level, pos, missing)) return true;
+        var state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof TrackBlock track)) return false;
+        var cells = track.shape(state).cells();
+        int index = track.index(state);
+        if (index >= cells.size()) return false;
+        var root = pos.subtract(cells.get(index));
+        boolean incomplete = false;
+        for (var cell : cells) {
+            if (recordMissing(level, root.offset(cell), missing)) incomplete = true;
+        }
+        return incomplete;
+    }
+
+    private static boolean recordMissing(ServerLevel level, BlockPos pos, @Nullable Set<ChunkPos> missing) {
+        if (level.isLoaded(pos)) return false;
+        if (missing != null) missing.add(ChunkPos.containing(pos));
+        return true;
     }
 
     /** Follow the rest of a short terminal lead, including beyond an intermediate station. */

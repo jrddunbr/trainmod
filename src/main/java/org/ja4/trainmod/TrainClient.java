@@ -299,7 +299,7 @@ public final class TrainClient {
             if (HORN.isDown()) keys |= TrainControls.HORN;
             if (BELL.isDown() || bellPressed) keys |= TrainControls.BELL;
             if (destinationPressed) keys |= TrainControls.DESTINATION;
-            if (vehicle.kind == TrainVehicle.Kind.PRR_P5A) {
+            if (vehicle.kind.steppedThrottle()) {
                 if (client.options.keyLeft.isDown()) keys |= TrainControls.SPEED_DOWN;
                 if (client.options.keyRight.isDown()) keys |= TrainControls.SPEED_UP;
             }

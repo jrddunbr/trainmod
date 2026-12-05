@@ -272,6 +272,7 @@ final class VehicleModels {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
+                || kind == TrainVehicle.Kind.BRIDGE_CAR
                 || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
@@ -290,9 +291,20 @@ final class VehicleModels {
             case BATTERY_SHUNTER -> model.batteryShunter();
             case TREECUTTERS_PASSENGER_CAR -> model.treecuttersPassengerCar();
             case CATENARY_CAR -> model.catenaryCar();
+            case BRIDGE_CAR -> model.bridgeCar();
             case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
         }
         return model;
+    }
+
+    private void bridgeCar() {
+        flatDeck(0xbe852b);
+        box(0x43474a, -10, 8, -15, 20, 4, 30);
+        box(0xbe852b, -11, 12, -14, 22, 8, 9);
+        box(0x777b79, -5, 12, -3, 10, 3, 16);
+        box(0x43474a, -9, 12, -3, 4, 4, 16);
+        box(0x43474a, 5, 12, -3, 4, 4, 16);
+        box(0xbe852b, -10, 12, 13, 20, 5, 3);
     }
 
     static double rearAxle(TrainVehicle.Kind kind) {

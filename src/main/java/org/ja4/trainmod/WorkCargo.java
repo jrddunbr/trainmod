@@ -24,12 +24,16 @@ final class WorkCargo {
 
     private int take(SimpleContainer inventory, int slot, Item item, int count) {
         ItemStack stack = staged.getOrDefault(inventory, inventory).getItem(slot);
-        return stack.is(item) ? edit(inventory).removeItem(slot, count).getCount() : 0;
+        return count > 0 && stack.is(item) ? edit(inventory).removeItem(slot, count).getCount() : 0;
     }
 
     boolean supply(SimpleContainer supplies, int slot, List<SimpleContainer> cargo, ItemLike ingredient, int count) {
         Item item = ingredient.asItem();
-        count -= take(supplies, slot, item, count);
+        return supply(cargo, ingredient, count - take(supplies, slot, item, count));
+    }
+
+    boolean supply(List<SimpleContainer> cargo, ItemLike ingredient, int count) {
+        Item item = ingredient.asItem();
         for (var inventory : cargo) {
             for (int i = 0; count > 0 && i < inventory.getContainerSize(); i++) {
                 count -= take(inventory, i, item, count);

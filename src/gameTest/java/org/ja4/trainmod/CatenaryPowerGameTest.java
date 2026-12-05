@@ -123,6 +123,79 @@ final class CatenaryPowerGameTest {
         test.assertTrue(!car.craneEnabled() && car.getFirstPassenger() == null, "The lever parks the crew");
     }
 
+    static void maintenanceDoubleTrack(GameTestHelper test) {
+        var level = test.getLevel();
+        var main = test.absolutePos(new BlockPos(10, 120, 8));
+        var other = main.east(3);
+        maintenanceBed(level, main, -7, 8, -4, 21);
+        straightLine(level, main, -2, 19);
+        straightLine(level, other, -2, 19);
+        var firstPosition = RailwayGameTests.at(level, main);
+        var original = CatenaryWorkCar.findSite(level, firstPosition, main);
+        test.assertTrue(original != null && original.pole().equals(main.west()) && original.state().is(Trainmod.CATENARY_DOUBLE.get()),
+            "Two aligned tracks choose a double tower on the near shoulder");
+        var kind = TrackGeometry.Kind.TURNOUT_45;
+        boolean left = kind.shape(0, true).cells().stream().noneMatch(cell -> cell.getX() > 0);
+        var controlOffset = SwitchLayout.of(kind, kind.shape(0, left)).panels().getFirst().control();
+        RailwayGameTests.piece(level, original.pole().west().subtract(controlOffset), kind, 0, left);
+        test.assertTrue(RailwayBlocks.Stand.connection(level, original.pole()) != null && level.getBlockState(original.pole()).isAir(),
+            "The preferred mast cell is an empty switch-machine mounting position");
+
+        var player = test.makeMockServerPlayerInLevel();
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.CATENARY_CAR, main);
+        try {
+            player.setPos(Vec3.atBottomCenterOf(other.east(4)));
+            car.cargo.setItem(0, new ItemStack(Trainmod.CATENARY_SINGLE.asItem(), 2));
+            car.cargo.setItem(1, new ItemStack(Trainmod.CATENARY_DOUBLE.asItem(), 2));
+            flipCraneLever(test, car, player);
+            tickCraneCar(level, car);
+            test.assertTrue(level.getBlockState(original.pole()).isAir()
+                && level.getBlockState(other.east()).is(Trainmod.CATENARY_DOUBLE.get())
+                && car.cargo.countItem(Trainmod.CATENARY_SINGLE.asItem()) == 2
+                && car.cargo.countItem(Trainmod.CATENARY_DOUBLE.asItem()) == 1,
+                "The crane switches to the opposite shoulder and spends only a double kit");
+            car.moveToRail(RailwayGameTests.at(level, other.south(7)));
+            tickCraneCar(level, car);
+            test.assertTrue(car.craneKits() == 3, "A double tower also counts toward spacing on the second track");
+            car.moveToRail(RailwayGameTests.at(level, other.south(8)));
+            tickCraneCar(level, car);
+            test.assertTrue(car.craneKits() == 2
+                && Catenary.continuous(level, RailwayGameTests.at(level, main.south(4)))
+                && Catenary.continuous(level, RailwayGameTests.at(level, other.south(4))),
+                "A pass on either track installs double towers and wires both routes");
+            car.moveToRail(RailwayGameTests.at(level, main.south(16)));
+            tickCraneCar(level, car);
+            test.assertTrue(car.craneKits() == 2, "The crane holds its single kits while on a double-track main");
+
+            var diagonal = main.above(10);
+            maintenanceBed(level, diagonal, -4, 8, -5, 7);
+            for (int i = 0; i <= 5; i++) {
+                RailwayGameTests.piece(level, diagonal.offset(i, 0, i), TrackGeometry.Kind.DIAGONAL, 14, true);
+                RailwayGameTests.piece(level, diagonal.offset(i + 2, 0, i - 2), TrackGeometry.Kind.DIAGONAL, 14, true);
+            }
+            var center = diagonal.offset(2, 0, 2);
+            var diagonalSite = CatenaryWorkCar.findSite(level, RailwayGameTests.at(level, center), center);
+            test.assertTrue(diagonalSite != null && diagonalSite.state().is(Trainmod.CATENARY_DOUBLE.get())
+                && diagonalSite.state().getValue(CatenaryTower.DIAGONAL)
+                && Catenary.attachments(level, diagonalSite.pole(), diagonalSite.state()).size() == 2,
+                "Diagonal doubles use the diagonal arm reach and attach to both tracks");
+
+            var grade = main.above(22);
+            maintenanceBed(level, grade, -3, 6, 0, 8);
+            RailwayGameTests.piece(level, grade, TrackGeometry.Kind.GRADE_8, 0, true);
+            RailwayGameTests.piece(level, grade.east(3), TrackGeometry.Kind.GRADE_8, 0, true);
+            var halfway = grade.south(3);
+            var gradePosition = RailwayGameTests.at(level, halfway);
+            var gradeSite = CatenaryWorkCar.findSite(level, gradePosition, halfway);
+            test.assertTrue(gradeSite != null && gradeSite.state().is(Trainmod.CATENARY_DOUBLE.get())
+                && Catenary.attachments(level, gradeSite.pole(), gradeSite.state()).size() == 2,
+                "Two tracks rising together accept a double tower at the shared height");
+        } finally {
+            clearCraneFixture(level, car, player);
+        }
+        test.succeed();
+    }
+
     private static void clearCraneFixture(ServerLevel level, TrainVehicle car, ServerPlayer player) {
         if (car.getFirstPassenger() instanceof TreecuttersWorker worker) worker.discard();
         car.discard();
@@ -741,11 +814,11 @@ final class CatenaryPowerGameTest {
             test.assertTrue(p5a.fuelGauges().getFirst().value() == 1, "Holding D changes the setting once");
             p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
             test.assertTrue(p5a.fuelGauges().getFirst().value() == 0, "A decreases the speed setting");
-            for (int click = 0; click <= P5a.SPEED_STEPS; click++) {
+            for (int click = 0; click <= TrainControls.SPEED_STEPS; click++) {
                 p5a.receiveControls(engineer, TrainControls.FORWARD);
                 p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
             }
-            test.assertTrue(p5a.fuelGauges().getFirst().value() == P5a.SPEED_STEPS, "The speed setting clamps at the top step");
+            test.assertTrue(p5a.fuelGauges().getFirst().value() == TrainControls.SPEED_STEPS, "The speed setting clamps at the top step");
             var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
             p5a.addAdditionalSaveData(output);
             var restored = new TrainVehicle(Trainmod.VEHICLES.get(TrainVehicle.Kind.PRR_P5A).get(), level, TrainVehicle.Kind.PRR_P5A);
@@ -759,7 +832,7 @@ final class CatenaryPowerGameTest {
                     && Math.abs(shunter.trafficSpeed() - 0.24) < 1e-5,
                 "On live wire the P5a drives at 0.56 blocks per tick, compared with the shunter's 0.24"
                     + ": P5a " + p5a.trafficSpeed() + ", shunter " + shunter.trafficSpeed());
-            for (int click = 0; click < P5a.SPEED_STEPS / 2; click++) {
+            for (int click = 0; click < TrainControls.SPEED_STEPS / 2; click++) {
                 p5a.receiveControls(engineer, TrainControls.FORWARD);
                 p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
             }

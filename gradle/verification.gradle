@@ -19,6 +19,7 @@ def clientModes = [
     p5a: 'TRAINMOD P5A CLIENT PASSED speed keys, gauge, and overhead traction',
     wheelAudio: 'TRAINMOD WHEEL AUDIO CLIENT PASSED',
     additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
+    bridges: 'TRAINMOD BRIDGE CLIENT PASSED',
     railPower: 'TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview',
     brokenRails: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
     jeiExtruder: 'TRAINMOD JEI EXTRUDER CLIENT PASSED',
@@ -42,6 +43,12 @@ neoForge.runs.register('verificationClient') {
     if (smokeMode.get() == 'traffic' && smokeSave.isPresent()) {
         systemProperties.put('trainmod.clientSavedTraffic', 'true')
         systemProperties.put('trainmod.clientTrafficTower', smokeTower.orElse(''))
+    }
+    if (smokeMode.get() == 'bridges') {
+        programArguments.addAll '--width', '1440', '--height', '810'
+        if (smokeSave.isPresent()) {
+            systemProperties.put('trainmod.clientBridgeSite', providers.gradleProperty('smokeBridgeSite').orElse('').get())
+        }
     }
     systemProperties.putAll(smokeMode.map { mode ->
         if (mode == 'drive') return ['trainmod.clientSmoke': 'true']
@@ -102,12 +109,15 @@ runVerificationClient.configure {
             if (!new File(fixture, 'level.dat').isFile()) {
                 throw new GradleException('Run smokeTrainmod -PsmokeMode=additions first to create the restart fixture.')
             }
-        } else if (mode == 'existingTender' || mode == 'traffic' && smokeSave.isPresent()) {
+        } else if (mode == 'existingTender' || (mode in ['traffic', 'bridges'] && smokeSave.isPresent())) {
             def source = smokeSave.map { value -> project.file(value) }.orNull
             if (source == null || !new File(source, 'level.dat').isFile()) {
                 throw new GradleException(mode == 'existingTender'
                     ? 'Pass -PsmokeSave with the path to a world containing a nearby uncoupled E6s and 70P66 tender.'
-                    : 'Pass -PsmokeSave with the path to an existing world containing a CTC tower.')
+                    : 'Pass -PsmokeSave with the path to an existing Minecraft world.')
+            }
+            if (mode == 'bridges' && !(providers.gradleProperty('smokeBridgeSite').orElse('').get() ==~ /-?\d+,-?\d+,-?\d+/)) {
+                throw new GradleException('Pass -PsmokeBridgeSite=x,y,z with the first deck position on a north–south crossing.')
             }
             if (source.canonicalFile.toPath().startsWith(fixture.canonicalFile.toPath())
                 || fixture.canonicalFile.toPath().startsWith(source.canonicalFile.toPath())) {

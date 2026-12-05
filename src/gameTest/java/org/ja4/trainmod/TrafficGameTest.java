@@ -436,6 +436,7 @@ final class TrafficGameTest {
         var driver = test.makeMockServerPlayerInLevel();
         driver.setPos(engine.position());
         test.assertTrue(driver.startRiding(engine), "The engineer boards the locomotive");
+        RailwayGameTests.raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
         var target = new RailRouting.TrackDestination(root.east(7).south(9), 0);
         var common = new RailNetwork.Position(RailNetwork.railAt(level, root), 0.15, 1);
         test.assertTrue(RailRouting.find(level, common, List.of(target.goal(level))).path() != null,
@@ -859,6 +860,37 @@ final class TrafficGameTest {
         test.runAtTickTime(340, () -> {
             test.assertTrue(!trolley.trolleyRunning() && trolley.getZ() == RailwayGameTests.at(level, root.south(5)).point().z,
                 "An unreachable destination ends the service at its last station");
+            trolley.discard();
+            test.succeed();
+        });
+    }
+
+    static void replacedTimetableStation(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 22);
+        var trolley = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(5));
+        var operator = test.makeMockPlayer(GameType.SURVIVAL);
+        var first = station(test, root.south(5), "Start");
+        var destination = root.south(15);
+        var original = station(test, destination, "East Terminal");
+        var dimension = level.dimension().identifier();
+        trolley.installService(new Timetable.Route(dimension, List.of(first, original, first), true, "Cedar Local"), 0);
+
+        StationDestinations.get(level).remove(destination.west(2).above());
+        var replacement = station(test, destination, "East Terminal");
+        clickLever(trolley, operator);
+        test.runAtTickTime(320, () -> {
+            test.assertTrue(!trolley.trolleyRunning()
+                && trolley.trolleyDriverStatus().equals("Cedar Local stop 2 is missing. Reinstall the updated timetable."),
+                "A station with the same name does not satisfy the old timetable entry, and the driver identifies the missing stop");
+            clickLever(trolley, operator);
+            trolley.installService(new Timetable.Route(dimension, List.of(first, replacement, first), true, "Cedar Local"), 0);
+            clickLever(trolley, operator);
+        });
+        test.runAtTickTime(335, () -> {
+            test.assertTrue(trolley.trolleyRunning() && trolley.nextTimetableStop().orElseThrow().getString().equals("East Terminal"),
+                "Reinstalling the timetable with the current station ID restores the next stop");
             trolley.discard();
             test.succeed();
         });
@@ -1513,6 +1545,7 @@ final class TrafficGameTest {
             var driver = test.makeMockServerPlayerInLevel();
             driver.setPos(train.position());
             test.assertTrue(driver.startRiding(train), "The engineer boards the work locomotive");
+            RailwayGameTests.raiseThrottle(train, driver, TrainControls.SPEED_STEPS);
             train.setTrackDestination(new RailRouting.TrackDestination(site.south(), 0));
             for (int tick = 0; tick < 65; tick++) {
                 train.receiveControls(driver, TrainControls.FORWARD);

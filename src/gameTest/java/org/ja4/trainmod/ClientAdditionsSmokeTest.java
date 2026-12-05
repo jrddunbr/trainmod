@@ -60,7 +60,7 @@ final class ClientAdditionsSmokeTest {
 
     @SubscribeEvent
     static void tick(ClientTickEvent.Pre event) {
-        if (MODE == null || MODE.equals("jeiExtruder") || MODE.equals("railPower") || done) return;
+        if (MODE == null || MODE.equals("jeiExtruder") || MODE.equals("railPower") || MODE.equals("bridges") || done) return;
         Minecraft client = Minecraft.getInstance();
         if (client.player == null || client.getSingleplayerServer() == null) return;
         if (!initialized && client.gui.screen() != null) return;

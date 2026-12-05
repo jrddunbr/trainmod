@@ -75,7 +75,8 @@ final class TrainVehicle extends VehicleEntity {
         BATTERY_SHUNTER(0.85f, 1.50f, 0.90f, true),
         MODEL_60_TENDER(1.40f, 3.25f, Model60.WIDTH, false),
         TROLLEY(2.45f, LONG_FLATCAR.length, LONG_FLATCAR.width, true),
-        PRR_P5A(P5a.HEIGHT, P5a.LENGTH, P5a.WIDTH, true);
+        PRR_P5A(P5a.HEIGHT, P5a.LENGTH, P5a.WIDTH, true),
+        BRIDGE_CAR(1.24f, 3.25f, 0.90f, false);
 
         final float height;
         final float length;
@@ -113,6 +114,8 @@ final class TrainVehicle extends VehicleEntity {
 
         boolean overhead() { return this == ELECTRIC_SHUNTER || this == TROLLEY || this == PRR_P5A; }
 
+        boolean steppedThrottle() { return this == LOCOMOTIVE || this == PRR_P5A; }
+
         double electricTopSpeed() {
             return switch (this) {
                 case PRR_P5A -> P5a.TOP_SPEED;
@@ -135,7 +138,7 @@ final class TrainVehicle extends VehicleEntity {
             return switch (this) {
                 case TUNNEL_BORE -> 54;
                 case LONG_FLATCAR -> 36;
-                case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR -> 27;
+                case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR, BRIDGE_CAR -> 27;
                 default -> 0;
             };
         }
@@ -152,9 +155,11 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private record Member(TrainVehicle vehicle, int movement, int parent, int parentEnd) {}
+    private record WalkingPush(double impulse, @Nullable ServerPlayer player) {}
     private record CouplingEnds(int own, int other) {}
     private record CouplerContact(TrainVehicle vehicle, int end) {}
     private record Engineer(TrainVehicle engine, TrainVehicle stand, ServerPlayer rider) {}
+    private record ConstructionClearing(TrainVehicle bridgeCar, BlockPos pos) {}
     private record Traction(TrainVehicle engine, TrainVehicle tender, SteamTraction.Output steam, boolean wired, double power) {}
     private record Impact(TrainVehicle incoming, int incomingEnd, TrainVehicle waiting, int waitingEnd,
                           RailNetwork.Position contact, List<Member> waitingConsist, double travel) {}
@@ -341,7 +346,7 @@ final class TrainVehicle extends VehicleEntity {
     private BallastMode ballastMode = BallastMode.NARROW;
     private int ballastRemainder;
     private final LinkedHashMap<BlockPos, UUID> recentBallast;
-    private final LinkedHashSet<BlockPos> ballastLeafRequests;
+    private @Nullable ConstructionClearing constructionClearing;
     private boolean previousJump;
     private long boardingOrder;
     private long lastAudioTick = Long.MIN_VALUE;
@@ -388,7 +393,6 @@ final class TrainVehicle extends VehicleEntity {
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
         catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
-        ballastLeafRequests = kind == Kind.BALLAST_CAR ? new LinkedHashSet<>() : null;
     }
 
     float wheelPhase(float partial) {
@@ -466,6 +470,10 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean boreCutting() { return entityData.get(BORE_CUTTING); }
+
+    boolean clearsFallingBlocks() {
+        return kind == Kind.TUNNEL_BORE && isAlive() && working && getControllingPassenger() instanceof ServerPlayer;
+    }
 
     void markBoreCut() { boreCutThisTick = true; }
 
@@ -623,7 +631,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private int fuelLevels(ServerLevel level) {
         return switch (kind) {
-            case LOCOMOTIVE -> fuel.dieselPercent(supplies);
+            case LOCOMOTIVE -> FuelGauges.pair(fuel.dieselPercent(supplies), speedStep);
             case STEAM_LOCOMOTIVE, MODEL_60 -> {
                 var tender = kind.tenderDriven() ? tender(level, true) : null;
                 if (tender == null) tender = tender(level, false);
@@ -896,6 +904,13 @@ final class TrainVehicle extends VehicleEntity {
                 player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BallastRegulatorMenu(id, inv, cargo, this),
                     railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName)));
             }
+        } else if (kind == Kind.BRIDGE_CAR) {
+            if (secondary) {
+                working = !working;
+                message(player, working ? "bridge_on" : "bridge_off");
+            } else {
+                player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
+            }
         } else if (tenderStock != null) {
             openTenderMenu(player, tenderStock);
         } else if (kind == Kind.LOCOMOTIVE && secondary) {
@@ -920,7 +935,7 @@ final class TrainVehicle extends VehicleEntity {
             if (player.startRiding(this)) {
                 message(player, switch (kind) {
                     case TUNNEL_BORE -> working ? "bore_drive_working" : "bore_drive_paused";
-                    case PRR_P5A -> "p5a_drive";
+                    case LOCOMOTIVE, PRR_P5A -> "throttle_steps";
                     default -> "drive_controls";
                 });
             }
@@ -1071,7 +1086,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private boolean sortsCargo() {
-        return isAlive() && (treecuttersActive() || working && (kind == Kind.TUNNEL_BORE || kind == Kind.BALLAST_CAR));
+        return isAlive() && (treecuttersActive()
+            || working && (kind == Kind.TUNNEL_BORE || kind == Kind.BALLAST_CAR || kind == Kind.BRIDGE_CAR));
     }
 
     boolean maintenanceActive() { return sortsCargo() || isAlive() && kind == Kind.CATENARY_CAR && craneEnabled(); }
@@ -1101,6 +1117,8 @@ final class TrainVehicle extends VehicleEntity {
 
         double gravity = 0;
         double push = 0;
+        double playerImpulse = 0;
+        ServerPlayer pusher = null;
         double slowdown = 0;
         boolean braked = false;
         for (Member member : members) {
@@ -1111,7 +1129,13 @@ final class TrainVehicle extends VehicleEntity {
                 return;
             }
             gravity -= position.tangent().y * member.movement;
-            push += (car.pendingPush + car.walkingPush(level)) * member.movement;
+            var walking = car.walkingPush(level);
+            double impulse = walking.impulse * member.movement;
+            push += car.pendingPush * member.movement + impulse;
+            if (Math.abs(impulse) > Math.abs(playerImpulse)) {
+                playerImpulse = impulse;
+                pusher = walking.player;
+            }
             car.pendingPush = 0;
             slowdown += car.isVehicle() ? 0.997 : 0.96;
             braked |= car.handbrakeApplied();
@@ -1126,12 +1150,21 @@ final class TrainVehicle extends VehicleEntity {
         if (Math.abs(speed) < 0.001) {
             speed = 0;
         } else {
+            if (pusher != null && playerImpulse * speed > 0) {
+                var issue = buildBridgeAhead(level, pusher, members);
+                if (issue != null) {
+                    stop(pusher, issue.message());
+                    return;
+                }
+            }
             moveConsist(level, null, members, Set.of());
         }
     }
 
-    private double walkingPush(ServerLevel level) {
+    private WalkingPush walkingPush(ServerLevel level) {
         double impulse = 0;
+        double strongest = 0;
+        ServerPlayer pusher = null;
         Vec3 forward = facing();
         for (ServerPlayer player : level.getEntitiesOfClass(ServerPlayer.class, getBoundingBox().inflate(0.16))) {
             if (player.isPassenger() || player.isSpectator() || (coachDeck != null && coachDeck.supports(this, player))) continue;
@@ -1141,9 +1174,14 @@ final class TrainVehicle extends VehicleEntity {
                 movement = player.getViewVector(1).dot(forward) * (input.forward() ? 0.10 : -0.10);
             }
             double side = player.position().subtract(position()).dot(forward);
-            if (side * movement < 0) impulse += movement * 0.12;
+            if (side * movement >= 0) continue;
+            impulse += movement * 0.12;
+            if (Math.abs(movement) > strongest) {
+                strongest = Math.abs(movement);
+                pusher = player;
+            }
         }
-        return impulse;
+        return new WalkingPush(impulse, pusher);
     }
 
     void receiveControls(ServerPlayer player, byte keys) {
@@ -1160,13 +1198,13 @@ final class TrainVehicle extends VehicleEntity {
             && (!player.getUUID().equals(controlRider) || (controlKeys & TrainControls.BELL) == 0)) {
             engine.toggleTrainBell(level);
         }
-        if (kind == Kind.PRR_P5A) {
+        if (kind.steppedThrottle()) {
             int previous = player.getUUID().equals(controlRider) ? controlKeys : 0;
             boolean lower = (keys & TrainControls.SPEED_DOWN) != 0;
             boolean raise = (keys & TrainControls.SPEED_UP) != 0;
             if (lower != raise && (previous & (lower ? TrainControls.SPEED_DOWN : TrainControls.SPEED_UP)) == 0) {
-                speedStep = Math.clamp(speedStep + (raise ? 1 : -1), 0, P5a.SPEED_STEPS);
-                entityData.set(FUEL_LEVELS, speedStep);
+                speedStep = Math.clamp(speedStep + (raise ? 1 : -1), 0, TrainControls.SPEED_STEPS);
+                entityData.set(FUEL_LEVELS, fuelLevels(level));
             }
         }
         controlRider = player.getUUID();
@@ -1610,7 +1648,7 @@ final class TrainVehicle extends VehicleEntity {
         int orientation = stand != this && linkedEnd(stand.getUUID()) == stand.linkedEnd(getUUID()) ? -1 : 1;
         double throttle = (forward == reverse ? 0 : forward ? 1 : -1) * orientation;
         requestTrafficRoute(level, (int) Math.signum(speed != 0 ? speed : throttle));
-        if (kind == Kind.PRR_P5A && speedStep == 0) throttle = 0;
+        if (kind.steppedThrottle() && speedStep == 0) throttle = 0;
         boolean electric = throttle != 0 && consist.stream().anyMatch(member -> member.vehicle.kind.overhead());
         try (var energy = electric ? Transaction.openRoot() : null) {
             driveWithPower(level, driver, stand, consist, throttle, energy);
@@ -1633,7 +1671,7 @@ final class TrainVehicle extends VehicleEntity {
         double electricTopSpeed = kind.electricTopSpeed();
         boolean symmetric = kind == Kind.LOCOMOTIVE || electricTopSpeed > 0;
         double maxSpeed = electricTopSpeed > 0 ? electricTopSpeed : throttle >= 0 || symmetric ? 0.24 : 0.14;
-        if (kind == Kind.PRR_P5A) maxSpeed *= (double) speedStep / P5a.SPEED_STEPS;
+        if (kind.steppedThrottle()) maxSpeed *= (double) speedStep / TrainControls.SPEED_STEPS;
         double target = Math.copySign(power * maxSpeed, throttle);
         if (target * speed < 0) target = 0;
         double acceleration = switch (kind) {
@@ -1669,6 +1707,13 @@ final class TrainVehicle extends VehicleEntity {
             stop(driver, "brake_holding");
             return;
         }
+        if (target * speed > 0) {
+            var issue = buildBridgeAhead(level, driver, consist);
+            if (issue != null) {
+                stop(driver, issue.message());
+                return;
+            }
+        }
         if (kind == Kind.TUNNEL_BORE && working && speed > 0) {
             var issue = TrackWork.extendIfNeeded(level, driver, this, start, speed,
                 trailingConsist(level).stream().filter(car -> car.kind == Kind.GONDOLA).toList());
@@ -1685,6 +1730,43 @@ final class TrainVehicle extends VehicleEntity {
             if (energy != null) energy.commit();
             for (Traction draw : powered) draw.engine.consumeTraction(level, draw);
         }
+    }
+
+    private TrackWork.@Nullable Issue buildBridgeAhead(ServerLevel level, ServerPlayer operator, List<Member> consist) {
+        var bridgeCar = consist.stream().map(Member::vehicle)
+            .filter(car -> car.kind == Kind.BRIDGE_CAR && car.working).findFirst().orElse(null);
+        if (bridgeCar == null) return null;
+        var lead = consist.get(leadingMember(consist, speed));
+        for (var member : consist) {
+            if (member.vehicle != lead.vehicle) member.vehicle.constructionClearing = null;
+        }
+        var leadPosition = lead.vehicle.cursor();
+        var issue = leadPosition == null ? null
+            : BridgeWork.ahead(level, operator, bridgeCar, leadPosition, speed * lead.movement, lead.vehicle.kind.length);
+        var site = issue == null ? null : issue.site();
+        lead.vehicle.constructionClearing = null;
+        if (site != null && issue.key().equals("construction_clear_log")) {
+            if (ConnectedLogs.supportsTrack(level, site)) return TrackWork.at("bridge_obstruction", site);
+            if (!level.mayInteract(operator, site) || operator.blockActionRestricted(level, site, operator.gameMode())) {
+                return TrackWork.at("bore_protected", site);
+            }
+            if (consist.stream().anyMatch(member -> member.vehicle.treecuttersActive())) {
+                lead.vehicle.constructionClearing = new ConstructionClearing(bridgeCar, site);
+                return TrackWork.at("construction_wait_treecutters", site);
+            }
+        }
+        return issue;
+    }
+
+    @Nullable BlockPos constructionClearing(ServerLevel level) {
+        if (constructionClearing == null) return null;
+        var order = constructionClearing;
+        if (!order.bridgeCar.isAlive() || !order.bridgeCar.working || !loadedTrain(level).contains(order.bridgeCar)
+            || !ConnectedLogs.isLog(level, order.pos)) {
+            constructionClearing = null;
+            return null;
+        }
+        return order.pos;
     }
 
     static double mainlineAcceleration(double speed, double topSpeed) {
@@ -2017,24 +2099,6 @@ final class TrainVehicle extends VehicleEntity {
 
     void cycleBallastMode() {
         ballastMode = ballastMode.next();
-        ballastLeafRequests.clear();
-    }
-
-    List<BlockPos> ballastLeaves(ServerLevel level) {
-        if (kind != Kind.BALLAST_CAR || !working || ballastMode == BallastMode.TRACK_ONLY) return List.of();
-        ballastLeafRequests.removeIf(pos -> distanceToSqr(Vec3.atCenterOf(pos)) > 38 * 38
-            || level.isLoaded(pos) && !level.getBlockState(pos).is(net.minecraft.tags.BlockTags.LEAVES));
-        return ballastLeafRequests.stream().filter(level::isLoaded).toList();
-    }
-
-    boolean needsBallastLeaf(BlockPos pos) {
-        return kind == Kind.BALLAST_CAR && working && ballastMode != BallastMode.TRACK_ONLY
-            && distanceToSqr(Vec3.atCenterOf(pos)) <= 38 * 38 && ballastLeafRequests.contains(pos);
-    }
-
-    private void requestBallastLeaf(BlockPos pos) {
-        ballastLeafRequests.addLast(pos.immutable());
-        if (ballastLeafRequests.size() > 512) ballastLeafRequests.removeFirst();
     }
 
     private int ballastPortions() {
@@ -2070,7 +2134,7 @@ final class TrainVehicle extends VehicleEntity {
     void regulate(ServerLevel level, ServerPlayer driver, BlockPos under) {
         int available = ballastPortions();
         if (available == 0) return;
-        int used = TrackWork.ballast(level, driver, under, available, ballastMode, workCargo(level), this::requestBallastLeaf);
+        int used = TrackWork.ballast(level, driver, under, available, ballastMode, workCargo(level));
         if (used == 0) return;
         int blocks = Math.ceilDiv(used - ballastRemainder, TrackWork.BALLAST_PORTIONS);
         ballastRemainder += blocks * TrackWork.BALLAST_PORTIONS - used;
@@ -2651,10 +2715,6 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void readAdditionalSaveData(ValueInput input) {
-        if (kind == Kind.PRR_P5A) {
-            speedStep = Math.clamp(input.getIntOr("SpeedStep", 0), 0, P5a.SPEED_STEPS);
-            entityData.set(FUEL_LEVELS, speedStep);
-        }
         destination = input.read("DispatchDestination", UUIDUtil.CODEC).orElse(null);
         trackDestination = input.read("TrackDestination", RailRouting.TrackDestination.CODEC).orElse(null);
         goldenRiders.clear();
@@ -2691,11 +2751,16 @@ final class TrainVehicle extends VehicleEntity {
             loadInventory(input, "Supplies", supplies);
             if (tenderStock != null) tenderStock.loadWater(savedWater.orElseThrow());
         }
+        if (kind.steppedThrottle()) {
+            int legacyStep = kind == Kind.LOCOMOTIVE ? TrainControls.SPEED_STEPS : 0;
+            speedStep = Math.clamp(input.getIntOr("SpeedStep", legacyStep), 0, TrainControls.SPEED_STEPS);
+            if (level() instanceof ServerLevel server) entityData.set(FUEL_LEVELS, fuelLevels(server));
+        }
     }
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
-        if (kind == Kind.PRR_P5A) output.putInt("SpeedStep", speedStep);
+        if (kind.steppedThrottle()) output.putInt("SpeedStep", speedStep);
         if (destination != null) output.store("DispatchDestination", UUIDUtil.CODEC, destination);
         if (trackDestination != null) output.store("TrackDestination", RailRouting.TrackDestination.CODEC, trackDestination);
         if (!goldenRiders.isEmpty()) output.store("GoldenRiders", UUIDUtil.CODEC.listOf(), List.copyOf(goldenRiders));

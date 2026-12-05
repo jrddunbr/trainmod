@@ -209,6 +209,9 @@ public final class Trainmod {
     static final DeferredBlock<WideGirder> WIDE_STEEL_GIRDER = BLOCKS.registerBlock("wide_steel_girder", WideGirder::new,
         p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().dynamicShape()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
+    static final DeferredBlock<UnderdeckTruss> UNDERDECK_TRUSS = BLOCKS.registerBlock("underdeck_truss", UnderdeckTruss::new,
+        p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion()
+            .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredBlock<BridgeBlock> STONE_ARCH = bridge("stone_arch", BridgeBlock.Kind.STONE,
         net.minecraft.world.level.block.SoundType.STONE);
     static final DeferredBlock<CatenaryTower> CATENARY_SINGLE = tower("catenary_single", CatenaryTower.Kind.SINGLE);
@@ -332,7 +335,9 @@ public final class Trainmod {
         NeoForge.EVENT_BUS.addListener(RosterImport::importWorld);
         bus.addListener(TrainControls::register);
         bus.addListener(BoreTickets::register);
+        NeoForge.EVENT_BUS.addListener(BoreDrive::clearFallingBlocks);
         bus.addListener(TrolleyTickets::register);
+        TrafficBoardSurvey.register(bus);
         bus.addListener(RailwayConsole::register);
         NeoForge.EVENT_BUS.addListener(RailwayConsole::loggedOut);
         NeoForge.EVENT_BUS.addListener(TrainVehicle::interactWithTrolleyDriver);

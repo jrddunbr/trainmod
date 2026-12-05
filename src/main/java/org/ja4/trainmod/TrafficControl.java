@@ -15,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
@@ -73,7 +74,8 @@ final class TrafficControl extends SavedData {
         ).apply(i, EquipmentName::new));
     }
 
-    record Snapshot(long revision, Tower tower, List<DeviceView> devices, List<Integer> anchors, List<TrafficDiagram.Edge> edges) {}
+    record Snapshot(long revision, Tower tower, List<DeviceView> devices, List<Integer> anchors, List<TrafficDiagram.Edge> edges,
+                    Set<ChunkPos> missingChunks) {}
     record DeviceView(Device device, Aspect aspect, boolean reversed, String status, boolean local) {}
     record Encounter(Device device, double distance) {}
     record CabRoute(Set<UUID> signals, Set<BlockPos> approaches) {}
@@ -551,7 +553,7 @@ final class TrafficControl extends SavedData {
             level.isLoaded(device.rail) && level.getBlockState(device.rail)
                 .getOptionalValue(BlockStateProperties.POWERED).orElse(false), status.getOrDefault(device.pos, ""), false)).toList();
         var diagram = TrafficDiagram.build(level, tower, views);
-        return new Snapshot(revision, tower, diagram.devices(), diagram.anchors(), diagram.edges());
+        return new Snapshot(revision, tower, diagram.devices(), diagram.anchors(), diagram.edges(), diagram.missingChunks());
     }
 
     Set<UUID> reserveAhead(ServerLevel level, TrainVehicle train, RailRouting.Path path) {

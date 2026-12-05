@@ -199,7 +199,8 @@ final class TrolleyOperation {
         if (TrolleyTickets.restoring(level, trolley.getUUID())) return Movement.STOP;
         if (searchingChunks.stream().anyMatch(chunk -> !level.areEntitiesLoaded(chunk))) return Movement.STOP;
         var station = StationDestinations.get(level).byId(destination);
-        if (station == null) return unavailable(level, trolley, "Next station is unavailable");
+        if (station == null) return unavailable(level, trolley,
+            route.name() + " stop " + (next + 1) + " is missing. Reinstall the updated timetable.");
         if (berths == null) {
             // Recheck the platform after the station's chunk loads.
             if (level.isLoaded(station.sign())) {

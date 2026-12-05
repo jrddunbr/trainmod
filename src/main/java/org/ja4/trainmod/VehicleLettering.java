@@ -46,7 +46,7 @@ final class VehicleLettering {
         surfaces = VehicleModels.letteringSurfaces(kind);
         color = switch (kind) {
             case LOCOMOTIVE, STEAM_LOCOMOTIVE, MODEL_60, ELECTRIC_SHUNTER, PRR_P5A, BATTERY_SHUNTER, TENDER, MODEL_60_TENDER -> 0xffcfb16d;
-            case BALLAST_CAR, TUNNEL_BORE, CATENARY_CAR -> 0xff000000;
+            case BALLAST_CAR, TUNNEL_BORE, CATENARY_CAR, BRIDGE_CAR -> 0xff000000;
             default -> 0xffffffff;
         };
     }

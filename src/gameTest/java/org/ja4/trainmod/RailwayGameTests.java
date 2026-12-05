@@ -23,6 +23,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -80,6 +81,7 @@ final class RailwayGameTests {
         new Case("placement_previews", RailwayGameTests::placementPreviews),
         new Case("freight_riders_and_brakes", RailwayGameTests::freightRidersAndBrakes),
         new Case("bore_drives_and_lays_rail", RailwayGameTests::boreDrivesAndLaysRail),
+        new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
         new Case("bore_work_train", RailwayAdditionsGameTest::boreWorkTrain),
         new Case("treecutters_crew", RailwayAdditionsGameTest::treecuttersCrew),
         new Case("treecutters_swimming_and_overhead", RailwayAdditionsGameTest::treecuttersSwimmingAndOverhead),
@@ -87,6 +89,7 @@ final class RailwayGameTests {
         new Case("treecutters_pickup_around_train", RailwayAdditionsGameTest::treecuttersPickupAroundTrain),
         new Case("treecutters_cooperate", RailwayAdditionsGameTest::treecuttersCooperate),
         new Case("treecutters_ballast_clearance", RailwayAdditionsGameTest::treecuttersBallastClearance),
+        new Case("treecutters_bridge_clearance", RailwayAdditionsGameTest::treecuttersBridgeClearance, 300),
         new Case("treecutters_from_above", RailwayAdditionsGameTest::treecuttersFromAbove),
         new Case("creative_bore", RailwayGameTests::creativeBore),
         new Case("turnout_redstone", RailwayGameTests::turnoutRedstone),
@@ -106,6 +109,7 @@ final class RailwayGameTests {
         new Case("electric_reserve", RailwayAdditionsGameTest::electricReserve),
         new Case("catenary_routes", RailwayAdditionsGameTest::catenaryRoutes),
         new Case("catenary_maintenance_car", CatenaryPowerGameTest::maintenanceCar),
+        new Case("catenary_maintenance_double_track", CatenaryPowerGameTest::maintenanceDoubleTrack),
         new Case("fuel_generator", CatenaryPowerGameTest::generator),
         new Case("transformer_bank", CatenaryPowerGameTest::bank),
         new Case("transmission_circuits", CatenaryPowerGameTest::transmission),
@@ -114,6 +118,7 @@ final class RailwayGameTests {
         new Case("catenary_circuits", CatenaryPowerGameTest::circuits),
         new Case("shunter_draws", CatenaryPowerGameTest::shunterDraws),
         new Case("p5a_speed_control", CatenaryPowerGameTest::p5aSpeedControl),
+        new Case("rs3_speed_control", RailwayAdditionsGameTest::rs3SpeedControl),
         new Case("battery_shunter", CatenaryPowerGameTest::batteryShunter),
         new Case("compact_45_turnouts", CatenaryPowerGameTest::compactTurnouts),
         new Case("regulator_cargo", RailwayAdditionsGameTest::regulatorCargo),
@@ -141,6 +146,9 @@ final class RailwayGameTests {
         new Case("trolley_stopped_train_clearance", TrafficGameTest::trolleyStoppedTrainClearance, 180),
         new Case("trolley_passing_track", TrafficGameTest::trolleyPassingTrack),
         new Case("trolley_unreachable_station", TrafficGameTest::unavailableStation, 400),
+        new Case("trolley_replaced_station", TrafficGameTest::replacedTimetableStation, 350),
+        new Case("bridge_engineering_car", RailwayAdditionsGameTest::bridgeEngineeringCar, 300),
+        new Case("parallel_bridge_construction", RailwayAdditionsGameTest::parallelBridgeConstruction),
         new Case("ctc_towers", TrafficGameTest::towers),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
         new Case("ctc_cab_destination", TrafficGameTest::cabDestination, 160),
@@ -808,6 +816,7 @@ final class RailwayGameTests {
         try {
             driver.setPos(engine.position());
             test.assertTrue(driver.startRiding(engine), "The driver boards the RS3");
+            raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
             for (int i = 0; i < 70; i++) {
                 engine.receiveControls(driver, TrainControls.FORWARD);
                 engine.tick();
@@ -1526,6 +1535,58 @@ final class RailwayGameTests {
         test.succeed();
     }
 
+    private static void boreClearsFallingBlocks(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos root = test.absolutePos(new BlockPos(10, 32, 10));
+        for (int row = -4; row <= 4; row++) {
+            straight(level, root.south(row), 0);
+            for (int side = -4; side <= 4; side++) {
+                level.setBlockAndUpdate(root.offset(side, -1, row), Blocks.STONE.defaultBlockState());
+            }
+        }
+        var bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, root);
+        var driver = test.makeMockServerPlayerInLevel();
+        driver.setPos(bore.position());
+        test.assertTrue(driver.startRiding(bore), "Board the bore with excavation off");
+        BlockPos side = root.east();
+        dropBlock(level, side.above(6), Blocks.SAND);
+        test.startSequence().thenWaitUntil(() -> test.assertTrue(level.getBlockState(side).is(Blocks.SAND),
+            "Falling sand lands normally beside a bore with work disabled")).thenExecute(() -> {
+                level.setBlockAndUpdate(side, Blocks.AIR.defaultBlockState());
+                bore.receiveControls(driver, TrainControls.WORK);
+            }).thenExecuteAfter(2, () -> {
+                test.assertTrue(bore.clearsFallingBlocks(), "The operator enabled excavation");
+                dropBlock(level, side.above(6), Blocks.SAND);
+                dropBlock(level, root.west().above(6), Blocks.RED_SAND);
+                dropBlock(level, side.north(2).above(6), Blocks.GRAVEL);
+                dropBlock(level, root.west().south(2).above(6), Blocks.CONCRETE_POWDER.white());
+                var fastAnvil = dropBlock(level, side.south(2).above(6), Blocks.ANVIL);
+                fastAnvil.setDeltaMovement(new Vec3(0, -8, 0));
+                dropBlock(level, root.east(4).above(6), Blocks.GRAVEL);
+                BlockPos roof = root.west().north(2).above(4);
+                level.setBlockAndUpdate(roof, Blocks.STONE.defaultBlockState());
+                dropBlock(level, roof.above(2), Blocks.GRAVEL);
+            }).thenWaitUntil(() -> {
+                test.assertTrue(level.getBlockState(root.east(4)).is(Blocks.GRAVEL), "Gravel outside the cutter area lands normally");
+                test.assertTrue(level.getBlockState(root.west().north(2).above(5)).is(Blocks.GRAVEL),
+                    "An intact ceiling stops the gravel before it enters the bore's clearance area");
+                for (var landing : List.of(side, root.west(), side.north(2), root.west().south(2), side.south(2))) {
+                    test.assertTrue(level.getBlockState(landing).isAir(), "The active bore clears falling material at " + landing);
+                }
+                test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(root).inflate(5)).isEmpty(),
+                    "Cleared falling blocks leave no item drops");
+            }).thenExecute(() -> {
+                bore.discard();
+                level.getServer().getPlayerList().remove(driver);
+            }).thenSucceed();
+    }
+
+    private static FallingBlockEntity dropBlock(ServerLevel level, BlockPos pos, Block block) {
+        var state = block.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        return FallingBlockEntity.fall(level, pos, state);
+    }
+
     private static void creativeBore(GameTestHelper test) {
         ServerLevel level = test.getLevel();
         BlockPos start = test.absolutePos(new BlockPos(0, 276, 0));
@@ -1683,6 +1744,7 @@ final class RailwayGameTests {
         driver.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         engine.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
         test.assertTrue(engine.getFirstPassenger() == driver, "The locomotive can be ridden");
+        raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
         test.assertTrue(!engine.isClientAuthoritative(), "Cab movement remains server-controlled");
         test.assertTrue(Math.abs(engine.getBoundingBox().getXsize() - 0.90) < 0.001
             && engine.getBoundingBox().getZsize() > 3, "The RS3 uses the freight loading gauge");
@@ -1835,6 +1897,10 @@ final class RailwayGameTests {
         BlockPos lavaWall = slice.east(2).above(2);
         BlockPos lavaRoof = slice.above(4);
         BlockPos waterWall = slice.west(2).above(2);
+        BlockPos litter = slice.south().east();
+        level.setBlock(litter, Blocks.LEAF_LITTER.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        level.setBlock(slice.below(), Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true),
+            Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         level.setBlock(lavaAhead, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
         level.setBlock(lavaWall, Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 3), Block.UPDATE_CLIENTS);
         level.setBlock(lavaRoof, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
@@ -1866,9 +1932,7 @@ final class RailwayGameTests {
             && level.getBlockState(lavaAhead).is(Blocks.LAVA)
             && bore.supplies.getItem(TrainVehicle.RAIL_SUPPLY).getCount() == 4,
             "A full train leaves the cut, the lava source, and the rail supply unchanged");
-        freight.cargo.clearContent();
-        bore.cargo.clearContent();
-        bore.overflow.clearContent();
+        freight.cargo.setItem(0, new ItemStack(Items.COBBLESTONE, 54));
 
         BlockPos protectedCell = slice.above(3);
         level.setBlock(protectedCell, Blocks.BEDROCK.defaultBlockState(), Block.UPDATE_CLIENTS);
@@ -1879,7 +1943,9 @@ final class RailwayGameTests {
             "The supplied bore excavates a slice");
         test.assertTrue(RailNetwork.railAt(level, slice) != null, "The completed slice contains usable new track");
         test.assertTrue(level.getBlockState(slice).is(Trainmod.TRACK.get(TrackGeometry.Kind.UNBALLASTED_STRAIGHT).get())
-            && level.getBlockState(slice.below()).is(Blocks.COBBLESTONE), "Cobblestone supports the bare ties");
+            && level.getBlockState(slice.below()).is(Blocks.COBBLESTONE), "Cobblestone replaces leaves beneath the bare ties");
+        test.assertTrue(level.getBlockState(litter).isAir() && freight.cargo.countItem(Items.LEAF_LITTER) == 0,
+            "The bore clears leaf litter with no room in cargo for plant drops");
         test.assertTrue(level.getBlockState(lavaAhead).is(Blocks.COBBLESTONE)
             && level.getBlockState(lavaWall).is(Blocks.COBBLESTONE)
             && level.getBlockState(lavaRoof).is(Blocks.COBBLESTONE)
@@ -1892,8 +1958,9 @@ final class RailwayGameTests {
                 }
             }
         }
-        test.assertTrue(freight.cargo.countItem(Items.COBBLESTONE) == 10 && bore.cargo.isEmpty(),
+        test.assertTrue(freight.cargo.getItem(0).getCount() == 64 && bore.cargo.countItem(Items.DIRT) == 64 * bore.cargo.getContainerSize(),
             "Excavation drops go to freight before the buffer");
+        bore.cargo.clearContent();
         var salvage = new SimpleContainer(1);
         test.assertTrue(TrackWork.ballast(level, driver, slice.below(), 1, TrainVehicle.BallastMode.NARROW, List.of(salvage)) == 1
             && TrackBlock.ballasted(level.getBlockState(slice)) && level.getBlockState(slice.below()).is(Blocks.COBBLESTONE),
@@ -1927,6 +1994,14 @@ final class RailwayGameTests {
         car.moveToRail(at(level, pos));
         level.addFreshEntity(car);
         return car;
+    }
+
+    static void raiseThrottle(TrainVehicle engine, ServerPlayer driver, int steps) {
+        for (int step = 0; step < steps; step++) {
+            engine.receiveControls(driver, (byte) 0);
+            engine.receiveControls(driver, TrainControls.SPEED_UP);
+        }
+        engine.receiveControls(driver, (byte) 0);
     }
 
     static void straight(ServerLevel level, BlockPos pos, int rotation) {

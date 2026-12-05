@@ -274,6 +274,11 @@ public final class TrainAssets {
                 Map.of("condition", "minecraft:block_state_property", "block", "trainmod:wide_steel_girder",
                     "properties", Map.of("part", "1"))),
                 "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:wide_steel_girder"))))));
+        write("data/trainmod/loot_table/blocks/underdeck_truss.json", Map.of("type", "minecraft:block", "pools", List.of(
+            Map.of("rolls", 1, "conditions", List.of(Map.of("condition", "minecraft:survives_explosion"),
+                Map.of("condition", "minecraft:block_state_property", "block", "trainmod:underdeck_truss",
+                    "properties", Map.of("part", "1", "upper", "true"))),
+                "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:steel_girder"))))));
     }
 
     private void signalCabin() throws IOException {
@@ -378,6 +383,7 @@ public final class TrainAssets {
             "axis=x", bridgeVariant(Map.of("base", directionRef("steel_girder", 90), "foot", directionRef("steel_girder_foot", 90), "column", directionRef("steel_girder_column", 90),
                 "south", directionRef("steel_girder_side", 90), "north", directionRef("steel_girder_side", 270))))));
         wideGirderModels(steel);
+        underdeckTrussModels(steel);
 
         var stone = Map.of("stone", "minecraft:block/stone_bricks", "particle", "minecraft:block/stone_bricks");
         model("stone_arch", stone, List.of(cube(0, 11, 0, 16, 16, 16, "stone")));
@@ -416,6 +422,33 @@ public final class TrainAssets {
         }
         model("wide_steel_girder", textures, inventory);
         write("assets/trainmod/blockstates/wide_steel_girder.json", Map.of("variants", states));
+    }
+
+    private void underdeckTrussModels(Map<String, String> steel) throws IOException {
+        var states = new HashMap<String, Object>();
+        for (int part = 0; part < 3; part++) for (boolean upper : new boolean[]{true, false}) {
+            int y = upper ? 16 - UnderdeckTruss.CHORD_THICKNESS : 0;
+            int top = y + UnderdeckTruss.CHORD_THICKNESS;
+            for (int diagonal = 0; diagonal < 3; diagonal++) {
+                var boxes = new ArrayList<Map<String, Object>>();
+                boxes.add(cube(0, y, 0, 16, top, UnderdeckTruss.BEAM_WIDTH, "flange"));
+                if (part != WideGirder.CENTER) {
+                    int x = UnderdeckTruss.outerBeam(part);
+                    boxes.add(cube(x, y, 0, x + UnderdeckTruss.BEAM_WIDTH, top, 16, "flange"));
+                    if (diagonal != UnderdeckTruss.NO_DIAGONAL) {
+                        double reach = Math.sqrt(128);
+                        boxes.add(rotated(x + 0.75, 7, 8 - reach, x + UnderdeckTruss.BEAM_WIDTH - 0.75, 9, 8 + reach,
+                            "metal", x, 8, 8, 0, diagonal == UnderdeckTruss.RISING ? -45 : 45));
+                    }
+                }
+                String name = "underdeck_truss_" + part + "_" + (upper ? "upper" : "lower") + "_" + diagonal;
+                String variant = ",part=" + part + ",upper=" + upper + ",diagonal=" + diagonal;
+                model(name, steel, boxes);
+                states.put("axis=z" + variant, ref(name));
+                states.put("axis=x" + variant, directionRef(name, 90));
+            }
+        }
+        write("assets/trainmod/blockstates/underdeck_truss.json", Map.of("variants", states));
     }
 
     private static List<Map<String, Object>> wideGirderSupport(int part, int height) {
@@ -1367,6 +1400,8 @@ public final class TrainAssets {
         recipe("tunnel_bore", 1, List.of("IBI", "PHP", "MLM"), Map.of("I", "iron_block", "B", "diamond_pickaxe",
             "P", "piston", "H", "hopper", "M", "minecart", "L", "trainmod:locomotive"));
         recipe("ballast_car", 1, List.of(" H ", "PFP"), Map.of("H", "hopper", "P", "piston", "F", "trainmod:flatcar"));
+        recipe("bridge_car", 1, List.of("IPI", "BFB"), Map.of("I", "iron_ingot", "P", "piston",
+            "B", "stone_bricks", "F", "trainmod:long_flatcar"));
         recipe("treecutters_passenger_car", 1, List.of("PPP", "F F", " C "),
             Map.of("P", "spruce_planks", "F", "spruce_fence", "C", "trainmod:flatcar"));
         recipe("catenary_car", 1, List.of(" I ", "LPC", " F "), Map.of("I", "iron_block", "L", "lever",

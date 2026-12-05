@@ -1,20 +1,28 @@
 package org.ja4.trainmod;
 
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 final class BoreDrive {
     static final double RETRACTED_TIRE_CLEARANCE = 0.1875;
     private static final double TIRE_OFFSET = VehicleModels.BORE_TIRE_X * TrainVehicle.Kind.TUNNEL_BORE.width / 32.0;
     private static final double MAX_DROP = 1.0;
+    private static final double HALF_LENGTH = TrainVehicle.Kind.TUNNEL_BORE.length / 2.0;
+    private static final AABB FALLING_BLOCK_CLEARANCE = new AABB(
+        -BoreCutter.HALF_WIDTH, -TrackGeometry.RAIL_HEIGHT, -HALF_LENGTH - 0.25,
+        BoreCutter.HALF_WIDTH, TrackWork.BORE_CUT_HEIGHT - TrackGeometry.RAIL_HEIGHT, HALF_LENGTH + 0.70);
 
     private BoreDrive() {}
 
@@ -54,6 +62,23 @@ final class BoreDrive {
         var hit = level.clip(new ClipContext(axle, axle.add(0, -MAX_DROP, 0),
             ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
         return hit.getType() == HitResult.Type.BLOCK ? axle.y - hit.getLocation().y : -1;
+    }
+
+    static void clearFallingBlocks(EntityTickEvent.Pre event) {
+        if (!(event.getEntity() instanceof FallingBlockEntity falling) || !(falling.level() instanceof ServerLevel level)) return;
+        var box = falling.getBoundingBox();
+        var movement = falling.getDeltaMovement().add(0, -falling.getGravity(), 0);
+        var bores = level.getEntitiesOfClass(TrainVehicle.class, box.expandTowards(movement).inflate(2), TrainVehicle::clearsFallingBlocks);
+        if (bores.isEmpty()) return;
+        // Follow the fall before it can settle or hit the operator, with solid roofs clipping its path.
+        movement = Entity.collideBoundingBox(falling, movement, box, level, List.of());
+        for (var bore : bores) {
+            var clearance = bore.currentFrame(bore.position()).worldBounds(FALLING_BLOCK_CLEARANCE);
+            if (!box.collidedAlongVector(movement, List.of(clearance))) continue;
+            falling.discard();
+            event.setCanceled(true);
+            return;
+        }
     }
 
     static void pushMobs(ServerLevel level, TrainVehicle bore, RailNetwork.Position target, double movement) {

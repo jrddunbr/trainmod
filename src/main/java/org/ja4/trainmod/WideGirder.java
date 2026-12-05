@@ -95,7 +95,10 @@ final class WideGirder extends BridgeBlock {
     }
 
     private static boolean hasFooting(BlockGetter level, BlockPos pos, BlockState state) {
-        return state.getValue(PART) != CENTER && (level.getBlockState(pos.below()) == state || solidTop(level, pos.below()));
+        var below = level.getBlockState(pos.below());
+        return state.getValue(PART) != CENTER && (below == state || solidTop(level, pos.below())
+            || below.is(Trainmod.UNDERDECK_TRUSS.get()) && below.getValue(AXIS) == state.getValue(AXIS)
+                && below.getValue(PART).equals(state.getValue(PART)) && below.getValue(UnderdeckTruss.UPPER));
     }
 
     @Override

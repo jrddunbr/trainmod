@@ -126,6 +126,7 @@ final class ClientWheelAudioSmokeTest {
         save.putInt(pass == 0 ? "BatteryTicks" : "DieselTicks", 500);
         car.readAdditionalSaveData(TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
         player.startRiding(car);
+        if (stock.steppedThrottle()) RailwayGameTests.raiseThrottle(car, player, TrainControls.SPEED_STEPS);
         exitZ = turnout.getZ() + kind.parallelRun() + 2;
         train = car.getUUID();
     }

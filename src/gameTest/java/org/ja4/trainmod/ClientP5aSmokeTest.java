@@ -61,12 +61,12 @@ final class ClientP5aSmokeTest {
             return;
         }
         var motor = MOTOR_STREAMS.peek();
-        double speedStep = engine.getDeltaMovement().length() * P5a.SPEED_STEPS / P5a.TOP_SPEED;
+        double speedStep = engine.getDeltaMovement().length() * TrainControls.SPEED_STEPS / P5a.TOP_SPEED;
         if (motor != null && Math.abs(speedStep - Math.rint(speedStep)) > 0.1 && client.getSoundManager().isActive(motor)) {
             soundedBetweenSteps = true;
         }
         if (ticks == 143) {
-            boolean passed = gauge(engine, P5a.SPEED_STEPS) && engine.getZ() - startZ > 10
+            boolean passed = gauge(engine, TrainControls.SPEED_STEPS) && engine.getZ() - startZ > 10
                 && engine.getDeltaMovement().horizontalDistance() > 0.5
                 && soundedBetweenSteps && MOTOR_STREAMS.size() == 1 && motor != null
                 && client.getSoundManager().isActive(motor) && Math.abs(motor.getVolume() - 0.30f) < 1e-6;
