@@ -22,7 +22,7 @@ record CtcWebConfig(@Nullable Inet4Address address, int port) {
             try {
                 Files.writeString(file, """
                     # Use "lan", "localhost", or a private IPv4 address assigned to this host.
-                    ip = "lan"
+                    ip = "localhost"
                     # Comment out or remove the port line for a random five-digit localhost port.
                     port = %d
                     """.formatted(initialPort), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -32,7 +32,7 @@ record CtcWebConfig(@Nullable Inet4Address address, int port) {
         }
         try (var reader = Files.newBufferedReader(file)) {
             var config = new TomlParser().parse(reader);
-            Object ip = config.getOrElse("ip", "lan");
+            Object ip = config.getOrElse("ip", "localhost");
             Inet4Address address = parseAddress(ip);
             Object port = config.get("port");
             if (port == null) return RANDOM_LOCAL;

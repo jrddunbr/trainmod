@@ -111,11 +111,15 @@ The smallest curve uses a 20 mph design reference and eases into cant over one b
 
 ## CTC towers
 
-### LAN dispatch panel
+### Web dispatch panel
 
-Open `http://127.0.0.1:9343/` on the Minecraft host while a single-player world is loaded, including when the game is paused. With the default LAN configuration, the panel also accepts connections at `http://<server-LAN-IPv4>:9343/` on dedicated servers and in single-player. Minecraft's **Open to LAN** button controls multiplayer separately. The panel uses HTTP with no login, and everyone who can connect has the Admin dispatch role.
+Open `http://127.0.0.1:9343/` on the Minecraft host while a dedicated server or single-player world is running, including when the single-player game is paused. The panel uses HTTP and grants the Admin dispatch role to everyone who can connect.
 
-The listener settings are in `config/trainmod-ctc.toml`. The defaults are `ip = "lan"` and `port = 9343`. Use `ip = "localhost"` to keep a fixed port local, or set a private IPv4 address assigned to the host to select one LAN interface. The host can still open the panel on loopback. Comment out or remove the `port` line to choose a random five-digit port on localhost each time the world starts. Restart the world or server to apply changes and check the server log for the URL. When the file is first created, it copies the existing `ctcWebPort` from `config/trainmod-synced.toml`, where `ctcWebEnabled` still controls whether the panel runs.
+In `config/trainmod-ctc.toml`, the defaults are `ip = "localhost"` and `port = 9343`. An omitted `ip` also uses localhost. For direct LAN access, explicitly set `ip = "lan"` or select a single interface by entering a private IPv4 address assigned to the host. **Existing files with `ip = "lan"` keep LAN access after an upgrade.** Change the value to `"localhost"` and restart the server or world to close that listener. Minecraft's **Open to LAN** button controls multiplayer separately.
+
+Comment out or remove the `port` line to use a random five-digit localhost port each time the world starts. Check the server log for the URL after restarting. When the file is first created, it copies the existing `ctcWebPort` from `config/trainmod-synced.toml`, where `ctcWebEnabled` controls whether the panel runs.
+
+For internet access, keep Web CTC on localhost and put it behind a [Caddy HTTPS proxy with an OAuth account allowlist](docs/web-ctc-remote-access.md).
 
 Each tower has a tab at the top. Select **Manual** to operate its paired equipment. Move a signal lever left or right to clear that direction and return it upright to hold Stop. Switch levers select **Normal** or **Reverse**. In Manual, the dispatcher tracks trains and is responsible for keeping routes clear and turnouts lined. Passing a signal returns it to Stop in either mode. Hover over equipment or track for details, including train and destination information. The panel refreshes about once per second. Tower names are read-only on the web.
 
