@@ -2,6 +2,7 @@ package org.ja4.trainmod;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -23,6 +24,16 @@ public final class RailcarRegistration {
     record Registered(RailcarType.Registration registration, RailcarType.Definition definition) {}
 
     private RailcarRegistration() {}
+
+    public static Optional<RailcarType.Consist> consist(Entity entity) {
+        return entity instanceof TrainVehicle car && car.isAlive() && car.level() instanceof ServerLevel server
+            ? car.consistSnapshot(server) : Optional.empty();
+    }
+
+    public static OptionalDouble mass(Entity entity) {
+        return entity instanceof TrainVehicle car && car.isAlive() && car.level() instanceof ServerLevel server
+            ? OptionalDouble.of(car.stockMass(server)) : OptionalDouble.empty();
+    }
 
     public static Optional<CompoundTag> state(Entity entity) {
         if (entity instanceof TrainVehicle car && car.isAlive() && car.level() instanceof ServerLevel) {

@@ -1,12 +1,15 @@
 package org.ja4.trainmod;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.function.LongUnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
@@ -16,6 +19,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -164,8 +168,97 @@ final class CustomRailcarGameTest {
         test.succeed();
     }
 
+    static void operations(GameTestHelper test) {
+        var level = test.getLevel();
+        var rail = test.absolutePos(new BlockPos(10, 2, 14));
+        for (int offset = -10; offset <= 10; offset++) RailwayGameTests.straight(level, rail.south(offset), 0);
+        var center = (TrainVehicle) dynamicFixture.entityType().get().create(level, EntitySpawnReason.COMMAND);
+        center.setUUID(new UUID(Long.MIN_VALUE, center.getUUID().getLeastSignificantBits()));
+        center.moveToRail(RailwayGameTests.at(level, rail));
+        test.assertTrue(level.addFreshEntity(center), "The behavior car enters the server level");
+        var state = dynamicFixture.state(center).orElseThrow();
+        test.assertTrue(state.getIntOr("loads", 0) == 1, "The load hook fires on addition");
+        double emptyMass = RailcarType.mass(center).orElseThrow();
+        state.putDouble("cargo_mass", 2.5);
+        test.assertTrue(Math.abs(RailcarType.mass(center).orElseThrow() - emptyMass - 2.5) < 1e-6,
+            "An add-on can supply mass for its own cargo");
+
+        var front = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BOXCAR, rail.south(4));
+        var frontRail = front.cursor();
+        front.moveToRail(new RailNetwork.Position(frontRail.rail(), frontRail.distance(), -frontRail.forward()));
+        var rear = RailwayGameTests.vehicle(level, TrainVehicle.Kind.FLATCAR, rail.north(4));
+        double rearMass = RailcarType.mass(rear).orElseThrow();
+        test.assertTrue(RailcarType.mass(front).orElseThrow() > rearMass, "A larger empty car weighs more");
+        rear.cargo.setItem(0, new ItemStack(Items.IRON_INGOT, 64));
+        test.assertTrue(RailcarType.mass(rear).orElseThrow() > rearMass, "Built-in cargo adds weight");
+        var player = test.makeMockServerPlayerInLevel();
+        RailwayAdditionsGameTest.couple(player, center, 1, front, 1);
+        RailwayAdditionsGameTest.couple(player, center, -1, rear, 1);
+        player.setPos(center.position().add(4, 0, 0));
+        var consist = RailcarType.consist(center).orElseThrow();
+        test.assertTrue(consist.members().equals(List.of(new RailcarType.ConsistMember(front, false),
+                new RailcarType.ConsistMember(center, true), new RailcarType.ConsistMember(rear, true)))
+            && consist.movementOwner().orElseThrow() == center,
+            "Consist order and orientation are relative to the query, with the passive movement owner");
+        test.assertTrue(!RailcarType.stationaryForTransfer(front), "Coupling movement delays transfers");
+
+        test.runAfterDelay(4, () -> {
+            test.assertTrue(RailcarType.stationaryForTransfer(front), "An idle complete consist is available for transfers");
+            var before = center.position();
+            double totalMass = consist.members().stream().mapToDouble(member -> RailcarType.mass(member.entity()).orElseThrow()).sum();
+            center.push(0, 0, 0.1);
+            center.tick();
+            var moving = RailcarType.consist(rear).orElseThrow();
+            test.assertTrue(center.position().z > before.z && !moving.stationaryForTransfer()
+                && moving.movementOwner().orElseThrow() == center, "A moving consist reports its actual owner and rejects transfers");
+            test.assertTrue(Math.abs(center.trafficSpeed() - 0.1 / totalMass) < 1e-6,
+                "The same push is distributed across the full loaded mass of the consist");
+
+            var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            center.saveWithoutId(save);
+            center.setRemoved(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+            test.assertTrue(state.getStringOr("removal", "").equals("UNLOADED_TO_CHUNK")
+                && RailcarType.consist(front).isEmpty() && !RailcarType.stationaryForTransfer(front),
+                "Chunk unload reaches the hook and an incomplete consist cannot authorize transfers");
+            var restored = (TrainVehicle) dynamicFixture.entityType().get().create(level, EntitySpawnReason.LOAD);
+            restored.load(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
+            test.assertTrue(level.addFreshEntity(restored), "The same car loads back into the level");
+            var restoredState = dynamicFixture.state(restored).orElseThrow();
+            test.assertTrue(restoredState.getIntOr("loads", 0) == 2 && restoredState.getDoubleOr("cargo_mass", 0) == 2.5
+                && RailcarType.consist(front).orElseThrow().members().size() == 3,
+                "The load hook sees the saved data and the reloaded couplers resolve");
+            restored.kill(level);
+            restored.setRemoved(Entity.RemovalReason.DISCARDED);
+            test.assertTrue(restoredState.getStringOr("removal", "").equals("KILLED"),
+                "Destruction reaches the removal hook only once");
+            var changing = dynamicFixture.entityType().get().create(level, EntitySpawnReason.COMMAND);
+            changing.setPos(center.position());
+            test.assertTrue(level.addFreshEntity(changing), "The dimension-change test car enters the level");
+            var changingState = dynamicFixture.state(changing).orElseThrow();
+            changing.remove(Entity.RemovalReason.CHANGED_DIMENSION);
+            test.assertTrue(changingState.getStringOr("removal", "").equals("CHANGED_DIMENSION"),
+                "A dimension change has its own removal reason");
+            test.succeed();
+        });
+    }
+
     private static final class DynamicBody extends RailcarBehavior {
         DynamicBody(Entity entity) { super(entity); }
+
+        @Override
+        public void onLoaded(ServerLevel level, CompoundTag state) {
+            state.putInt("loads", state.getIntOr("loads", 0) + 1);
+        }
+
+        @Override
+        public void onRemoved(ServerLevel level, Entity.RemovalReason reason, CompoundTag state) {
+            state.putString("removal", reason.name());
+        }
+
+        @Override
+        public double additionalMass(ServerLevel level, CompoundTag state) {
+            return state.getDoubleOr("cargo_mass", 0);
+        }
 
         @Override
         public List<AABB> bodyHitboxes(List<AABB> defined) {

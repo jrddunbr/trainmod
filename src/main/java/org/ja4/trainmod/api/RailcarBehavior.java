@@ -24,6 +24,23 @@ public abstract class RailcarBehavior {
     /** Runs on the server after Trainmod updates the car. */
     public void serverTick(ServerLevel level, CompoundTag state) {}
 
+    /** Runs when the server adds this car to the level, after restoring its saved or placement state. */
+    public void onLoaded(ServerLevel level, CompoundTag state) {}
+
+    /**
+     * Runs once when this car leaves the server level. KILLED and DISCARDED are permanent
+     * removals. On chunk unload the saved state has already been written. For destruction
+     * that drops a placement item, this hook runs before Trainmod copies the state to the item.
+     */
+    public void onRemoved(ServerLevel level, Entity.RemovalReason reason, CompoundTag state) {}
+
+    /**
+     * Adds mass for cargo held by the behavior, in units of a standard empty boxcar.
+     * Trainmod samples this on the server during consist motion, including from another car's tick.
+     * Read state without changing it and return a finite, nonnegative value.
+     */
+    public double additionalMass(ServerLevel level, CompoundTag state) { return 0; }
+
     /** Runs on the server for a body click after Trainmod processes standard controls and tools. */
     public void interact(RailcarType.Interaction interaction) {}
 

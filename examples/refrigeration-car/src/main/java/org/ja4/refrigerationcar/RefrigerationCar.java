@@ -56,6 +56,11 @@ public final class RefrigerationCar {
         }
 
         @Override
+        public double additionalMass(ServerLevel level, CompoundTag state) {
+            return cargo().additionalMass();
+        }
+
+        @Override
         public void interact(RailcarType.Interaction click) {
             var car = entity();
             var storage = cargo();

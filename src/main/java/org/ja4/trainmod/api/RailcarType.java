@@ -3,6 +3,7 @@ package org.ja4.trainmod.api;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.Function;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -22,6 +23,35 @@ import org.ja4.trainmod.RailcarRegistration;
 /** Registers unpowered rolling stock using the add-on's own entity and item registries. */
 public final class RailcarType {
     private RailcarType() {}
+
+    /**
+     * Reads the complete server-side consist of a built-in or add-on railcar. Returns empty
+     * when the car is unavailable or a coupled member is missing. This query never loads chunks.
+     */
+    public static Optional<Consist> consist(Entity railcar) { return RailcarRegistration.consist(railcar); }
+
+    /** Returns whether the complete consist is at rest and available for transfers. */
+    public static boolean stationaryForTransfer(Entity railcar) {
+        return consist(railcar).map(Consist::stationaryForTransfer).orElse(false);
+    }
+
+    /** Reads the car's current server-side mass in units of a standard empty boxcar. */
+    public static OptionalDouble mass(Entity railcar) { return RailcarRegistration.mass(railcar); }
+
+    /**
+     * Members are ordered front to rear relative to the queried car's facing. The owner is
+     * the car that moved the consist this tick or is selected to run its movement.
+     * It may be empty for a powered consist without a driver.
+     */
+    public record Consist(List<ConsistMember> members, Optional<Entity> movementOwner, boolean stationaryForTransfer) {
+        public Consist {
+            members = List.copyOf(members);
+            Objects.requireNonNull(movementOwner);
+        }
+    }
+
+    /** Whether this member faces in the same direction through the consist as the queried car. */
+    public record ConsistMember(Entity entity, boolean facesForward) {}
 
     /**
      * Registers the entity, placement item, and client renderer. Call during mod construction,

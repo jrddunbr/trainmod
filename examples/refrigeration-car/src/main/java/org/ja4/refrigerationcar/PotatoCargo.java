@@ -40,6 +40,14 @@ final class PotatoCargo extends SimpleContainer {
         }
     }
 
+    double additionalMass() {
+        double load = 0;
+        for (var stack : getItems()) {
+            if (!stack.isEmpty()) load += (double) stack.getCount() / stack.getMaxStackSize();
+        }
+        return load / SLOTS;
+    }
+
     @Override
     public void setChanged() {
         var level = car.level();

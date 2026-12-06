@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -387,6 +388,7 @@ final class TrainVehicle extends VehicleEntity {
     private long boardingOrder;
     private long lastAudioTick = Long.MIN_VALUE;
     private long lastMoveTick = Long.MIN_VALUE;
+    private long lastRailPoseChangeTick = Long.MIN_VALUE;
     private float flangeLoad;
     private UUID lastMoveLeader;
     private byte controlKeys;
@@ -407,6 +409,7 @@ final class TrainVehicle extends VehicleEntity {
     private final @Nullable RailcarBehavior customBehavior;
     private final Supplier<Item> dropItem;
     private @Nullable CompoundTag customState;
+    private boolean behaviorInLevel;
 
     TrainVehicle(EntityType<?> type, Level level, Kind kind) {
         this(type, level, kind, null, null, () -> Trainmod.VEHICLE_ITEMS.get(kind).get(), null);
@@ -463,6 +466,42 @@ final class TrainVehicle extends VehicleEntity {
     float stockLength() { return customDefinition == null ? kind.length : customDefinition.length(); }
     float stockWidth() { return customDefinition == null ? kind.width : customDefinition.width(); }
     float stockHeight() { return customDefinition == null ? kind.height : customDefinition.height(); }
+
+    private double emptyStockMass() {
+        var boxcar = Kind.BOXCAR;
+        double volume = (double) stockWidth() * stockHeight() * stockLength();
+        return 0.5 + 0.5 * volume / ((double) boxcar.width * boxcar.height * boxcar.length);
+    }
+
+    private double cargoMass(ServerLevel level) {
+        double mass = (itemLoad(cargo) + itemLoad(overflow) + itemLoad(supplies)) / 27;
+        if (tank != null) mass += tank.getAmountAsInt(0) / (double) CargoStation.CAR_TANK_CAPACITY;
+        if (customBehavior != null && customState != null) {
+            double extra = customBehavior.additionalMass(level, customState);
+            if (Double.isFinite(extra) && extra > 0) mass += Math.min(extra, 64);
+        }
+        return mass;
+    }
+
+    private static double itemLoad(SimpleContainer inventory) {
+        double load = 0;
+        for (var stack : inventory.getItems()) {
+            if (!stack.isEmpty()) load += (double) stack.getCount() / stack.getMaxStackSize();
+        }
+        return load;
+    }
+
+    double stockMass(ServerLevel level) { return emptyStockMass() + cargoMass(level); }
+
+    private static double tractionMassFactor(ServerLevel level, List<Member> members) {
+        double emptyMass = 0;
+        double cargoMass = 0;
+        for (var member : members) {
+            emptyMass += member.vehicle.emptyStockMass();
+            cargoMass += member.vehicle.cargoMass(level);
+        }
+        return emptyMass / (emptyMass + cargoMass);
+    }
 
     private double axle(boolean front) {
         double offset = front ? VehicleModels.frontAxle(kind) : VehicleModels.rearAxle(kind);
@@ -1334,8 +1373,7 @@ final class TrainVehicle extends VehicleEntity {
     private void roll(ServerLevel level) {
         if (railRoot == null) return;
         var members = consist(level);
-        if (members == null || members.stream().anyMatch(member -> member.vehicle.kind.powered)
-            || members.stream().anyMatch(member -> member.vehicle.getUUID().compareTo(getUUID()) < 0)) {
+        if (members == null || rollOwner(members) != this) {
             speed = 0;
             return;
         }
@@ -1345,6 +1383,7 @@ final class TrainVehicle extends VehicleEntity {
         double playerImpulse = 0;
         ServerPlayer pusher = null;
         double slowdown = 0;
+        double totalMass = 0;
         boolean braked = false;
         for (Member member : members) {
             TrainVehicle car = member.vehicle;
@@ -1353,7 +1392,9 @@ final class TrainVehicle extends VehicleEntity {
                 speed = 0;
                 return;
             }
-            gravity -= position.tangent().y * member.movement;
+            double mass = car.stockMass(level);
+            totalMass += mass;
+            gravity -= position.tangent().y * member.movement * mass;
             var walking = car.walkingPush(level);
             double impulse = walking.impulse * member.movement;
             push += car.pendingPush * member.movement + impulse;
@@ -1362,16 +1403,16 @@ final class TrainVehicle extends VehicleEntity {
                 pusher = walking.player;
             }
             car.pendingPush = 0;
-            slowdown += car.isVehicle() ? 0.997 : 0.96;
+            slowdown += (car.isVehicle() ? 0.997 : 0.96) * mass;
             braked |= car.heldOnTrack();
         }
         if (braked) {
             speed = 0;
             return;
         }
-        // Gravity in blocks per tick squared, resolved along the rail and averaged across the coupled cars.
-        speed = Math.clamp((speed * slowdown + gravity * (9.80665 / 400)) / members.size()
-            + Math.clamp(push, -0.10, 0.10) / members.size(), -0.33, 0.33);
+        // Gravity in blocks per tick squared, resolved along the rail and weighted by each car's mass.
+        speed = Math.clamp((speed * slowdown + gravity * (9.80665 / 400)) / totalMass
+            + Math.clamp(push, -0.10, 0.10) / totalMass, -0.33, 0.33);
         if (Math.abs(speed) < 0.001) {
             speed = 0;
         } else {
@@ -1384,6 +1425,16 @@ final class TrainVehicle extends VehicleEntity {
             }
             moveConsist(level, null, members, Set.of());
         }
+    }
+
+    private static @Nullable TrainVehicle rollOwner(List<Member> members) {
+        TrainVehicle owner = members.getFirst().vehicle;
+        for (var member : members) {
+            var car = member.vehicle;
+            if (car.kind.powered) return null;
+            if (car.getUUID().compareTo(owner.getUUID()) < 0) owner = car;
+        }
+        return owner;
     }
 
     private WalkingPush walkingPush(ServerLevel level) {
@@ -1614,7 +1665,7 @@ final class TrainVehicle extends VehicleEntity {
             speed = 0;
             return;
         }
-        double next = movement.nextSpeed(speed, driver != null);
+        double next = movement.nextSpeed(speed, driver != null, tractionMassFactor(level, train));
         if (driver == null) trolley.held("Waiting for a driver");
         boolean drawingPower = next != 0 && driver != null && Math.abs(next) >= Math.abs(speed);
         try (var energy = drawingPower ? Transaction.openRoot() : null) {
@@ -1950,6 +2001,7 @@ final class TrainVehicle extends VehicleEntity {
             case BATTERY_SHUNTER -> 0.008;
             default -> 0.025;
         };
+        acceleration *= tractionMassFactor(level, consist);
         double braking = switch (kind) {
             case PRR_P5A -> 0.014;
             case TROLLEY -> 0.011;
@@ -2547,8 +2599,13 @@ final class TrainVehicle extends VehicleEntity {
         railRoute = position.rail().route();
         refreshBank(position);
         Vec3 tangent = position.tangent();
-        setRot((float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z)),
-            (float) -Math.toDegrees(Math.atan2(tangent.y, tangent.horizontalDistance())));
+        float yaw = (float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z));
+        float pitch = (float) -Math.toDegrees(Math.atan2(tangent.y, tangent.horizontalDistance()));
+        if (level() instanceof ServerLevel server
+            && (!position.point().equals(position()) || yaw != getYRot() || pitch != getXRot())) {
+            lastRailPoseChangeTick = server.getGameTime();
+        }
+        setRot(yaw, pitch);
         setPos(position.point());
         if (coachDeck != null && before != null) coachDeck.carry(this, before);
         if (kind == Kind.TUNNEL_BORE) refreshBoreTires(position);
@@ -2663,6 +2720,43 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return members;
+    }
+
+    Optional<RailcarType.Consist> consistSnapshot(ServerLevel level) {
+        if (level.getEntity(getUUID()) != this) return Optional.empty();
+        var members = consist(level);
+        if (members == null || members.stream().anyMatch(member -> !member.vehicle.isAlive())) return Optional.empty();
+
+        var ordered = new ArrayDeque<RailcarType.ConsistMember>();
+        ordered.add(new RailcarType.ConsistMember(this, true));
+        var front = new boolean[members.size()];
+        for (int i = 1; i < members.size(); i++) {
+            var member = members.get(i);
+            front[i] = member.parent == 0 ? member.parentEnd == 0 : front[member.parent];
+            var view = new RailcarType.ConsistMember(member.vehicle, member.movement > 0);
+            if (front[i]) ordered.addFirst(view);
+            else ordered.addLast(view);
+        }
+
+        long now = level.getGameTime();
+        Entity owner = movementOwner(level, members, now);
+        boolean stationary = members.stream().allMatch(member -> {
+            var car = member.vehicle;
+            return car.stationaryForTransfer(level) && car.lastRailPoseChangeTick < now - 1
+                && car.rotaryStation == null && !Turntable.holds(car);
+        });
+        return Optional.of(new RailcarType.Consist(List.copyOf(ordered), Optional.ofNullable(owner), stationary));
+    }
+
+    private @Nullable TrainVehicle movementOwner(ServerLevel level, List<Member> members, long now) {
+        if (lastMoveTick == now && lastMoveLeader != null
+            && level.getEntity(lastMoveLeader) instanceof TrainVehicle moving
+            && members.stream().anyMatch(member -> member.vehicle == moving)) return moving;
+        for (var member : members) {
+            if (member.vehicle.trolleyAutomatic()) return member.vehicle;
+        }
+        var engineer = selectEngineer(level, members);
+        return engineer != null ? engineer.engine : rollOwner(members);
     }
 
     private static List<RailNetwork.Position> coupledPositions(ServerLevel level, List<Member> consist,
@@ -2953,8 +3047,22 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     @Override
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (!behaviorInLevel && !isRemoved() && customBehavior != null && customState != null
+            && level() instanceof ServerLevel server) {
+            behaviorInLevel = true;
+            customBehavior.onLoaded(server, customState);
+        }
+    }
+
+    @Override
     public void onRemoval(RemovalReason reason) {
         super.onRemoval(reason);
+        if (behaviorInLevel && customBehavior != null && customState != null && level() instanceof ServerLevel server) {
+            behaviorInLevel = false;
+            customBehavior.onRemoved(server, reason, customState);
+        }
         if (treecuttersCrew != null) treecuttersCrew.discardWorker();
         if (level() instanceof ServerLevel server && (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)) {
             if (trolley != null) {

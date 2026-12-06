@@ -37,6 +37,10 @@ final class TrolleyOperation {
         }
 
         double nextSpeed(double speed, boolean powered) {
+            return nextSpeed(speed, powered, 1);
+        }
+
+        double nextSpeed(double speed, boolean powered, double tractionMassFactor) {
             if (distance < STOP_TOLERANCE) return 0;
             // Leave room for service braking, then ease off the brake at walking speed.
             double release = BRAKE_RELEASE_SPEED + SERVICE_BRAKE / 2;
@@ -44,7 +48,8 @@ final class TrolleyOperation {
                 : Math.sqrt(release * release + 2 * SERVICE_BRAKE * (distance - BRAKE_RELEASE_DISTANCE)) - SERVICE_BRAKE / 2;
             double target = powered ? Math.min(speedLimit, approach) : 0;
             double current = Math.abs(speed);
-            double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED);
+            double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED)
+                * tractionMassFactor;
             double next = current + Math.clamp(target - current, -SERVICE_BRAKE, acceleration);
             return direction * Math.min(distance, Math.min(approach, next));
         }
