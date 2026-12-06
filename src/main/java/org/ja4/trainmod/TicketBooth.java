@@ -77,7 +77,7 @@ final class TicketBooth extends DoublePlantBlock {
     protected BlockState updateShape(BlockState state, LevelReader level, ScheduledTickAccess ticks, BlockPos pos,
                                      Direction side, BlockPos neighborPos, BlockState neighbor, RandomSource random) {
         if (side == Direction.DOWN && state.getValue(HALF) == DoubleBlockHalf.LOWER) {
-            state = state.setValue(StationFurniture.LOW, StationFurniture.isPlatform(neighbor));
+            state = state.setValue(StationFurniture.LOW, StationFurniture.isPlatformSlab(neighbor));
         }
         return super.updateShape(state, level, ticks, pos, side, neighborPos, neighbor, random);
     }

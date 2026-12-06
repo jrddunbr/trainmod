@@ -123,6 +123,11 @@ final class RailRouting {
         return find(level, start, goals, false, false, null);
     }
 
+    static Search findForInterlock(ServerLevel level, RailNetwork.Position start, Goal goal,
+                                   java.util.function.Predicate<Span> permitted) {
+        return find(level, start, List.of(goal), false, true, null, null, List.of(), permitted);
+    }
+
     static Search findForService(ServerLevel level, RailNetwork.Position start, List<Goal> goals) {
         return findForService(level, start, goals, List.of());
     }
@@ -130,6 +135,12 @@ final class RailRouting {
     static Search findForService(ServerLevel level, RailNetwork.Position start, List<Goal> goals,
                                  List<RailOccupancy.Range> occupiedRoutes) {
         return find(level, start, goals, true, true, null, null, occupiedRoutes);
+    }
+
+    static Search planService(ServerLevel level, RailNetwork.Position start, List<Goal> goals, double trainLength,
+                              double cabLength, List<RailOccupancy.Range> occupiedRoutes, java.util.function.Predicate<Span> permitted) {
+        return find(level, start, goals, true, true, null,
+            trainLength > 0 ? new TrainLength(trainLength, cabLength) : null, occupiedRoutes, permitted);
     }
 
     static Search findWithReversal(ServerLevel level, RailNetwork.Position start, List<Goal> goals, double trainLength, double cabLength) {
@@ -142,9 +153,13 @@ final class RailRouting {
     }
 
     static @Nullable Path findForCab(ServerLevel level, RailNetwork.Position start, Goal goal, @Nullable BlockPos destination) {
-        var service = findForService(level, start, List.of(goal)).path();
+        return searchForCab(level, start, goal, destination).path();
+    }
+
+    static Search searchForCab(ServerLevel level, RailNetwork.Position start, Goal goal, @Nullable BlockPos destination) {
+        var service = findForService(level, start, List.of(goal));
         // A crew can plan an approach to a work site even though CTC authority stops short of it.
-        return service != null ? service : find(level, start, List.of(goal), false, true, destination).path();
+        return service.path() != null ? service : find(level, start, List.of(goal), false, true, destination);
     }
 
     static @Nullable BlockPos cell(ServerLevel level, Goal goal) {
@@ -160,6 +175,12 @@ final class RailRouting {
     private static Search find(ServerLevel level, RailNetwork.Position start, List<Goal> goals, boolean forService,
                                boolean respectSigns, @Nullable BlockPos destination, @Nullable TrainLength reversingTrain,
                                List<RailOccupancy.Range> occupiedRoutes) {
+        return find(level, start, goals, forService, respectSigns, destination, reversingTrain, occupiedRoutes, null);
+    }
+
+    private static Search find(ServerLevel level, RailNetwork.Position start, List<Goal> goals, boolean forService,
+                               boolean respectSigns, @Nullable BlockPos destination, @Nullable TrainLength reversingTrain,
+                               List<RailOccupancy.Range> occupiedRoutes, java.util.function.@Nullable Predicate<Span> permitted) {
         var queue = new PriorityQueue<>(Comparator.comparingDouble(Step::cost)
             .thenComparing(step -> step.rail.root()).thenComparingInt(step -> step.rail.route()));
         Map<Entry, Double> best = new HashMap<>();
@@ -191,14 +212,16 @@ final class RailRouting {
             }
             for (var goal : goals) if (entry.rail.equals(goal.rail) && (goal.direction == 0 || goal.direction == step.direction)
                 && (goal.distance - step.entry) * step.direction >= -1e-5
-                && usable(level, step, goal.distance, forService, respectSigns, destination, restrictions)) {
+                && usable(level, step, goal.distance, forService, respectSigns, destination, restrictions)
+                && (permitted == null || permitted.test(new Span(step.rail, step.entry, goal.distance, step.direction)))) {
                 var leg = path(step, goal.distance);
                 return step.beforeReversal == null ? new Search(leg, unloaded) : new Search(step.beforeReversal, unloaded,
                     new Path(leg.spans, leg.length - step.beforeReversal.length));
             }
             boolean end = step.direction > 0;
             double exit = end ? step.rail.path().length : 0;
-            if (!usable(level, step, exit, forService, respectSigns, destination, restrictions)) continue;
+            if (!usable(level, step, exit, forService, respectSigns, destination, restrictions)
+                || permitted != null && !permitted.test(new Span(step.rail, step.entry, exit, step.direction))) continue;
             for (BlockPos cell : RailNetwork.portCells(step.rail.end(end))) {
                 if (!level.isLoaded(cell)) unloaded.add(ChunkPos.pack(cell.getX() >> 4, cell.getZ() >> 4));
             }

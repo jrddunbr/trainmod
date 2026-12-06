@@ -40,9 +40,12 @@ final class VehicleModels {
     static final float GONDOLA_FLOOR_HALF_LENGTH = 17;
     static final int LANTERN_GLOW = 0xffad40;
     enum Panel {
-        FLAT_SILL, GONDOLA_WALL, BOXCAR_WALL, BOXCAR_DOOR, DECK, DIESEL_VENTS, TENDER_COAL, TENDER_SIDE;
+        FLAT_SILL, GONDOLA_WALL, BOXCAR_WALL, BOXCAR_DOOR, DECK, DIESEL_VENTS, TENDER_COAL, TENDER_SIDE,
+        TANK_SIDE, TANK_TOP;
 
-        boolean onTop() { return this == DECK || this == TENDER_COAL; }
+        boolean onTop() { return this == DECK || this == TENDER_COAL || this == TANK_TOP; }
+
+        boolean fullColor() { return this == TANK_SIDE || this == TANK_TOP; }
     }
 
     record Box(int color, float x, float y, float z, float width, float height, float length, Panel panel) {
@@ -55,6 +58,8 @@ final class VehicleModels {
         Panel panel() {
             return source == null ? null : source.panel;
         }
+
+        int tint() { return panel() != null && panel().fullColor() ? 0xffffff : bounds.color(); }
 
         float panelU(float x, float z) {
             if (direction == Direction.UP) return x - source.x;
@@ -270,18 +275,20 @@ final class VehicleModels {
 
     private static VehicleModels body(TrainVehicle.Kind kind) {
         VehicleModels model = new VehicleModels();
-        model.underframe(kind.freight() || kind == TrainVehicle.Kind.BALLAST_CAR
+        model.underframe(kind.freight() || kind == TrainVehicle.Kind.TANK_CAR || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
                 || kind == TrainVehicle.Kind.BRIDGE_CAR
                 || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
-            kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1);
+            kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1,
+            kind != TrainVehicle.Kind.TANK_CAR);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
             case FLATCAR, LONG_FLATCAR -> model.flatDeck(FREIGHT_RED);
             case GONDOLA -> model.gondola(FREIGHT_RED);
             case BOXCAR -> model.boxcar();
+            case TANK_CAR -> model.tankCar();
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
             case STEAM_LOCOMOTIVE -> model.steam();
@@ -295,6 +302,18 @@ final class VehicleModels {
             case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
         }
         return model;
+    }
+
+    private void tankCar() {
+        // The pressure vessel carries the load between the two short draft sills.
+        for (int end : new int[]{-1, 1}) {
+            box(0x25282a, -9.5f, 4f, end < 0 ? -18 : 10, 19, 1.8f, 8);
+            box(0x383b3e, -10, 5.8f, end < 0 ? -12.8f : 10.8f, 20, 2.4f, 2);
+        }
+        box(0x202225, -10, 4, -16, 20, 3, 32);
+        var side = panel(Panel.TANK_SIDE, 0x282a2d, -13, 7, -16, 26, 8, 32);
+        panel(Panel.TANK_TOP, 0x303235, -10, 15, -16, 20, 3, 32);
+        carLettering(side, -15, 15, Legend.SIDE_NUMBER, false);
     }
 
     private void bridgeCar() {
@@ -390,8 +409,8 @@ final class VehicleModels {
         return model.boxes;
     }
 
-    private void underframe(boolean lowDeck, boolean standardWheels, float wheelWidthScale) {
-        box(STEEL, -14, 4, -18, 28, lowDeck ? 1.5f : 4, 36);
+    private void underframe(boolean lowDeck, boolean standardWheels, float wheelWidthScale, boolean fullSill) {
+        if (fullSill) box(STEEL, -14, 4, -18, 28, lowDeck ? 1.5f : 4, 36);
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, -20, 2 * COUPLER_HALF_WIDTH,
             COUPLER_HEIGHT, 20 - COUPLER_INNER_END);
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, COUPLER_INNER_END, 2 * COUPLER_HALF_WIDTH,
@@ -838,7 +857,7 @@ final class VehicleModels {
 
     static List<Box> craneCargo(TrainVehicle.Kind kind, int kits) {
         var model = new VehicleModels();
-        var mast = CatenaryTower.mastModel();
+        var mast = CatenaryTower.Mast.BOXES;
         float crossSection = 0.70f;
         float depthToWidth = crossSection * 2 / kind.width;
         float mastLength = (float) ((CatenaryTower.Kind.SINGLE.height + TrackGeometry.RAIL_HEIGHT

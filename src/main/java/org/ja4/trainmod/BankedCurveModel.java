@@ -61,7 +61,9 @@ final class BankedCurveModel extends DelegateBlockStateModel {
             var shape = track.shape(state);
             int index = state.getValue(TrackBlock.INDEX);
             if (index >= shape.cells().size()) return;
-            var footing = new CurveBallastGround(level, pos, shape.cells().get(index), shape.routes().getFirst(),
+            var cell = shape.cells().get(index);
+            int bank = CurveBanking.connections(level, pos.subtract(cell), track.kind, shape.routes().getFirst(), sides);
+            var footing = new BallastGround(level, pos, cell, track.kind, shape, bank,
                 level.getBlockState(pos.below()).is(Trainmod.BALLAST.get()));
             for (int i = firstPart; i < parts.size(); i++) parts.set(i, footing.conform(parts.get(i)));
         }

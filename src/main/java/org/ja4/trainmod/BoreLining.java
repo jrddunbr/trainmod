@@ -1,0 +1,133 @@
+package org.ja4.trainmod;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jspecify.annotations.Nullable;
+
+final class BoreLining {
+    record Supplies(int glass, int bricks, int stone) {}
+
+    private BoreLining() {}
+
+    static boolean wet(ServerLevel level, BlockPos cell) {
+        if (connectedWater(level, cell)) return true;
+        for (Direction direction : Direction.values()) {
+            if (connectedWater(level, cell.relative(direction))) return true;
+        }
+        return false;
+    }
+
+    static boolean hazard(ServerLevel level, BlockPos cell) {
+        if (!level.isLoaded(cell)) return false;
+        if (bulkhead(level.getBlockState(cell)) || level.getFluidState(cell).is(FluidTags.LAVA)) return true;
+        for (Direction direction : Direction.values()) {
+            var neighbor = cell.relative(direction);
+            if (level.isLoaded(neighbor) && level.getFluidState(neighbor).is(FluidTags.LAVA)) return true;
+        }
+        return wet(level, cell);
+    }
+
+    static boolean bulkhead(BlockState state) { return state.is(Trainmod.BORE_BULKHEAD.get()); }
+
+    private static boolean connectedWater(ServerLevel level, BlockPos cell) {
+        if (!water(level, cell)) return false;
+        for (Direction direction : Direction.values()) {
+            if (water(level, cell.relative(direction))) return true;
+        }
+        return false;
+    }
+
+    private static boolean water(ServerLevel level, BlockPos cell) {
+        return level.isLoaded(cell) && level.getFluidState(cell).is(FluidTags.WATER);
+    }
+
+    static Supplies seal(ServerLevel level, Set<BlockPos> cut, Map<BlockPos, Integer> wetCut, Set<BlockPos> continuation,
+                         Set<BlockPos> railFloors, Map<BlockPos, BlockState> changes) {
+        int glass = 0, bricks = 0, stone = 0;
+        for (var row : wetCut.entrySet()) {
+            BlockPos cell = row.getKey();
+            boolean ring = Math.floorMod(row.getValue(), 4) == 0;
+            BlockState panel = (ring ? Blocks.STONE_BRICKS : Blocks.GLASS).defaultBlockState();
+            for (Direction direction : Direction.values()) {
+                BlockPos boundary = cell.relative(direction);
+                if (continuation.contains(boundary) || !openBoundary(level, changes, boundary)) continue;
+                if (railFloors.contains(boundary)) {
+                    changes.put(boundary, Blocks.COBBLESTONE.defaultBlockState());
+                    stone++;
+                    continue;
+                }
+                changes.put(boundary, panel);
+                if (ring) {
+                    bricks++;
+                    if (direction.getAxis().isHorizontal()) {
+                        // Close the top and bottom corners of each support ring.
+                        for (int height : new int[]{-1, 1}) {
+                            var corner = boundary.above(height);
+                            if (!cut.contains(cell.above(height)) && !continuation.contains(corner)
+                                && openBoundary(level, changes, corner)) {
+                                changes.put(corner, panel);
+                                bricks++;
+                            }
+                        }
+                    }
+                } else {
+                    glass++;
+                }
+            }
+        }
+        for (BlockPos cell : cut) {
+            for (Direction direction : Direction.values()) {
+                BlockPos boundary = cell.relative(direction);
+                if (changes.containsKey(boundary) || !level.isInWorldBounds(boundary) || !level.isLoaded(boundary)) continue;
+                var old = level.getBlockState(boundary);
+                if (old.getFluidState().is(FluidTags.LAVA) && TrackWork.openFluid(old)) {
+                    var material = continuation.contains(boundary) ? Trainmod.BORE_BULKHEAD.get() : Blocks.COBBLESTONE;
+                    changes.put(boundary, material.defaultBlockState());
+                } else if (!wetCut.isEmpty() && water(level, boundary) && replaceable(old)) {
+                    // The bore recognizes its temporary face even after the last adjacent water has drained.
+                    changes.put(boundary, Trainmod.BORE_BULKHEAD.get().defaultBlockState());
+                    stone++;
+                } else if (direction == Direction.UP && old.getBlock() instanceof FallingBlock) {
+                    changes.put(boundary, Blocks.COBBLESTONE.defaultBlockState());
+                    stone++;
+                }
+            }
+        }
+        return new Supplies(glass, bricks, stone);
+    }
+
+    private static boolean openBoundary(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos pos) {
+        // Include unloaded positions in the plan so excavation waits for the entire shell's chunks.
+        return !changes.containsKey(pos) && (!level.isLoaded(pos) || !level.isInWorldBounds(pos)
+            || replaceable(level.getBlockState(pos)));
+    }
+
+    private static boolean replaceable(BlockState state) {
+        return state.isAir() || TrackWork.openFluid(state) || TrackWork.clearableVegetation(state);
+    }
+
+    static TrackWork.@Nullable Issue supply(TrainVehicle bore, List<SimpleContainer> cargo,
+                                            WorkCargo inventory, Supplies lining) {
+        if (!inventory.supply(cargo, Items.GLASS, lining.glass())) {
+            return new TrackWork.Issue("bore_lining_supplies", lining.glass(), new ItemStack(Items.GLASS).getHoverName());
+        }
+        if (!inventory.supply(cargo, Items.STONE_BRICKS, lining.bricks())) {
+            return new TrackWork.Issue("bore_lining_supplies", lining.bricks(), new ItemStack(Items.STONE_BRICKS).getHoverName());
+        }
+        if (!inventory.supply(bore.supplies, TrainVehicle.STONE_SUPPLY, cargo, Items.COBBLESTONE, lining.stone())) {
+            return new TrackWork.Issue("bore_need_stone");
+        }
+        return null;
+    }
+}

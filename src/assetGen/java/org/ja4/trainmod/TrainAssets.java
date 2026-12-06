@@ -46,6 +46,8 @@ public final class TrainAssets {
         texture("block/creosote", 0x604435, 16);
         texture("block/steel_head", 0xa4a6a5, 16);
         texture("block/steel_web", 0x524948, 16);
+        write("assets/trainmod/blockstates/cargo_station_rail.json", Map.of("variants",
+            Map.of("", Map.of("type", "trainmod:procedural_track"))));
         for (TrackGeometry.Kind kind : TrackGeometry.Kind.values()) {
             String id = kind.id() + "_rail";
             write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants",
@@ -145,6 +147,7 @@ public final class TrainAssets {
         bufferStops();
         railExtruder();
         railPower();
+        cargoStations();
         item("switch_stand", "block/switch_stand_straight");
         item("signal", "block/signal_retired");
         loot("switch_stand", "trainmod:switch_stand");
@@ -170,8 +173,175 @@ public final class TrainAssets {
         item("rail_extruder", "block/rail_extruder");
         loot("rail_extruder", "trainmod:rail_extruder");
         write("data/minecraft/tags/block/mineable/pickaxe.json", Map.of("values", List.of("trainmod:rail_extruder",
-            "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension",
+            "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension", "trainmod:bore_bulkhead",
             "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:station_lamp")));
+    }
+
+    private void cargoStations() throws IOException {
+        helixIcon(HelixBlueprint.UP, false, false);
+        helixIcon(HelixBlueprint.DOWN, true, true);
+        helixIcon(HelixBlueprint.UP_CLOCKWISE, false, true);
+        helixIcon(HelixBlueprint.DOWN_COUNTERCLOCKWISE, true, false);
+        texture("block/cargo_safety_yellow", 0xc9912e, 16);
+        var metal = Map.of("frame", "trainmod:block/cast_iron", "steel", "minecraft:block/iron_block",
+            "trim", "trainmod:block/cargo_safety_yellow", "hose", "minecraft:block/weathered_copper",
+            "vent", "minecraft:block/blast_furnace_front", "particle", "trainmod:block/cast_iron");
+        model("cargo_support", metal, List.of(cube(0, 0, 0, 16, 16, 16, "frame"),
+            cube(0, 12, 0, 16, 16, 16, "steel")));
+        model("cargo_column", metal, List.of(cube(2, 0, 2, 14, 2, 14, "frame"),
+            cube(4, 2, 4, 12, 14, 12, "trim"), cube(2, 14, 2, 14, 16, 14, "frame")));
+        model("cargo_rotary_roller", metal, List.of(cube(1, 0, 1, 15, 5, 15, "frame"),
+            cube(2, 5, 3, 14, 11, 13, "trim"), cube(3, 10, 5, 13, 14, 11, "steel"),
+            cube(5, 11, 2, 11, 13, 14, "frame")));
+        model("cargo_hose", metal, List.of(cube(3, 0, 3, 13, 3, 13, "frame"),
+            cube(5, 3, 5, 11, 14, 11, "hose"), cube(4, 13, 4, 12, 16, 12, "steel")));
+        cargoGantry();
+        String[] facings = {"north", "east", "south", "west"};
+        for (var kind : CargoStation.Kind.values()) {
+            var body = new ArrayList<Map<String, Object>>();
+            body.add(cube(0, 0, 0, 16, 4, 16, "frame"));
+            body.add(cube(1, 4, 1, 15, 14, 15, "steel"));
+            body.add(cube(1, 11, 0.8, 15, 13.5, 15.2, "trim"));
+            body.add(cube(4, 5, 0.5, 12, 11, 1, "vent"));
+            if (kind == CargoStation.Kind.ROTARY_UNLOADER) {
+                for (int side : new int[]{0, 13}) {
+                    body.add(cube(side, 14, 0, side + 3, 22, 16, "trim"));
+                    body.add(cube(0, 14, side, 16, 22, side + 3, "trim"));
+                }
+                body.add(cube(4, 14, 4, 12, 16, 12, "frame"));
+            } else if (kind == CargoStation.Kind.GONDOLA_LOADER) {
+                body.add(cube(4, -4, 4, 12, 4, 12, "trim"));
+                body.add(cube(6, -8, 6, 10, -4, 10, "frame"));
+            }
+            if (kind.dock()) {
+                String material = kind == CargoStation.Kind.WOOD_LOADING_DOCK ? "dark_oak_planks" : "stone_bricks";
+                var finish = "minecraft:block/" + material;
+                cubeAll(kind.id(), finish);
+                model(kind.id() + "_mounted", Map.of("face", finish, "particle", finish),
+                    List.of(cube(0, StationGeometry.SLAB_HEIGHT - 16, 0, 16, 0, 16, "face"),
+                        cube(0, 0, 0, 16, 16, 16, "face")));
+            } else if (kind.fluid) {
+                cubeAll(kind.id(), kind.loading ? "minecraft:block/exposed_copper" : "minecraft:block/weathered_copper");
+            } else {
+                model(kind.id(), metal, body);
+            }
+            var states = new HashMap<String, Object>();
+            for (boolean modern : new boolean[]{false, true}) {
+                for (int part : CargoStation.PART.getPossibleValues()) {
+                    String model = cargoModel(kind, modern, part);
+                    for (int i = 0; i < facings.length; i++) {
+                        states.put("facing=" + facings[i] + ",modern=" + modern + ",part=" + part, directionRef(model, i * 90));
+                    }
+                }
+            }
+            write("assets/trainmod/blockstates/" + kind.id() + ".json", Map.of("variants", states));
+            item(kind.id(), "block/" + (kind == CargoStation.Kind.GONDOLA_LOADER ? "cargo_gantry_hopper" : kind.id()));
+        }
+        crewSkin("worker", 0xcd661e, 0x343f51, 0xe8b541, 0xbc8964);
+        crewSkin("conductor", 0x334663, 0x26364f, 0x273343, 0xe0ad89);
+    }
+
+    private void helixIcon(String id, boolean down, boolean clockwise) throws IOException {
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var pen = image.createGraphics();
+        paint(pen, 0xff16344d, 1, 2, 14, 12);
+        paint(pen, 0xff286797, 2, 3, 12, 10);
+        if (clockwise) {
+            pen.translate(16, 0);
+            pen.scale(-1, 1);
+        }
+        pen.setColor(new java.awt.Color(0xffa7d4e5, true));
+        pen.drawOval(3, 5, 7, 5);
+        int tip = down ? 10 : 5;
+        int tail = down ? 5 : 10;
+        int shoulder = down ? 8 : 7;
+        pen.drawLine(11, tail, 11, tip);
+        pen.drawLine(11, tip, 9, shoulder);
+        pen.drawLine(11, tip, 13, shoulder);
+        pen.dispose();
+        generatedItem(id, image);
+    }
+
+    private void cubeAll(String id, String texture) throws IOException {
+        write("assets/trainmod/models/block/" + id + ".json",
+            Map.of("parent", "minecraft:block/cube_all", "textures", Map.of("all", texture)));
+    }
+
+    private static String cargoModel(CargoStation.Kind kind, boolean modern, int part) {
+        if (kind.dock()) return kind.id() + (modern ? "_mounted" : "");
+        if (part >= kind.baseStart(modern)) return "cargo_support";
+        if (kind == CargoStation.Kind.GONDOLA_LOADER && modern) {
+            return switch (part) {
+                case 0 -> "cargo_gantry_hopper";
+                case 1, 2 -> "cargo_gantry_foot";
+                case 3, 4, 5, 6 -> "cargo_gantry_post";
+                case 7, 8 -> "cargo_gantry_end";
+                default -> "cargo_gantry_beam";
+            };
+        }
+        if (part == 0) return kind.id();
+        if (kind == CargoStation.Kind.ROTARY_UNLOADER) return "cargo_rotary_roller";
+        return kind.fluid ? "cargo_hose" : "cargo_column";
+    }
+
+    private void cargoGantry() throws IOException {
+        var materials = Map.of("metal", "trainmod:block/catenary_steel", "particle", "trainmod:block/catenary_steel",
+            "concrete", "minecraft:block/light_gray_concrete", "hopper", "trainmod:block/cast_iron");
+        var foot = new ArrayList<Map<String, Object>>();
+        var post = new ArrayList<Map<String, Object>>();
+        for (var box : CatenaryTower.Mast.BOXES) {
+            foot.add(cube(8 + box.x(), 4, 8 + box.z(), 8 + box.x() + box.width(), 16, 8 + box.z() + box.length(), "metal"));
+            post.add(cube(8 + box.x(), 0, 8 + box.z(), 8 + box.x() + box.width(), 16, 8 + box.z() + box.length(), "metal"));
+        }
+        foot.add(cube(4.5, 0, 4.5, 11.5, 4, 11.5, "concrete"));
+        model("cargo_gantry_foot", materials, foot);
+        model("cargo_gantry_post", materials, post);
+        var beam = List.of(cube(0, 8, 6.15, 16, 8.55, 9.85, "metal"), cube(0, 10.55, 6.15, 16, 11.1, 9.85, "metal"),
+            cube(0, 8.55, 7.58, 16, 10.55, 8.42, "metal"));
+        model("cargo_gantry_beam", materials, beam);
+        var top = new ArrayList<>(beam);
+        top.addAll(post);
+        model("cargo_gantry_end", materials, top);
+        var hopper = new ArrayList<>(beam);
+        hopper.add(cube(1, 9, 1, 15, 16, 15, "hopper"));
+        hopper.add(cube(3, 7, 3, 13, 9, 13, "hopper"));
+        hopper.add(cube(5, 5, 5, 11, 7, 11, "hopper"));
+        hopper.add(cube(6, 0, 6, 10, 5, 10, "hopper"));
+        model("cargo_gantry_hopper", materials, hopper);
+    }
+
+    private void crewSkin(String role, int jacket, int pants, int cap, int skin) throws IOException {
+        var image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        var pixels = image.createGraphics();
+        paint(pixels, skin, 0, 0, 32, 16);
+        paint(pixels, cap, 0, 0, 32, 11);
+        paint(pixels, 0x303032, 8, 10, 8, 1);
+        paint(pixels, 0xf5eadf, 9, 12, 2, 1);
+        paint(pixels, 0xf5eadf, 13, 12, 2, 1);
+        paint(pixels, 0x3b3635, 10, 12, 1, 1);
+        paint(pixels, 0x3b3635, 13, 12, 1, 1);
+        paint(pixels, 0x8e5c4a, 11, 14, 2, 1);
+        paint(pixels, 0xdab16c, 11, 9, 2, 1);
+        paint(pixels, jacket, 16, 16, 24, 16);
+        paint(pixels, jacket, 40, 16, 16, 16);
+        paint(pixels, skin, 40, 29, 16, 3);
+        paint(pixels, pants, 0, 16, 16, 16);
+        paint(pixels, 0x343235, 0, 29, 16, 3);
+        paint(pixels, 0x272c34, 27, 21, 2, 10);
+        if ("worker".equals(role)) {
+            paint(pixels, 0xf3c554, 16, 26, 24, 2);
+            paint(pixels, 0xf3c554, 40, 25, 16, 1);
+        } else {
+            paint(pixels, 0xdab16c, 25, 23, 2, 1);
+            for (int y = 24; y < 31; y += 3) paint(pixels, 0xdab16c, 28, y, 1, 1);
+        }
+        pixels.dispose();
+        saveImage("entity/" + role, image);
+    }
+
+    private static void paint(java.awt.Graphics2D pixels, int rgb, int x, int y, int width, int height) {
+        pixels.setColor(new java.awt.Color(rgb));
+        pixels.fillRect(x, y, width, height);
     }
 
     private void railPower() throws IOException {
@@ -665,7 +835,7 @@ public final class TrainAssets {
             }
             for (var face : VehicleModels.visibleFaces(model)) {
                 var box = face.bounds();
-                int color = box.color();
+                int color = face.tint();
                 String key = Integer.toHexString(color);
                 var panel = face.panel();
                 Map<String, Object> faceModel = new HashMap<>();
@@ -721,9 +891,9 @@ public final class TrainAssets {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                int shade = panelShade(pattern, x - padding, y - padding);
-                image.setRGB(x, y, 0xff000000 | (color >> 16) * shade / 255 << 16
-                    | ((color >> 8) & 255) * shade / 255 << 8 | (color & 255) * shade / 255);
+                int paint = panelPixel(pattern, x - padding, y - padding);
+                image.setRGB(x, y, 0xff000000 | (color >> 16) * ((paint >> 16) & 255) / 255 << 16
+                    | ((color >> 8) & 255) * ((paint >> 8) & 255) / 255 << 8 | (color & 255) * (paint & 255) / 255);
             }
         }
         saveImage("block/paint/" + key, image);
@@ -741,20 +911,20 @@ public final class TrainAssets {
             // Repeat edge pixels in the gaps between panels for texture filtering.
             for (int y = -padding; y < pattern.pixelHeight() + padding; y++) {
                 for (int x = -padding; x < pattern.pixelWidth() + padding; x++) {
-                    image.setRGB(region.x() + x, region.y() + y, grey(panelShade(pattern, x, y)));
+                    image.setRGB(region.x() + x, region.y() + y, panelPixel(pattern, x, y));
                 }
             }
         }
         saveImage("entity/vehicle_paint", image);
     }
 
-    private static int panelShade(VehiclePaint.Pattern pattern, int x, int y) {
+    private static int panelPixel(VehiclePaint.Pattern pattern, int x, int y) {
         x = Math.clamp(x, 0, pattern.pixelWidth() - 1);
         y = Math.clamp(y, 0, pattern.pixelHeight() - 1);
         double u = Math.min(1, (x + 0.5) / (pattern.width() * VehiclePaint.TEXELS_PER_UNIT));
         double v = Math.min(1, (y + 0.5) / (pattern.height() * VehiclePaint.TEXELS_PER_UNIT));
         int noise = paintNoise(x, y);
-        int shade = switch (pattern.panel()) {
+        int paint = switch (pattern.panel()) {
             case FLAT_SILL -> 241 + rib(u * 36, 1.0, 5, 15, 24, 33) - (v < 0.10 || v > 0.84 ? 16 : 0);
             case GONDOLA_WALL -> 239 + rib(u * 36, 0.48, 3.45, 8.45, 13.45, 18.45, 23.45, 28.45, 33.45);
             case BOXCAR_WALL -> 232 + rib(u * 11, 0.38, 1.55, 6.25) - (v < 0.08 || v > 0.92 ? 16 : 0);
@@ -767,8 +937,25 @@ public final class TrainAssets {
             }
             case TENDER_COAL -> 112 + Math.floorMod(x / 4 * 17 ^ y / 2 * 41, 112) + 4 * noise;
             case TENDER_SIDE -> v > 0.55 && v < 0.97 ? 242 : 194;
+            case TANK_SIDE, TANK_TOP -> tankPaint(pattern.panel(), u, v, y);
         };
-        return Math.clamp(shade + noise, 0, 255);
+        return pattern.panel().fullColor() ? 0xff000000 | paint : grey(Math.clamp(paint + noise, 0, 255));
+    }
+
+    private static int tankPaint(VehicleModels.Panel panel, double u, double v, int row) {
+        if (panel == VehicleModels.Panel.TANK_TOP) {
+            if (u > 0.39 && u < 0.61 && v > 0.43 && v < 0.57) {
+                return u > 0.43 && u < 0.57 && v > 0.45 && v < 0.55 ? 0x494c50 : 0x222427;
+            }
+            if (v < 0.04 || v > 0.96) return 0x242629;
+            return 0x303235;
+        }
+        if (u < 0.035 || u > 0.965) return 0x1b1d20;
+        if (u < 0.05 || u > 0.95) return 0x47494c;
+        if (u > 0.73 && u < 0.82 && (u < 0.75 || u > 0.80 || row % 4 == 1)) return 0x64676a;
+        if (u > 0.62 && u < 0.67 && v > 0.56 && v < 0.72) return 0xa49a79;
+        if (v > 0.82 && (u > 0.09 && u < 0.13 || u > 0.86 && u < 0.90)) return 0xb69547;
+        return v > 0.84 ? 0x202225 : 0x282a2d;
     }
 
     private static int rib(double along, double halfWidth, double... centers) {
@@ -997,6 +1184,11 @@ public final class TrainAssets {
             "maroon", "trainmod:block/station_maroon", "cream", "trainmod:block/station_cream",
             "glass", "trainmod:block/station_lantern_glass", "particle", "minecraft:block/spruce_planks");
         stationBlock("station_platform", Map.of("", ref("station_platform")));
+        for (var finish : Map.of("dark_wood_station_platform", "dark_oak_planks", "stone_station_platform", "stone_bricks").entrySet()) {
+            var texture = "minecraft:block/" + finish.getValue();
+            model(finish.getKey(), Map.of("surface", texture, "particle", texture), List.of(cube(0, 0, 0, 16, slab, 16, "surface")));
+            stationBlock(finish.getKey(), Map.of("", ref(finish.getKey())));
+        }
         stationBlock("station_platform_edge", stationFacing("station_platform_edge", ""));
         stationBench(woodwork);
         stationLamp(woodwork);
@@ -1389,6 +1581,14 @@ public final class TrainAssets {
             "S", "spruce_slab", "F", "spruce_fence", "P", "spruce_stairs", "L", "trainmod:long_flatcar"));
         recipe("station_platform", 4, List.of("SWS", "DDD"),
             Map.of("S", "sand", "W", "water_bucket", "D", "dirt"));
+        recipe("dark_wood_station_platform", 6, List.of("DDD"), Map.of("D", "dark_oak_planks"));
+        stonecutting("stone_station_platform", 2, "minecraft:stone_bricks");
+        shapeless("wood_loading_dock", 1, "trainmod:dark_wood_station_platform", "dark_oak_planks", "hopper");
+        shapeless("stone_loading_dock", 1, "trainmod:stone_station_platform", "stone_bricks", "hopper");
+        shapeless(HelixBlueprint.UP, 1, "paper", "lapis_lazuli", "feather");
+        shapeless(HelixBlueprint.DOWN, 1, "paper", "lapis_lazuli", "flint");
+        shapeless(HelixBlueprint.UP_CLOCKWISE, 1, "trainmod:" + HelixBlueprint.UP, "ink_sac");
+        shapeless(HelixBlueprint.DOWN_COUNTERCLOCKWISE, 1, "trainmod:" + HelixBlueprint.DOWN, "ink_sac");
         shapeless("station_platform_edge", 1, "trainmod:station_platform", "orange_dye");
         recipe("station_sign", 1, List.of("PPP", " S ", " F "), Map.of("P", "birch_planks", "S", "birch_sign", "F", "spruce_fence"));
         recipe("station_bench", 1, List.of("PPP", "SSS", "I I"), Map.of("P", "spruce_planks", "S", "spruce_slab", "I", "iron_nugget"));
@@ -1397,6 +1597,21 @@ public final class TrainAssets {
             "G", "glass_pane", "C", "crafting_table"));
         recipe("gondola", 1, List.of("P P", "PFP"), Map.of("P", "spruce_planks", "F", "trainmod:flatcar"));
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
+        recipe("tank_car", 1, List.of(" I ", "IBI", "M M"), Map.of("I", "iron_ingot", "B", "bucket", "M", "minecart"));
+        for (var kind : CargoStation.Kind.values()) {
+            if (kind.dock() || kind == CargoStation.Kind.SIDE_LOADER || kind == CargoStation.Kind.SIDE_UNLOADER) continue;
+            String equipment = switch (kind) {
+                case ROTARY_UNLOADER -> "sticky_piston";
+                case GONDOLA_LOADER -> "hopper";
+                case SIDE_LOADER -> "piston";
+                case SIDE_UNLOADER -> "dropper";
+                case FLUID_LOADER -> "copper_block";
+                case FLUID_UNLOADER -> "cauldron";
+                case WOOD_LOADING_DOCK, STONE_LOADING_DOCK -> throw new IllegalStateException("Loading docks have material-specific recipes");
+            };
+            recipe(kind.id(), 1, List.of("IEI", "RCR"), Map.of("I", "iron_ingot", "E", equipment,
+                "R", "trainmod:straight_rail", "C", kind.fluid ? "bucket" : "chest"));
+        }
         recipe("tunnel_bore", 1, List.of("IBI", "PHP", "MLM"), Map.of("I", "iron_block", "B", "diamond_pickaxe",
             "P", "piston", "H", "hopper", "M", "minecart", "L", "trainmod:locomotive"));
         recipe("ballast_car", 1, List.of(" H ", "PFP"), Map.of("H", "hopper", "P", "piston", "F", "trainmod:flatcar"));

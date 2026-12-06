@@ -43,11 +43,15 @@ final class StationFurniture extends HorizontalDirectionalBlock {
     }
 
     static boolean isPlatform(BlockState state) {
-        return state.is(Trainmod.STATION_PLATFORM) || state.is(Trainmod.STATION_PLATFORM_EDGE);
+        return isPlatformSlab(state) || state.getBlock() instanceof CargoStation station && station.kind.dock();
+    }
+
+    static boolean isPlatformSlab(BlockState state) {
+        return state.getBlock() instanceof StationFurniture furniture && furniture.kind != Kind.BENCH;
     }
 
     static boolean hasPlatformBelow(BlockGetter level, BlockPos pos) {
-        return isPlatform(level.getBlockState(pos.below()));
+        return isPlatformSlab(level.getBlockState(pos.below()));
     }
 
     private static Map<Direction, VoxelShape> benchShape(int joins) {

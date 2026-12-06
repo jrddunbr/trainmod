@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -22,6 +23,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 final class TrackItem extends Item {
+    private enum PlacementMode { BUILDER, PLACE, PREVIEW, PLAN }
+
     record Placement(BlockPos root, int rotation, boolean left, boolean diagonalLow, TrackGeometry.Shape shape, double score,
                      List<BlockPos> missingSupports, TrackUpgrade upgrade) {
         Placement(BlockPos root, int rotation, boolean left, boolean diagonalLow, TrackGeometry.Shape shape, double score,
@@ -47,6 +50,9 @@ final class TrackItem extends Item {
             : kind.turnout() ? "tooltip.trainmod.turnout"
             : kind.handed() ? "tooltip.trainmod.handed_track" : "tooltip.trainmod.track")
             .withStyle(ChatFormatting.GRAY));
+        if (CurvedTrackPlans.supports(kind)) {
+            tooltip.accept(Component.translatable("tooltip.trainmod.track_plan").withStyle(ChatFormatting.GRAY));
+        }
     }
 
     @Override
@@ -54,7 +60,10 @@ final class TrackItem extends Item {
         if (!(context.getLevel() instanceof ServerLevel level) || !(context.getPlayer() instanceof ServerPlayer player)) {
             return InteractionResult.SUCCESS;
         }
-        Placement placement = pickPlacement(level, context, player, kind, null, false, true);
+        if (CurvedTrackPlans.supports(kind) && player.isSecondaryUseActive()) {
+            return CurvedTrackPlans.toggle(level, context, player, this);
+        }
+        Placement placement = pickPlacement(level, context, player, kind, null, PlacementMode.PLACE);
         if (placement == null || !place(level, player, kind, placement)) {
             player.sendOverlayMessage(Component.translatable("message.trainmod.track_site"));
             return InteractionResult.FAIL;
@@ -67,20 +76,27 @@ final class TrackItem extends Item {
 
     static Placement findPlacement(Level level, UseOnContext context, Player player,
                                    TrackGeometry.Kind kind, Boolean fixedHand) {
-        return pickPlacement(level, context, player, kind, fixedHand, false, false);
+        return pickPlacement(level, context, player, kind, fixedHand, PlacementMode.BUILDER);
     }
 
     Placement preview(Level level, UseOnContext context, Player player) {
-        return pickPlacement(level, context, player, kind, null, true, true);
+        boolean planning = CurvedTrackPlans.supports(kind) && player.isSecondaryUseActive();
+        return pickPlacement(level, context, player, kind, null, planning ? PlacementMode.PLAN : PlacementMode.PREVIEW);
+    }
+
+    Placement plan(Level level, UseOnContext context, Player player) {
+        return pickPlacement(level, context, player, kind, null, PlacementMode.PLAN);
     }
 
     private static Placement pickPlacement(Level level, UseOnContext context, Player player,
-                                           TrackGeometry.Kind kind, Boolean fixedHand, boolean preview, boolean allowUpgrade) {
+                                           TrackGeometry.Kind kind, Boolean fixedHand, PlacementMode mode) {
+        boolean planning = mode == PlacementMode.PLAN;
         BlockPos clicked = context.getClickedPos();
         Vec3 look = Vec3.directionFromRotation(0, player.getYRot());
         List<Placement> candidates = new ArrayList<>();
         if (RailNetwork.isRail(level.getBlockState(clicked))) {
-            if (allowUpgrade && kind.turnout() && level.getBlockState(clicked).getBlock() instanceof TrackBlock) {
+            if ((mode == PlacementMode.PLACE || mode == PlacementMode.PREVIEW) && kind.turnout()
+                && level.getBlockState(clicked).getBlock() instanceof TrackBlock) {
                 var upgrades = new TrackUpgrade.Survey(level);
                 for (int rotation : kind.rotations()) {
                     for (boolean left : new boolean[]{true, false}) {
@@ -91,20 +107,27 @@ final class TrackItem extends Item {
                         boolean preferred = left == hand(player, context, heading, TrackGeometry.origin(clicked), fixedHand);
                         if (!kind.scissors() && !preferred) continue;
                         upgrades.find(player, clicked, rotation, left, kind, shape, alignment + (preferred ? 0.25 : 0),
-                            preview, candidates);
+                            mode == PlacementMode.PREVIEW, candidates);
                     }
                 }
                 var upgrade = best(candidates);
                 if (upgrade != null && upgrade.supported()) return upgrade;
             }
-            addSnapped(level, player, context, kind, fixedHand, look, RailNetwork.exposedPorts(level, clicked), null, candidates, preview);
+            addSnapped(level, player, context, kind, fixedHand, look, RailNetwork.exposedPorts(level, clicked), null,
+                candidates, mode);
         } else {
             BlockPos target = level.getBlockState(clicked).canBeReplaced() ? clicked : clicked.relative(context.getClickedFace());
             List<RailNetwork.Port> nearby = new ArrayList<>();
             for (BlockPos cell : BlockPos.betweenClosed(target.offset(-1, -1, -1), target.offset(1, 1, 1))) {
                 nearby.addAll(RailNetwork.exposedPorts(level, cell));
             }
-            addSnapped(level, player, context, kind, fixedHand, look, nearby, target, candidates, preview);
+            if (planning) {
+                nearby.addAll(CurvedTrackPlans.ports(level, clicked));
+                addSnapped(level, player, context, kind, fixedHand, look, nearby, null, candidates, mode);
+                if (!candidates.isEmpty()) return best(candidates, true);
+            } else {
+                addSnapped(level, player, context, kind, fixedHand, look, nearby, target, candidates, mode);
+            }
             boolean diagonalApproach = nearby.stream().anyMatch(port -> target.equals(port.landing())
                 && Math.abs(port.outward().x * port.outward().z) > 0.1 && port.outward().dot(look) > 0.5);
             if (candidates.stream().noneMatch(Placement::supported) && !diagonalApproach) {
@@ -116,23 +139,27 @@ final class TrackItem extends Item {
                             double alignment = heading.dot(look);
                             if (alignment < 0.5
                                 || hand(player, context, heading, TrackGeometry.origin(target), fixedHand) != (left != diagonalLow)) continue;
-                            add(level, player, kind, target, rotation, left, diagonalLow, alignment, candidates, preview);
+                            add(level, player, kind, target, rotation, left, diagonalLow, alignment, candidates, mode);
                         }
                     }
                 }
             }
         }
-        return best(candidates);
+        return best(candidates, planning);
     }
 
     private static Placement best(List<Placement> candidates) {
-        return candidates.stream().max(Comparator.comparing(Placement::supported)
+        return best(candidates, false);
+    }
+
+    private static Placement best(List<Placement> candidates, boolean planning) {
+        return candidates.stream().max(Comparator.comparing((Placement candidate) -> planning || candidate.supported())
             .thenComparingDouble(Placement::score)).orElse(null);
     }
 
     private static void addSnapped(Level level, Player player, UseOnContext context, TrackGeometry.Kind kind,
                                    Boolean fixedHand, Vec3 look, List<RailNetwork.Port> ports, BlockPos target,
-                                   List<Placement> candidates, boolean preview) {
+                                   List<Placement> candidates, PlacementMode mode) {
         for (var port : ports) {
             if (target != null && !target.equals(port.landing())) continue;
             Vec3 approach = horizontal(port.outward());
@@ -157,7 +184,8 @@ final class TrackItem extends Item {
                             Vec3 start = port.point().subtract(route.endpoint(enteredAtEnd));
                             BlockPos root = BlockPos.containing(start);
                             if (TrackGeometry.origin(root).distanceToSqr(start) > 1e-6) continue;
-                            add(level, player, kind, root, rotation, shapeLeft, diagonalLow, bearing - distance * 0.15, candidates, preview);
+                            add(level, player, kind, root, rotation, shapeLeft, diagonalLow, bearing - distance * 0.15,
+                                candidates, mode);
                         }
                     }
                 }
@@ -177,15 +205,16 @@ final class TrackItem extends Item {
     }
 
     private static void add(Level level, Player player, TrackGeometry.Kind kind, BlockPos root,
-                            int rotation, boolean left, boolean diagonalLow, double score, List<Placement> candidates, boolean preview) {
+                            int rotation, boolean left, boolean diagonalLow, double score, List<Placement> candidates,
+                            PlacementMode mode) {
         var shape = kind.shape(rotation, left, true, diagonalLow);
         List<BlockPos> supports = new ArrayList<>();
         for (BlockPos offset : shape.cells()) {
             BlockPos pos = root.offset(offset);
-            if (!level.isLoaded(pos) || !level.isInWorldBounds(pos) || !level.mayInteract(player, pos)
-                || !level.getBlockState(pos).canBeReplaced() || !level.getFluidState(pos).isEmpty()) return;
+            if (!level.isLoaded(pos) || !level.isInWorldBounds(pos) || !level.mayInteract(player, pos)) return;
+            if (mode != PlacementMode.PLAN && (!level.getBlockState(pos).canBeReplaced() || !level.getFluidState(pos).isEmpty())) return;
             if (!TrackBlock.supported(level, pos, kind.grade() && offset.getY() == 1)) {
-                if (!preview) return;
+                if (mode != PlacementMode.PREVIEW && mode != PlacementMode.PLAN) return;
                 supports.add(pos.below());
             }
         }
@@ -193,10 +222,19 @@ final class TrackItem extends Item {
     }
 
     static boolean place(ServerLevel level, ServerPlayer player, TrackGeometry.Kind kind, Placement placement) {
-        TrackBlock block = Trainmod.TRACK.get(kind).get();
         var changes = new LinkedHashMap<BlockPos, BlockState>();
         var upgrade = placement.upgrade();
         if (upgrade != null && !upgrade.prepare(level, player, changes)) return false;
+        addTrack(level, kind, placement, changes);
+        if (!TrackWork.apply(level, player, changes, level.getBlockState(placement.root().below()))) return false;
+        if (upgrade != null) upgrade.rebind(level);
+        if (CurvedTrackPlans.supports(kind)) CurvedTrackPlans.completed(level, kind, placement);
+        return true;
+    }
+
+    static void addTrack(ServerLevel level, TrackGeometry.Kind kind, Placement placement, Map<BlockPos, BlockState> changes) {
+        TrackBlock block = Trainmod.TRACK.get(kind).get();
+        var upgrade = placement.upgrade();
         List<BlockPos> cells = placement.shape().cells();
         for (int index = 0; index < cells.size(); index++) {
             BlockState state = block.segment(placement.rotation(), placement.left(), index, placement.diagonalLow());
@@ -205,8 +243,5 @@ final class TrackItem extends Item {
                 ? TrackBlock.Condition.UNBALLASTED : upgrade.condition(level, cell));
             changes.put(cell, state);
         }
-        if (!TrackWork.apply(level, player, changes, level.getBlockState(placement.root().below()))) return false;
-        if (upgrade != null) upgrade.rebind(level);
-        return true;
     }
 }

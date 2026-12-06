@@ -366,7 +366,7 @@ final class TrackGeometry {
     }
 
     private static Path grade(int run) {
-        return new Path(List.of(p(0, 0, -0.5), p(0, 0, 0), p(0, 1, run), p(0, 1, run + 0.5)));
+        return line(p(0, 0, -0.5), p(0, 1, run + 0.5));
     }
 
     private static Path curve(int run, int offset, boolean diagonalExit) {
@@ -390,9 +390,8 @@ final class TrackGeometry {
 
     private static Path risingCurve(int run, int offset) {
         Path flat = curve(run, offset, true);
-        double ramp = flat.length - 0.5 - Math.sqrt(0.5);
         return new Path(flat.points().stream().map(point -> point.with(net.minecraft.core.Direction.Axis.Y,
-            Math.clamp((flat.project(point) - 0.5) / ramp, 0, 1))).toList());
+            flat.project(point) / flat.length)).toList());
     }
 
     private static Path risingFromDiagonal(Kind kind) {

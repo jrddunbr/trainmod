@@ -27,8 +27,8 @@ final class CatenaryTower extends HorizontalDirectionalBlock implements EntityBl
     static final double MAST_ABOVE_ARM = 1 / 16.0;
     static final float MAST_MODEL_HEIGHT = 41;
 
-    static List<VehicleModels.Box> mastModel() {
-        return List.of(
+    static final class Mast {
+        static final List<VehicleModels.Box> BOXES = List.of(
             new VehicleModels.Box(STEEL_COLOR, -1.85f, 0, -1.55f, 3.7f, MAST_MODEL_HEIGHT, 0.55f),
             new VehicleModels.Box(STEEL_COLOR, -1.85f, 0, 1, 3.7f, MAST_MODEL_HEIGHT, 0.55f),
             new VehicleModels.Box(STEEL_COLOR, -0.42f, 0, -1, 0.84f, MAST_MODEL_HEIGHT, 2));

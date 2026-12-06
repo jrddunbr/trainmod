@@ -40,6 +40,7 @@ neoForge.runs.register('verificationClient') {
     environment 'ALSOFT_DRIVERS', 'pulse'
     programArguments.addAll '--username', 'jrddunbr'
     systemProperties.put('trainmod.clientFixture', worldId)
+    systemProperties.put('trainmod.ctcWebTest', 'true')
     if (smokeMode.get() == 'traffic' && smokeSave.isPresent()) {
         systemProperties.put('trainmod.clientSavedTraffic', 'true')
         systemProperties.put('trainmod.clientTrafficTower', smokeTower.orElse(''))

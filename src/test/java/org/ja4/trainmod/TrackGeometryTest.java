@@ -249,7 +249,8 @@ public final class TrackGeometryTest {
         var path = kind.shape(0, true).routes().getFirst();
         expect(path.endpoint(true).equals(new Vec3(0, 1, run + 0.5)), kind + " rises one block");
         Vec3 slope = path.tangent(path.length / 2);
-        expect(Math.abs(slope.z / slope.y - run) < 1e-9, kind + " has the specified grade");
+        expect(Math.abs(slope.z / slope.y - (run + 1)) < 1e-9, kind + " rises continuously over the existing footprint");
+        expect(path.tangent(0).equals(slope) && path.tangent(path.length).equals(slope), kind + " has no flat ends");
     }
 
     private static void expect(boolean condition, String name) {

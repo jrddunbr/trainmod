@@ -82,12 +82,12 @@ class TrackBlock extends Block {
     int index(BlockState state) { return state.getValue(indexProperty()); }
 
     static boolean ballasted(BlockState state) {
-        return state.getBlock() instanceof TrackBlock track && track.kind.hasBallast()
+        return state.getBlock() instanceof TrackBlock track && track.kind.hasBallast() && !CargoStation.Track.ballastFree(state)
             && state.getValue(CONDITION) == Condition.BALLASTED;
     }
 
     static boolean unballasted(BlockState state) {
-        return state.getBlock() instanceof TrackBlock track && track.kind != TrackGeometry.Kind.BRIDGE_STRAIGHT
+        return state.getBlock() instanceof TrackBlock track && track.kind != TrackGeometry.Kind.BRIDGE_STRAIGHT && !CargoStation.Track.ballastFree(state)
             && state.getValue(CONDITION) == Condition.UNBALLASTED;
     }
 
@@ -107,13 +107,8 @@ class TrackBlock extends Block {
             int index = index(state);
             if (index < shape.cells().size()) {
                 var cell = shape.cells().get(index);
-                double height;
-                if (kind.gradedCurve()) {
-                    var path = shape.routes().getFirst();
-                    height = path.point(path.project(net.minecraft.world.phys.Vec3.atLowerCornerOf(cell))).y;
-                } else {
-                    height = Math.min(1, (Math.abs(cell.getX()) + Math.abs(cell.getZ()) + 0.5) / kind.gradeRun());
-                }
+                var path = shape.routes().getFirst();
+                double height = path.point(path.projectHorizontally(net.minecraft.world.phys.Vec3.atLowerCornerOf(cell))).y;
                 double rise = height - cell.getY();
                 int edge = broken(state) ? 4 : 0;
                 return Block.box(-edge, Math.max(0, rise * 16 - 3), -edge, 16 + edge, Math.max(1, rise * 16 + 4), 16 + edge);
@@ -163,6 +158,7 @@ class TrackBlock extends Block {
     @Override
     protected InteractionResult useItemOn(ItemStack held, BlockState state, Level level, BlockPos pos,
                                            Player player, InteractionHand hand, BlockHitResult hit) {
+        if (held.getItem() instanceof CargoStation.Kit) return InteractionResult.PASS;
         if (!unballasted(state) || !BallastBag.canUse(held)) return InteractionResult.TRY_WITH_EMPTY_HAND;
         if (level instanceof ServerLevel server && player instanceof ServerPlayer builder) {
             return BallastBag.useOnTrack(server, builder, hand, pos, held);
@@ -247,8 +243,7 @@ class TrackBlock extends Block {
     }
 
     static boolean supported(BlockGetter level, BlockPos pos, boolean highEndOfGrade) {
-        return supported(level, pos) || highEndOfGrade && level.getBlockState(pos.below()).canBeReplaced()
-            && level.getFluidState(pos.below()).isEmpty() && supported(level, pos.below());
+        return highEndOfGrade || supported(level, pos);
     }
 
     static final class Crossing extends TrackBlock {

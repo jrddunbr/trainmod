@@ -1,10 +1,19 @@
 package org.ja4.trainmod;
 
+import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,6 +37,7 @@ final class ClientTrafficSmokeTest {
     private static volatile BlockPos board;
     private static BlockPos signal;
     private static UUID trolley;
+    private static CompletableFuture<Boolean> privateWeb;
 
     private ClientTrafficSmokeTest() {}
 
@@ -54,7 +64,31 @@ final class ClientTrafficSmokeTest {
             return;
         }
         if (phase == 0 && ticks > 25 && client.gui.screen() == null) {
-            phase++;
+            if (ServerConfig.ctcWebEnabled()) {
+                client.gui.setScreen(new PauseScreen(true));
+                phase = -1;
+            } else {
+                phase = 1;
+                server.execute(() -> setup(server.getPlayerList().getPlayer(user)));
+            }
+            return;
+        }
+        if (phase == -1) {
+            if (!server.isPaused()) return;
+            if (privateWeb == null) {
+                int port = CtcWebServer.listeningPort(server);
+                privateWeb = CompletableFuture.supplyAsync(() -> checkPrivateWeb(port));
+                return;
+            }
+            if (!privateWeb.isDone()) return;
+            if (!privateWeb.join() || server.isPublished()) {
+                LogUtils.getLogger().error("TRAINMOD TRAFFIC CLIENT FAILED the paused private world's CTC HTTP check");
+                client.stop();
+                return;
+            }
+            LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED CTC HTTP on loopback in a paused private world");
+            client.gui.setScreen(null);
+            phase = 1;
             server.execute(() -> setup(server.getPlayerList().getPlayer(user)));
             return;
         }
@@ -295,6 +329,25 @@ final class ClientTrafficSmokeTest {
                 client.stop();
             }
             default -> {}
+        }
+    }
+
+    private static boolean checkPrivateWeb(int port) {
+        if (port < 10_000 || port > 65_535) return false;
+        String endpoint = "http://127.0.0.1:" + port;
+        try (var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
+            var home = http.send(HttpRequest.newBuilder(URI.create(endpoint + "/")).timeout(Duration.ofSeconds(6)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            var state = http.send(HttpRequest.newBuilder(URI.create(endpoint + "/api/state")).timeout(Duration.ofSeconds(6)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            return home.statusCode() == 200 && home.body().contains("CTC Dispatch") && state.statusCode() == 200
+                && JsonParser.parseString(state.body()).getAsJsonObject().get("role").getAsString().equals("admin");
+        } catch (IOException ex) {
+            LogUtils.getLogger().warn("Could not connect to the private CTC panel at {}", endpoint, ex);
+            return false;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

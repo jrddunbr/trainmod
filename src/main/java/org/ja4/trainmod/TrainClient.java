@@ -126,6 +126,7 @@ public final class TrainClient {
         }
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
+            || CargoStation.Track.ballastFree(oldState) != CargoStation.Track.ballastFree(newState)
             || TrackBlock.broken(oldState) != TrackBlock.broken(newState);
         var bridgeRail = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get();
         if (!ballast && !oldState.is(bridgeRail) && !newState.is(bridgeRail)) return;
@@ -147,9 +148,12 @@ public final class TrainClient {
     static void registerScreens(net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) {
         event.register(Trainmod.RAIL_EXTRUDER_MENU.get(), RailExtruderScreen::new);
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
+        event.register(Trainmod.CARGO_STATION_MENU.get(), CargoStationScreen::new);
+        event.register(Trainmod.ROTARY_UNLOADER_MENU.get(), CargoStationScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
         event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
         event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
+        event.register(Trainmod.TANK_CAR_MENU.get(), TankCarScreen::new);
         event.register(Trainmod.MODEL_60_TENDER_MENU.get(), TenderScreen::new);
         event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
     }
@@ -186,9 +190,11 @@ public final class TrainClient {
             event.registerEntityRenderer(type.get(), context -> new VehicleRenderer<>(context, VehicleModels.withBrakeMount(kind), kind)));
         event.registerEntityRenderer(Trainmod.MOUNTED_BUFFER.get(),
             context -> new VehicleRenderer<>(context, VehicleModels.buffer(), null));
-        event.registerEntityRenderer(Trainmod.TREECUTTERS_WORKER.get(), net.minecraft.client.renderer.entity.VillagerRenderer::new);
+        event.registerEntityRenderer(Trainmod.TREECUTTERS_WORKER.get(), context -> new CrewRenderer<>(context, "worker"));
+        event.registerEntityRenderer(Trainmod.CONDUCTOR.get(), context -> new CrewRenderer<>(context, "conductor"));
         event.registerEntityRenderer(Trainmod.STATION_SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
+        event.registerBlockEntityRenderer(Trainmod.CARGO_STATION_ENTITY.get(), context -> new CargoStationRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
         event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());
@@ -312,6 +318,7 @@ public final class TrainClient {
     }
 
     static final class VehicleState extends EntityRenderState {
+        float dumpAngle;
         float yaw;
         float pitch;
         float bank;
@@ -359,7 +366,7 @@ public final class TrainClient {
                     vertices[i] = vertex.remap(u, v);
                 }
             }
-            meshes.computeIfAbsent(box.color(), color -> new ArrayList<>()).add(cube);
+            meshes.computeIfAbsent(face.tint(), color -> new ArrayList<>()).add(cube);
         }
         Map<Integer, ModelPart> parts = new LinkedHashMap<>();
         meshes.forEach((color, cubes) -> parts.put(color, new ModelPart(cubes, Map.of())));
@@ -508,6 +515,7 @@ public final class TrainClient {
             state.pitch = Mth.lerp(partial, entity.xRotO, entity.getXRot());
             if (entity instanceof TrainVehicle train) {
                 state.bank = train.renderBank(partial);
+                state.dumpAngle = train.dumpAngle(partial);
                 state.identity = train.railcarIdentity().orElse(null);
                 state.freight = train.freightLoad();
                 for (int i = 0; i < state.freight.crateItems().size(); i++) {
@@ -583,6 +591,11 @@ public final class TrainClient {
             pose.rotateDegrees(Axis.YP, -state.yaw);
             pose.rotateDegrees(Axis.XP, state.pitch);
             pose.rotateDegrees(Axis.ZP, (float) Math.toDegrees(Math.atan(state.bank)));
+            if (state.dumpAngle != 0) {
+                pose.translate(0, CargoStationRenderer.PIVOT, 0);
+                pose.rotateDegrees(Axis.ZP, state.dumpAngle);
+                pose.translate(0, -CargoStationRenderer.PIVOT, 0);
+            }
             submitParts(groups, state, pose, collector);
             if (!state.model60Parts.isEmpty()) submitModel60(state, pose, collector);
             if (pantographArm != null) submitPantographs(state, pose, collector);

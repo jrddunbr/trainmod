@@ -1,5 +1,7 @@
 package org.ja4.trainmod;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -8,11 +10,13 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -26,17 +30,43 @@ final class TrafficDiagram {
     private static final int MAX_TRACE_POINTS = 16;
 
     record Label(String name, double distance, double trackLength, @org.jspecify.annotations.Nullable UUID locationId) {
+        static final Codec<Label> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.STRING.fieldOf("name").forGetter(Label::name),
+            Codec.DOUBLE.fieldOf("distance").forGetter(Label::distance),
+            Codec.DOUBLE.fieldOf("trackLength").forGetter(Label::trackLength),
+            UUIDUtil.CODEC.optionalFieldOf("location").forGetter(label -> Optional.ofNullable(label.locationId()))
+        ).apply(i, (name, distance, length, location) -> new Label(name, distance, length, location.orElse(null))));
+
         Label(String name, double distance) { this(name, distance, 0, null); }
 
         boolean covers(double at) { return trackLength > 0 && Math.abs(at - distance) <= trackLength / 2; }
     }
-    record Terminal(int x, int z, int dx, int dz, boolean buffer) {}
+    record Terminal(int x, int z, int dx, int dz, boolean buffer) {
+        static final Codec<Terminal> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.INT.fieldOf("x").forGetter(Terminal::x), Codec.INT.fieldOf("z").forGetter(Terminal::z),
+            Codec.INT.fieldOf("dx").forGetter(Terminal::dx), Codec.INT.fieldOf("dz").forGetter(Terminal::dz),
+            Codec.BOOL.fieldOf("buffer").forGetter(Terminal::buffer)
+        ).apply(i, Terminal::new));
+    }
     record Edge(int from, int to, double length, boolean unknown, String occupied,
                 boolean external, int outward, List<Label> stations, @org.jspecify.annotations.Nullable Terminal terminal,
-                boolean unselectedFrom, boolean unselectedTo, int[] trace, TrackProtection.Status protection) {
+                boolean unselectedFrom, boolean unselectedTo, int[] trace, TrackProtection.Status protection,
+                List<RailRouting.Span> spans, List<Train> trains) {
         Edge {
             if (trace == null) trace = new int[0];
             if (protection == null) protection = TrackProtection.Status.OPEN;
+        }
+
+        Edge(int from, int to, double length, boolean unknown, String occupied, boolean external, int outward,
+             List<Label> stations, @Nullable Terminal terminal, boolean unselectedFrom, boolean unselectedTo, int[] trace,
+             TrackProtection.Status protection) {
+            this(from, to, length, unknown, occupied, external, outward, stations, terminal, unselectedFrom, unselectedTo,
+                trace, protection, List.of(), List.of());
+        }
+
+        Edge forConsole() {
+            return new Edge(from, to, length, unknown, occupied, external, outward, stations, terminal, unselectedFrom,
+                unselectedTo, trace, protection);
         }
 
         Edge(int from, int to, double length, boolean unknown, String occupied, boolean external, int outward,
@@ -55,14 +85,21 @@ final class TrafficDiagram {
             this(from, to, length, unknown, occupied, external, outward, stations, terminal, false, false, new int[0]);
         }
     }
-    record Diagram(List<TrafficControl.DeviceView> devices, List<Integer> anchors, List<Edge> edges, Set<ChunkPos> missingChunks) {}
+    record Train(UUID id, String name) {
+        static final Codec<Train> CODEC = RecordCodecBuilder.create(i -> i.group(
+            UUIDUtil.CODEC.fieldOf("id").forGetter(Train::id),
+            Codec.STRING.fieldOf("name").forGetter(Train::name)
+        ).apply(i, Train::new));
+    }
+    record Diagram(List<TrafficControl.DeviceView> devices, List<Integer> anchors, List<Edge> edges,
+                   List<Vec3> travel, Set<ChunkPos> missingChunks) {}
     private record Leg(RailNetwork.Rail rail, double start, int direction, double length,
                        List<RailOccupancy.Range> ranges, List<RailOccupancy.Range> track, List<Label> stations,
                        @org.jspecify.annotations.Nullable Trace previous) {}
     private record Trace(RailNetwork.Rail rail, double from, double to, @org.jspecify.annotations.Nullable Trace previous) {}
     private record TracePoint(int x, int z) {}
     private record Bend(int from, int to, int vertex, double error) {}
-    private record Occupant(String name, List<RailOccupancy.Range> ranges, boolean maintenance) {}
+    private record Occupant(Train train, List<RailOccupancy.Range> ranges, boolean maintenance) {}
     private record Segment(int from, int to, Set<RailOccupancy.Range> track,
                            @org.jspecify.annotations.Nullable Vec3 terminal) {}
     private record Target(int index, double distance) {}
@@ -112,16 +149,16 @@ final class TrafficDiagram {
         Set<ChunkPos> missing = new LinkedHashSet<>();
         for (var view : paired) {
             var device = view.device();
-            recordMissing(level, device.pos(), missing);
             incompleteTrack(level, device.rail(), missing);
         }
         var borders = Borders.forTower(TrafficControl.get(level), tower);
         var devices = includeTurnouts(level, tower, paired, borders);
         var anchors = anchors(level, devices);
         List<Occupant> occupied = new ArrayList<>();
-        for (var entity : level.getAllEntities()) {
-            if (entity instanceof TrainVehicle car)
-                occupied.add(new Occupant(car.trafficLabel(level), RailOccupancy.train(level, car), car.maintenanceActive()));
+        for (var entity : level.getAllEntities()) if (entity instanceof TrainVehicle car) {
+            var engine = car.trafficEngine(level);
+            occupied.add(new Occupant(new Train(engine.getUUID(), engine.trafficDestinationLabel(level)),
+                RailOccupancy.train(level, car), car.maintenanceActive()));
         }
         var destinations = StationDestinations.get(level).cabDestinations();
         var trackNames = TrackLocationSections.index(level, destinations);
@@ -141,7 +178,12 @@ final class TrafficDiagram {
                 walk(level, borders, devices, anchors, occupied, stations, trackNames, edges, signatures, missing, i, rail, start, 1);
             }
         }
-        return new Diagram(devices, anchors, classify(devices, edges), java.util.Collections.unmodifiableSet(missing));
+        var travel = devices.stream().map(view -> {
+            var device = view.device();
+            var rail = device.signal() ? RailRouting.physical(level, device.key()) : null;
+            return rail == null ? new Vec3(device.direction(), 0, 0) : rail.path().tangent(device.distance()).scale(device.direction());
+        }).toList();
+        return new Diagram(devices, anchors, classify(devices, edges), travel, java.util.Collections.unmodifiableSet(missing));
     }
 
     private static List<TrafficControl.DeviceView> includeTurnouts(ServerLevel level, TrafficControl.Tower tower,
@@ -226,12 +268,19 @@ final class TrafficDiagram {
             var signal = devices.get(i).device();
             int anchor = i;
             var rail = signal.signal() ? RailRouting.physical(level, signal.key()) : null;
-            if (rail != null) {
+            if (signal.signal()) {
                 for (int j = 0; j < i; j++) {
                     var other = devices.get(j).device();
                     if (!other.signal()) continue;
                     var opposite = RailRouting.physical(level, other.key());
-                    if (opposite == null) continue;
+                    if (rail == null || opposite == null) {
+                        if (signal.key().equals(other.key()) && signal.direction() == -other.direction()
+                            && Math.abs(signal.distance() - other.distance()) <= 0.12) {
+                            anchor = anchors.get(j);
+                            break;
+                        }
+                        continue;
+                    }
                     var point = rail.point(signal.distance());
                     var otherPoint = opposite.point(other.distance());
                     if (point.distanceToSqr(otherPoint) > 0.12 * 0.12) continue;
@@ -275,8 +324,10 @@ final class TrafficDiagram {
                     if (signatures.add(new Segment(from, -1, Set.copyOf(track), endpoint))) {
                         var trace = new Trace(leg.rail, leg.start, at, leg.previous);
                         double length = leg.length + boundary;
-                        edges.add(new Edge(from, -1, length, false, "", true, direction, trackLabels(trace, length, trackNames, List.of()), terminal,
-                            unselectedFrom, false, encodeTrace(trace)));
+                        var edge = edge(level, occupied, from, -1, length, false, List.copyOf(track), direction,
+                            trackLabels(trace, length, trackNames, List.of()), terminal, unselectedFrom, false, trace);
+                        edges.add(new Edge(edge.from(), edge.to(), edge.length(), edge.unknown(), edge.occupied(), true, edge.outward(),
+                            edge.stations(), terminal, edge.unselectedFrom(), false, edge.trace(), edge.protection(), edge.spans(), edge.trains()));
                     }
                 }
                 continue;
@@ -374,7 +425,9 @@ final class TrafficDiagram {
                              @org.jspecify.annotations.Nullable Terminal terminal, boolean unselectedFrom, boolean unselectedTo,
                              Trace trace) {
         var occupants = occupied.stream().filter(train -> RailOccupancy.intersects(level, train.ranges, ranges)).toList();
-        String text = occupants.stream().map(Occupant::name)
+        var trains = occupants.stream().map(Occupant::train).distinct()
+            .sorted(Comparator.comparing(Train::name).thenComparing(Train::id)).toList();
+        String text = trains.stream().map(Train::name)
             .distinct().sorted().reduce((a, b) -> a + " / " + b).orElse("");
         var protection = occupants.stream().anyMatch(Occupant::maintenance)
             ? TrackProtection.Status.PROTECTED : TrackProtection.Status.OPEN;
@@ -382,8 +435,13 @@ final class TrafficDiagram {
             protection = protection.merge(TrackProtection.status(level, part.rail, part.from, part.to));
         boolean unavailable = ranges.stream().map(RailOccupancy.Range::root).anyMatch(pos ->
             !level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.containing(pos).pack()));
+        List<RailRouting.Span> spans = new ArrayList<>();
+        for (var part = trace; part != null; part = part.previous) {
+            if (Math.abs(part.to - part.from) > 1e-6)
+                spans.add(new RailRouting.Span(part.rail, part.from, part.to, part.to > part.from ? 1 : -1));
+        }
         return new Edge(from, to, length, unknown || unavailable, text, unknown && to < 0, outward, List.copyOf(stations),
-            terminal, unselectedFrom, unselectedTo, encodeTrace(trace), protection);
+            terminal, unselectedFrom, unselectedTo, encodeTrace(trace), protection, List.copyOf(spans.reversed()), trains);
     }
 
     private static int[] encodeTrace(Trace last) {
@@ -460,9 +518,9 @@ final class TrafficDiagram {
         }
         return edges.stream().map(edge -> {
             if (edge.to >= 0 || !edge.external && distance[edge.from] + edge.length <= TERMINAL_REACH + 1e-5) return edge;
-            return new Edge(edge.from, edge.to, edge.length, edge.unknown, "", true, edge.outward,
+            return new Edge(edge.from, edge.to, edge.length, edge.unknown, edge.occupied, true, edge.outward,
                 edge.stations.stream().filter(label -> label.trackLength > 0).toList(), edge.terminal,
-                edge.unselectedFrom, edge.unselectedTo, edge.trace, edge.protection);
+                edge.unselectedFrom, edge.unselectedTo, edge.trace, edge.protection, edge.spans, edge.trains);
         }).toList();
     }
 

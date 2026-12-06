@@ -22,10 +22,27 @@ final class BallastProfile {
         new Section(-WIDTH, FOOT), new Section(-CORE_HALF_WIDTH, CREST),
         new Section(CORE_HALF_WIDTH, CREST), new Section(WIDTH, FOOT)
     };
+    // Keep the same cross-section vertices when a raised bed blends into a level one.
+    private static final Section[] RAISED_MESH = java.util.Arrays.stream(BED)
+        .map(section -> new Section(section.across(), height(true, section.across()))).toArray(Section[]::new);
 
     private BallastProfile() {}
 
     static Section[] bed(boolean raised) { return raised ? RAISED_BED : BED; }
+
+    static Section[] mesh(boolean raised) { return raised ? RAISED_MESH : BED; }
+
+    static double height(boolean raised, double across) {
+        if (raised) return FOOT + (CREST - FOOT) * (1 - Math.clamp(Math.abs(across) - CORE_HALF_WIDTH, 0, 1));
+        for (int i = 1; i < BED.length; i++) {
+            var left = BED[i - 1];
+            var right = BED[i];
+            if (across > right.across()) continue;
+            double span = Math.clamp((across - left.across()) / (right.across() - left.across()), 0, 1);
+            return left.height() + (right.height() - left.height()) * span;
+        }
+        return FOOT;
+    }
 
     static double foundationHeight(double x, double z) {
         double distance = Math.max(Math.abs(x), Math.abs(z));

@@ -115,7 +115,8 @@ final class RailNetwork {
                 if (!level.isLoaded(cell)) return List.of();
                 BlockState segment = level.getBlockState(cell);
                 if (!matches(state, segment, i)
-                    || !TrackBlock.supported(level, cell, track.kind.grade() && cell.getY() > root.getY())) {
+                    || !CargoStation.Track.rotating(segment)
+                        && !TrackBlock.supported(level, cell, track.kind.grade() && cell.getY() > root.getY())) {
                     return List.of();
                 }
                 if (TrackBlock.broken(segment)) {

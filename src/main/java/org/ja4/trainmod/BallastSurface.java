@@ -57,7 +57,8 @@ final class BallastSurface {
             if (ahead != null) {
                 surface.joinBareBallast(port, ground, ahead);
             } else {
-                surface.squareEnd(port, BallastProfile.bed(raised), ground);
+                double run = connection == TrackEnds.Connection.BALLAST_FREE ? 0 : BallastProfile.END_LENGTH;
+                surface.squareEnd(port, BallastProfile.bed(raised), ground, run);
             }
         }
         if (surface != null) surface.addPart(parts, false, false);
@@ -120,9 +121,9 @@ final class BallastSurface {
         return foundation.getY() + BallastProfile.foundationHeight(point.x - center.x, point.z - center.z);
     }
 
-    private void squareEnd(TrackEnds.Port port, BallastProfile.Section[] profile, double ground) {
+    private void squareEnd(TrackEnds.Port port, BallastProfile.Section[] profile, double ground, double length) {
         Vec3 right = new Vec3(port.outward().z, 0, -port.outward().x);
-        Vec3 run = port.outward().scale(BallastProfile.END_LENGTH);
+        Vec3 run = port.outward().scale(length);
         double crest = port.center().y + BallastProfile.CREST;
         for (int i = 1; i < profile.length; i++) {
             var first = profile[i - 1];
@@ -137,7 +138,7 @@ final class BallastSurface {
             float u0 = (float) (first.across() + BallastProfile.WIDTH - tile);
             float u1 = (float) (second.across() + BallastProfile.WIDTH - tile);
             float v0 = (float) (1 - h0), v1 = (float) (1 - h1);
-            if (v0 > 0 || v1 > 0) {
+            if (length > 0 && (v0 > 0 || v1 > 0)) {
                 quad(a, foldA, foldB, b, uv(u0, 0), uv(u0, v0), uv(u1, v1), uv(u1, 0));
             }
             if (v0 < 1 || v1 < 1) {
@@ -169,6 +170,7 @@ final class BallastSurface {
         var surface = new BallastSurface(pos, gravel);
         for (int dz = -2; dz <= 2; dz++) {
             for (int dx = -2; dx <= 2; dx++) {
+                if ((dx != 0 || dz != 0) && CargoStation.Track.overRotaryPit(level, pos.offset(dx, 1, dz))) continue;
                 Vec3 center = origin.add(dx, 0, dz);
                 if (ownsTile(origin, sources, center)) surface.foundationTile(center, sources);
             }

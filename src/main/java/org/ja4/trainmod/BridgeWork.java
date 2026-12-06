@@ -3,6 +3,7 @@ package org.ja4.trainmod;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -26,10 +27,12 @@ import org.jspecify.annotations.Nullable;
 
 final class BridgeWork {
     private static final int SECTION = 24;
-    private static final int MAX_DEPTH = 64;
+    private static final int MAX_DEPTH = 75;
+    private static final int ISLAND_DEPTH = 8;
     private static final int MASONRY_LENGTH = 18;
     private static final int MASONRY_DEPTH = 10;
     private static final int ABUTMENT_HALF_WIDTH = 2;
+    private static final int MAX_ISLAND_RADIUS = islandRadius(ABUTMENT_HALF_WIDTH);
     private static final int TRACK_CLEARANCE = 3;
     private static final int APPROACH_LENGTH = TrackWork.BALLAST_DEPTH;
     private static final int BALLAST_REACH = TrackWork.BALLAST_DEPTH + 1;
@@ -73,35 +76,50 @@ final class BridgeWork {
             var rail = cursor.rail();
             boolean forward = cursor.forward() > 0;
             double toEnd = forward ? rail.path().length - cursor.distance() : cursor.distance();
-            if (toEnd > remaining || !rail.open(forward)) return null;
-            BlockPos track = BlockPos.containing(rail.end(forward).add(tangent.scale(0.15)));
-            if (!level.isLoaded(track)) return null;
+            var tracks = new LinkedHashSet<BlockPos>();
+            var current = cursor.trackCell();
+            if (current != null) tracks.add(current);
+            double lookAhead = cursor.distance() + cursor.forward() * Math.min(remaining, Math.max(0, toEnd));
+            rail.crosses(cursor.distance(), lookAhead, cell -> {
+                tracks.add(cell);
+                return false;
+            });
+            boolean atEnd = toEnd <= remaining && rail.open(forward);
+            if (atEnd) tracks.add(BlockPos.containing(rail.end(forward).add(tangent.scale(0.15))));
+            for (BlockPos track : tracks) {
+                if (!level.isLoaded(track)) return null;
+                var trackState = level.getBlockState(track);
+                if (!railSpace(level, track, direction.getAxis()) && !trackState.is(BlockTags.LOGS)) return null;
+                var crossing = survey(level, track.below(), direction);
+                if (!crossing.depths().isEmpty() || crossing.obstruction() != null) {
+                    return bridgeCrossing(level, engineer, car, lead, track, direction, crossing);
+                }
+            }
+            if (!atEnd) return null;
             var connected = RailNetwork.next(level, rail, forward);
-            var trackState = level.getBlockState(track);
-            if (connected == null && !trackOpen(trackState) && !trackState.is(BlockTags.LOGS)) return null;
-            if (connected != null && (!connected.rail().levelStraight() || connected.tangent().dot(tangent) < 0.999)) return null;
-            if (connected != null && hasWideBallast(level, connected.rail(), direction.getAxis())
-                && canReinforce(level, connected.rail())) {
+            if (connected == null || !connected.rail().levelStraight() || connected.tangent().dot(tangent) < 0.999) return null;
+            if (hasWideBallast(level, connected.rail(), direction.getAxis()) && canReinforce(level, connected.rail())) {
                 return retrofit(level, engineer, car.workCargo(level), connected.rail(), direction.getAxis());
             }
-            var crossing = survey(level, track.below(), direction);
-            if (!crossing.depths().isEmpty() || crossing.obstruction() != null) {
-                var end = Vec3.atCenterOf(track.relative(direction, Math.max(0, crossing.depths().size() - 1)));
-                var work = new AABB(lead.point(), end).inflate(0.35, 0.5, 0.35);
-                if (!level.getEntitiesOfClass(BufferStop.Mounted.class, work, buffer -> work.contains(buffer.position())).isEmpty()) {
-                    return null;
-                }
-                var approach = level.getBlockState(track.below().relative(direction.getOpposite()));
-                var cargo = car.workCargo(level);
-                Design design = approach.is(Trainmod.WIDE_STEEL_GIRDER.get()) || crossing.design() == Design.STEEL
-                    ? steelDesign(cargo) : Design.MASONRY;
-                return build(level, engineer, cargo, track.below(), direction, crossing, design);
-            }
-            if (connected == null) return null;
             cursor = connected;
             remaining -= toEnd;
         }
         return null;
+    }
+
+    private static TrackWork.@Nullable Issue bridgeCrossing(ServerLevel level, ServerPlayer engineer, TrainVehicle car,
+                                                             RailNetwork.Position lead, BlockPos track, Direction direction,
+                                                             Crossing crossing) {
+        var end = Vec3.atCenterOf(track.relative(direction, Math.max(0, crossing.depths().size() - 1)));
+        var work = new AABB(lead.point(), end).inflate(0.35, 0.5, 0.35);
+        if (!level.getEntitiesOfClass(BufferStop.Mounted.class, work, buffer -> work.contains(buffer.position())).isEmpty()) {
+            return null;
+        }
+        var approach = level.getBlockState(track.below().relative(direction.getOpposite()));
+        var cargo = car.workCargo(level);
+        Design design = approach.is(Trainmod.WIDE_STEEL_GIRDER.get()) || crossing.design() == Design.STEEL
+            ? steelDesign(cargo) : Design.MASONRY;
+        return build(level, engineer, cargo, track.below(), direction, crossing, design);
     }
 
     private static Design steelDesign(List<SimpleContainer> cargo) {
@@ -213,24 +231,28 @@ final class BridgeWork {
                 return new Crossing(depths, false, null);
             }
             var rail = deck.above();
+            if (CurvedTrackPlans.reserved(level, rail)) return new Crossing(depths, false, null);
             boolean railLog = level.getBlockState(rail).is(BlockTags.LOGS);
             if (!railLog && !railSpace(level, rail, direction.getAxis())) return new Crossing(depths, false, null);
             var surface = level.getBlockState(deck);
             boolean deckLog = surface.is(BlockTags.LOGS);
-            if (!deckLog && !deckSpace(surface)) {
+            if (!deckLog && !deckSpace(surface) && !TrackWork.temporaryRoadbed(level, deck)) {
                 boolean bank = bank(level, deck);
                 return new Crossing(depths, bank, railLog && bank ? clearing(rail) : null);
             }
             var footing = footing(level, deck.below(), Map.of());
-            if (footing.ground() == null) {
+            if (footing.obstruction() != null) {
                 if (along == SECTION) break;
+                return new Crossing(depths, false, footingIssue(footing, deck));
+            }
+            if (footing.ground() == null && (deckLog || railLog || footing.log() != null)) {
                 return new Crossing(depths, false, footingIssue(footing, deck));
             }
             if (deckLog) return new Crossing(depths, false, clearing(deck));
             if (footing.log() != null) return new Crossing(depths, false, clearing(footing.log()));
             if (railLog) return new Crossing(depths, false, clearing(rail));
-            int depth = deck.getY() - footing.ground().getY();
-            if (depth - 1 <= TrackWork.BALLAST_DEPTH) depth = 0;
+            int depth = footing.ground() == null ? MAX_DEPTH + 1 : deck.getY() - footing.ground().getY();
+            if (depth - 1 <= TrackWork.BALLAST_DEPTH && ballastCanFill(level, deck, depth)) depth = 0;
             if (depth == 0) return new Crossing(depths, true, null);
             if (along == SECTION) break;
             depths.add(depth);
@@ -238,13 +260,19 @@ final class BridgeWork {
         return new Crossing(depths, false, null);
     }
 
+    private static boolean ballastCanFill(ServerLevel level, BlockPos deck, int depth) {
+        for (int layer = 0; layer < depth; layer++) {
+            if (level.getFluidState(deck.below(layer)).is(FluidTags.LAVA)) return false;
+        }
+        return true;
+    }
+
     private static boolean trackOpen(BlockState state) {
         return state.isAir() || TrackWork.clearableVegetation(state);
     }
 
     private static boolean fillSpace(BlockState state) {
-        return trackOpen(state) || state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN)
-            || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS);
+        return trackOpen(state) || TrackWork.openFluid(state);
     }
 
     private static boolean deckSpace(BlockState state) {
@@ -253,14 +281,16 @@ final class BridgeWork {
 
     private static boolean railSpace(ServerLevel level, BlockPos pos, Direction.Axis axis) {
         var state = level.getBlockState(pos);
-        if (trackOpen(state)) return true;
-        if (!(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state) || !track.kind.flexibleStraight()) return false;
+        if (fillSpace(state) || BoreLining.bulkhead(state)) return true;
+        if (!(state.getBlock() instanceof TrackBlock track) || track instanceof CargoStation.Track
+            || TrackBlock.broken(state) || !track.kind.flexibleStraight()) return false;
         var tangent = track.shape(state).routes().getFirst().tangent(0);
         return Math.abs(axis == Direction.Axis.X ? tangent.x : tangent.z) > 0.999 && tangent.y == 0;
     }
 
-    private static boolean ballastedStraight(BlockState state) {
-        return state.getBlock() instanceof TrackBlock track && track.kind.flexibleStraight() && TrackBlock.ballasted(state);
+    private static boolean convertibleStraight(BlockState state) {
+        return state.getBlock() instanceof TrackBlock track && !(track instanceof CargoStation.Track) && track.kind.flexibleStraight()
+            && track.kind != TrackGeometry.Kind.BRIDGE_STRAIGHT && !TrackBlock.broken(state);
     }
 
     private static boolean wideDeck(BlockState state, Direction.Axis axis) {
@@ -268,7 +298,7 @@ final class BridgeWork {
     }
 
     private static boolean hasWideBallast(ServerLevel level, RailNetwork.Rail rail, Direction.Axis axis) {
-        return rail.cells().stream().anyMatch(cell -> ballastedStraight(level.getBlockState(cell))
+        return rail.cells().stream().anyMatch(cell -> convertibleStraight(level.getBlockState(cell))
             && wideDeck(level.getBlockState(cell.below()), axis));
     }
 
@@ -283,7 +313,8 @@ final class BridgeWork {
         for (var cell : rail.cells()) {
             var old = level.getBlockState(cell);
             var deck = changes.getOrDefault(cell.below(), level.getBlockState(cell.below()));
-            boolean bridge = ballastedStraight(old) && wideDeck(deck, axis);
+            boolean bridge = convertibleStraight(old) && (wideDeck(deck, axis)
+                || changes.get(cell.below()) == Blocks.STONE_BRICKS.defaultBlockState());
             var kind = bridge ? TrackGeometry.Kind.BRIDGE_STRAIGHT : TrackGeometry.Kind.STRAIGHT;
             var replacement = Trainmod.TRACK.get(kind).get().segment(old.getValue(TrackBlock.ROTATION),
                 old.getValue(TrackBlock.HAND) == ChestType.LEFT, 0);
@@ -388,7 +419,7 @@ final class BridgeWork {
                 addTruss(level, changes, deck, direction, across, openSpan++);
                 trussSections++;
             }
-            if (trackOpen(level.getBlockState(deck.above()))) {
+            if (fillSpace(level.getBlockState(deck.above())) || BoreLining.bulkhead(level.getBlockState(deck.above()))) {
                 changes.put(deck.above(), Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get().segment(rotation, true, 0));
                 newRail++;
             }
@@ -396,15 +427,13 @@ final class BridgeWork {
         changes.entrySet().removeIf(entry -> level.isLoaded(entry.getKey()) && level.getBlockState(entry.getKey()) == entry.getValue());
         var splitRail = new LinkedHashMap<BlockPos, RailNetwork.Rail>();
         int reinforced = 0;
-        if (design != Design.MASONRY) {
-            for (int along = 0; along < length; along++) {
-                var track = start.relative(direction, along).above();
-                if (changes.containsKey(track) || !ballastedStraight(level.getBlockState(track))) continue;
-                var rail = RailNetwork.railAt(level, track);
-                if (rail == null || !canReinforce(level, rail)) continue;
-                reinforced += reinforce(level, changes, rail, axis);
-                if (rail.cells().size() > 1) splitRail.put(rail.root(), rail);
-            }
+        for (int along = 0; along < length; along++) {
+            var track = start.relative(direction, along).above();
+            if (changes.containsKey(track) || !convertibleStraight(level.getBlockState(track))) continue;
+            var rail = RailNetwork.railAt(level, track);
+            if (rail == null || !canReinforce(level, rail)) continue;
+            reinforced += reinforce(level, changes, rail, axis);
+            if (rail.cells().size() > 1) splitRail.put(rail.root(), rail);
         }
         for (var pos : List.copyOf(changes.keySet())) {
             if (!level.isLoaded(pos)) return issue("bridge_unloaded", pos);
@@ -421,6 +450,8 @@ final class BridgeWork {
             int rails = newRail * BRIDGE_RAILS + reinforced * GUARD_RAILS;
             int stone = Math.toIntExact(changes.values().stream().filter(state -> state.is(Blocks.STONE)).count());
             int bricks = Math.toIntExact(changes.values().stream().filter(state -> state.is(Blocks.STONE_BRICKS)).count());
+            int dirt = Math.toIntExact(changes.values().stream().filter(state -> state.is(Blocks.DIRT)).count());
+            if (!supplies.supply(cargo, Items.DIRT, dirt)) return need(dirt, Items.DIRT);
             if (!supplies.supply(cargo, Items.STONE, stone)) return need(stone, Items.STONE);
             if (!supplies.supply(cargo, Items.STONE_BRICKS, bricks)) return need(bricks, Items.STONE_BRICKS);
             if (design != Design.MASONRY && !supplies.supply(cargo, Trainmod.WIDE_STEEL_GIRDER.get(), length)) {
@@ -444,9 +475,11 @@ final class BridgeWork {
             }
             if (fillSpace(old)) continue;
             boolean ballast = old.is(Trainmod.BALLAST.get());
-            boolean gravelDeck = pos.getY() == start.getY() && old.is(Blocks.GRAVEL);
+            boolean temporaryDeck = pos.getY() == start.getY()
+                && (old.is(Blocks.GRAVEL) || TrackWork.temporaryRoadbed(level, pos));
             boolean reusedRail = old.getBlock() instanceof TrackBlock && entry.getValue().getBlock() instanceof TrackBlock;
-            if ((!ballast && !gravelDeck && !reusedRail) || !TrackWork.mayBreak(level, engineer, pos, old)) {
+            if ((!ballast && !temporaryDeck && !reusedRail && !BoreLining.bulkhead(old))
+                || !TrackWork.mayBreak(level, engineer, pos, old)) {
                 return issue("bridge_obstruction", pos);
             }
             if (survival && !reusedRail) {
@@ -456,7 +489,7 @@ final class BridgeWork {
             }
         }
         var workArea = new AABB(Vec3.atLowerCornerOf(start.below(MAX_DEPTH)), Vec3.atLowerCornerOf(end.above(2)))
-            .inflate(ABUTMENT_HALF_WIDTH + APPROACH_LENGTH + 1, 0, ABUTMENT_HALF_WIDTH + APPROACH_LENGTH + 1);
+            .inflate(MAX_ISLAND_RADIUS, 0, MAX_ISLAND_RADIUS);
         var workers = level.getEntitiesOfClass(TreecuttersWorker.class, workArea, worker -> worker.isAlive() && !worker.isPassenger());
         if (!workers.isEmpty()) {
             for (var entry : changes.entrySet()) {
@@ -483,7 +516,7 @@ final class BridgeWork {
             var pos = deck.below(delta);
             var ground = level.getBlockState(pos);
             if (TrackWork.clearableVegetation(ground) || ground.is(BlockTags.LOGS) || ground.is(Trainmod.BALLAST.get())
-                || delta == 0 && ground.is(Blocks.GRAVEL)) continue;
+                || delta == 0 && (ground.is(Blocks.GRAVEL) || TrackWork.temporaryRoadbed(level, pos))) continue;
             if (BridgeBlock.solidTop(level, pos)) return true;
         }
         return false;
@@ -491,6 +524,11 @@ final class BridgeWork {
 
     private static TrackWork.@Nullable Issue support(ServerLevel level, Map<BlockPos, BlockState> changes,
                                                      BlockPos deck, Direction across, int halfWidth) {
+        var middle = footing(level, deck.below(), changes);
+        if (middle.ground() == null && middle.log() == null && middle.obstruction() == null) {
+            var issue = island(level, changes, deck.below(ISLAND_DEPTH), halfWidth);
+            if (issue != null) return issue;
+        }
         for (int side = -halfWidth; side <= halfWidth; side++) {
             var shoulder = deck.relative(across, side);
             if (Math.abs(side) == ABUTMENT_HALF_WIDTH && BridgeBlock.supportsRail(level.getBlockState(shoulder))) continue;
@@ -499,6 +537,28 @@ final class BridgeWork {
         }
         return null;
     }
+
+    private static TrackWork.@Nullable Issue island(ServerLevel level, Map<BlockPos, BlockState> changes,
+                                                     BlockPos surface, int halfWidth) {
+        int radius = islandRadius(halfWidth);
+        int height = Math.min(Math.min(4, radius + 1), surface.getY() - level.getMinY() + 1);
+        if (height < 1) return issue("bridge_no_footing", surface);
+        for (int depth = 0; depth < height; depth++) {
+            int width = radius - depth;
+            for (int x = -width; x <= width; x++) {
+                for (int z = -width; z <= width; z++) {
+                    if (x * x + z * z > width * width + 1) continue;
+                    var cell = surface.offset(x, -depth, z);
+                    if (!level.isLoaded(cell)) return issue("bridge_unloaded", cell);
+                    if (fillSpace(level.getBlockState(cell))) changes.putIfAbsent(cell,
+                        (depth == 0 ? Blocks.DIRT : Blocks.STONE).defaultBlockState());
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int islandRadius(int halfWidth) { return halfWidth == 0 ? 1 : 3 * halfWidth + 2; }
 
     private static TrackWork.@Nullable Issue retainApproach(ServerLevel level, Map<BlockPos, BlockState> changes,
                                                             BlockPos mouth, Direction bankward, Direction across, int spanLength) {
@@ -568,9 +628,14 @@ final class BridgeWork {
     private static TrackWork.@Nullable Issue column(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos top) {
         if (!level.isLoaded(top)) return issue("bridge_unloaded", top);
         var footing = footing(level, top, changes);
-        if (footing.ground() == null) return footingIssue(footing, top);
-        if (footing.log() != null) return clearing(footing.log());
+        if (footing.log() != null) return footing.ground() == null ? footingIssue(footing, top) : clearing(footing.log());
+        if (footing.obstruction() != null) return footingIssue(footing, top);
         var ground = footing.ground();
+        if (ground == null) {
+            ground = top.below(ISLAND_DEPTH - 1);
+            var issue = island(level, changes, ground, 0);
+            if (issue != null) return issue;
+        }
         boolean plannedStone = plannedStone(changes.get(ground));
         for (int rise = 1; rise <= top.getY() - ground.getY(); rise++) {
             changes.put(ground.above(rise), rise == 1 && !plannedStone
@@ -594,11 +659,11 @@ final class BridgeWork {
             if (BridgeBlock.solidTop(level, pos)) return new Footing(pos, log, null);
             return new Footing(null, null, pos);
         }
-        return new Footing(null, null, null);
+        return new Footing(null, log, null);
     }
 
     private static boolean plannedStone(@Nullable BlockState state) {
-        return state != null && (state.is(Blocks.STONE) || state.is(Blocks.STONE_BRICKS));
+        return state != null && (state.is(Blocks.STONE) || state.is(Blocks.STONE_BRICKS) || state.is(Blocks.DIRT));
     }
 
     private static TrackWork.Issue footingIssue(Footing footing, BlockPos top) {

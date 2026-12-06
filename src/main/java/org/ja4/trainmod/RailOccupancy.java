@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
+import org.jspecify.annotations.Nullable;
 
 final class RailOccupancy {
     /** A negative route reserves the whole piece, including conflicting crossing or turnout routes. */
@@ -21,10 +22,14 @@ final class RailOccupancy {
 
         static Range whole(BlockPos root) { return new Range(root, -1, 0, 0); }
 
-        private boolean intersects(ServerLevel level, Range other) {
+        boolean overlapsSameTrack(Range other) {
+            return root.equals(other.root) && (route < 0 || other.route < 0
+                || route == other.route && first < other.last - 1e-5 && other.first < last - 1e-5);
+        }
+
+        boolean intersects(ServerLevel level, Range other) {
             if (!root.equals(other.root)) return false;
-            if (route < 0 || other.route < 0) return true;
-            if (route == other.route) return first < other.last - 1e-5 && other.first < last - 1e-5;
+            if (route < 0 || other.route < 0 || route == other.route) return overlapsSameTrack(other);
             var a = RailRouting.physical(level, new RailRouting.Key(root, route));
             var b = RailRouting.physical(level, new RailRouting.Key(root, other.route));
             return a == null || b == null || fouls(a.path(), this, b.path(), other) || fouls(b.path(), other, a.path(), this);
@@ -72,11 +77,14 @@ final class RailOccupancy {
 
     static List<Range> vehicle(ServerLevel level, Entity entity) {
         if (entity instanceof TrainVehicle car) return train(level, car);
-        if (entity instanceof AbstractMinecart cart) {
-            var rail = RailNetwork.locate(level, cart.blockPosition(), cart.position(), cart.getDeltaMovement());
-            if (rail != null) return footprint(level, rail, 0.50);
-        }
-        return List.of();
+        var position = position(level, entity);
+        return position == null ? List.of() : footprint(level, position, 0.50);
+    }
+
+    static RailNetwork.@Nullable Position position(ServerLevel level, Entity entity) {
+        if (entity instanceof TrainVehicle car) return car.cursor();
+        return entity instanceof AbstractMinecart cart
+            ? RailNetwork.locate(level, cart.blockPosition(), cart.position(), cart.getDeltaMovement()) : null;
     }
 
     static List<Range> footprint(ServerLevel level, RailNetwork.Position cursor, double extent) {

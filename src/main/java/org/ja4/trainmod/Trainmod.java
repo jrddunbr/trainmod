@@ -49,6 +49,12 @@ public final class Trainmod {
     static final DeferredHolder<DataComponentType<?>, DataComponentType<RailcarIdentity>> RAILCAR_IDENTITY =
         DATA_COMPONENTS.registerComponentType("railcar_identity",
             builder -> builder.persistent(RailcarIdentity.CODEC).networkSynchronized(RailcarIdentity.STREAM_CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<CargoStation.Contents>> CARGO_STATION_CONTENTS =
+        DATA_COMPONENTS.registerComponentType("cargo_station_contents", builder -> builder
+            .persistent(CargoStation.Contents.CODEC).networkSynchronized(CargoStation.Contents.STREAM_CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<net.neoforged.neoforge.fluids.FluidStack>> TANK_CAR_FLUID =
+        DATA_COMPONENTS.registerComponentType("tank_car_fluid", builder -> builder
+            .persistent(net.neoforged.neoforge.fluids.FluidStack.CODEC).networkSynchronized(net.neoforged.neoforge.fluids.FluidStack.STREAM_CODEC));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BALLAST_BAG_PORTIONS =
         DATA_COMPONENTS.registerComponentType("ballast_bag_portions", builder -> builder
             .persistent(Codec.intRange(0, TrackWork.BALLAST_PORTIONS)).networkSynchronized(ByteBufCodecs.VAR_INT));
@@ -67,12 +73,23 @@ public final class Trainmod {
 
     static final Map<TrackGeometry.Kind, DeferredBlock<TrackBlock>> TRACK = new EnumMap<>(TrackGeometry.Kind.class);
     static final Map<TrackGeometry.Kind, DeferredItem<TrackItem>> TRACK_ITEMS = new EnumMap<>(TrackGeometry.Kind.class);
+    static final DeferredItem<HelixBlueprint> ASCENDING_HELIX = ITEMS.registerItem(HelixBlueprint.UP,
+        p -> new HelixBlueprint(p, false, false), p -> p.stacksTo(1));
+    static final DeferredItem<HelixBlueprint> DESCENDING_HELIX = ITEMS.registerItem(HelixBlueprint.DOWN,
+        p -> new HelixBlueprint(p, true, true), p -> p.stacksTo(1));
+    static final DeferredItem<HelixBlueprint> CLOCKWISE_ASCENDING_HELIX = ITEMS.registerItem(HelixBlueprint.UP_CLOCKWISE,
+        p -> new HelixBlueprint(p, false, true), p -> p.stacksTo(1));
+    static final DeferredItem<HelixBlueprint> COUNTERCLOCKWISE_DESCENDING_HELIX = ITEMS.registerItem(HelixBlueprint.DOWN_COUNTERCLOCKWISE,
+        p -> new HelixBlueprint(p, true, false), p -> p.stacksTo(1));
     static final Map<TrainVehicle.Kind, DeferredHolder<EntityType<?>, EntityType<TrainVehicle>>> VEHICLES =
         new EnumMap<>(TrainVehicle.Kind.class);
     static final Map<TrainVehicle.Kind, DeferredItem<VehicleItem>> VEHICLE_ITEMS = new EnumMap<>(TrainVehicle.Kind.class);
     static final DeferredHolder<EntityType<?>, EntityType<TreecuttersWorker>> TREECUTTERS_WORKER =
         ENTITIES.registerEntityType("treecutters_worker", TreecuttersWorker::new, MobCategory.MISC,
             builder -> builder.sized(0.6f, 1.95f).eyeHeight(1.62f).clientTrackingRange(10).noSave());
+    static final DeferredHolder<EntityType<?>, EntityType<RailwayCrew>> CONDUCTOR =
+        ENTITIES.registerEntityType("conductor", RailwayCrew::new, MobCategory.MISC,
+            builder -> builder.sized(0.6f, 1.95f).eyeHeight(1.62f).clientTrackingRange(10).fireImmune());
     static final DeferredHolder<net.minecraft.world.level.block.entity.BlockEntityType<?>,
         net.minecraft.world.level.block.entity.BlockEntityType<SwitchPoints>> SWITCH_POINTS =
         BLOCK_ENTITIES.register("switch_points", () -> new net.minecraft.world.level.block.entity.BlockEntityType<>(
@@ -81,6 +98,9 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new, p -> p.strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+    static final DeferredBlock<Block> BORE_BULKHEAD = BLOCKS.registerBlock("bore_bulkhead", Block::new,
+        p -> p.strength(2.0f, 6.0f).sound(SoundType.STONE).requiresCorrectToolForDrops()
+            .overrideLootTable(net.minecraft.world.level.block.Blocks.COBBLESTONE.getLootTable()));
     static final DeferredItem<BallastBag> BALLAST_BAG = ITEMS.registerItem("ballast_bag", BallastBag::new,
         p -> p.stacksTo(1).component(BALLAST_BAG_PORTIONS.get(), TrackWork.BALLAST_PORTIONS));
     static final DeferredBlock<Block> PRESENT =
@@ -107,6 +127,8 @@ public final class Trainmod {
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BatteryShunterMenu>> BATTERY_SHUNTER_MENU =
         MENUS.register("battery_shunter", () -> new MenuType<>(BatteryShunterMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<TankCarMenu>> TANK_CAR_MENU =
+        MENUS.register("tank_car", () -> new MenuType<>(TankCarMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<TenderMenu>> TENDER_MENU = MENUS.register("tender",
         () -> new MenuType<>((id, inventory) -> new TenderMenu(id, inventory, false), FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<TenderMenu>> MODEL_60_TENDER_MENU = MENUS.register("model_60_tender",
@@ -119,6 +141,18 @@ public final class Trainmod {
         p -> p.stacksTo(1).component(BATTERY_PACK_ENERGY.get(), 0));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FuelGenerator.Machine>> FUEL_GENERATOR_ENTITY =
         BLOCK_ENTITIES.register("fuel_generator", () -> new BlockEntityType<>(FuelGenerator.Machine::new, FUEL_GENERATOR.get()));
+    static final Map<CargoStation.Kind, DeferredBlock<CargoStation>> CARGO_STATIONS = new EnumMap<>(CargoStation.Kind.class);
+    static final DeferredBlock<CargoStation.Track> CARGO_STATION_RAIL =
+        BLOCKS.registerBlock("cargo_station_rail", CargoStation.Track::new, p -> p.strength(0.7f).noOcclusion()
+            .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CargoStation.Machine>> CARGO_STATION_ENTITY =
+        BLOCK_ENTITIES.register("cargo_station", () -> new BlockEntityType<>(CargoStation.Machine::new,
+            CARGO_STATIONS.values().stream().map(DeferredBlock::get).toArray(Block[]::new)));
+    static final DeferredHolder<MenuType<?>, MenuType<CargoStationMenu>> CARGO_STATION_MENU =
+        MENUS.register("cargo_station", () -> new MenuType<>(CargoStationMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<CargoStationMenu>> ROTARY_UNLOADER_MENU =
+        MENUS.register("rotary_unloader", () -> new MenuType<>((id, inventory) -> new CargoStationMenu(id, inventory, true),
+            FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<FuelGeneratorMenu>> FUEL_GENERATOR_MENU =
         MENUS.register("fuel_generator", () -> new MenuType<>(FuelGeneratorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<TransformerBank> TRANSFORMER_BANK = BLOCKS.registerBlock("transformer_bank", TransformerBank::new,
@@ -180,6 +214,10 @@ public final class Trainmod {
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM_EDGE = BLOCKS.registerBlock("station_platform_edge",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM = BLOCKS.registerBlock("dark_wood_station_platform",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+    static final DeferredBlock<StationFurniture> STONE_PLATFORM = BLOCKS.registerBlock("stone_station_platform",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
@@ -273,6 +311,14 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(WREATH_CRATE);
         ITEMS.registerSimpleBlockItem(RAIL_EXTRUDER);
         ITEMS.registerSimpleBlockItem(FUEL_GENERATOR);
+        for (var kind : CargoStation.Kind.values()) {
+            var block = BLOCKS.registerBlock(kind.id(), properties -> new CargoStation(kind, properties),
+                properties -> properties.strength(3).sound(kind == CargoStation.Kind.WOOD_LOADING_DOCK ? SoundType.WOOD
+                    : kind.dock() ? SoundType.STONE : SoundType.METAL).noOcclusion()
+                    .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
+            CARGO_STATIONS.put(kind, block);
+            ITEMS.registerItem(kind.id(), properties -> new CargoStation.Kit(block.get(), properties.useBlockDescriptionPrefix()));
+        }
         ITEMS.registerItem("transformer_bank", p -> new TransformerBank.Kit(TRANSFORMER_BANK.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("wide_steel_girder", p -> new WideGirder.Kit(WIDE_STEEL_GIRDER.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerSimpleBlockItem(STAND);
@@ -289,7 +335,7 @@ public final class Trainmod {
         ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
             p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("station_lamp", p -> new StationLamp.Kit(STATION_LAMP.get(), p.useBlockDescriptionPrefix()));
-        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, STATION_SIGN, INTERLOCKING_SIGN,
+        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, DARK_WOOD_PLATFORM, STONE_PLATFORM, STATION_SIGN, INTERLOCKING_SIGN,
             TRACK_LOCATION_SIGN, STATION_BENCH)) {
             ITEMS.registerSimpleBlockItem(block);
         }
@@ -320,6 +366,7 @@ public final class Trainmod {
             .icon(() -> new ItemStack(VEHICLE_ITEMS.get(TrainVehicle.Kind.LOCOMOTIVE).get()))
             .displayItems((parameters, output) -> ITEMS.getEntries().stream().filter(item -> item != BUILDER && item != retiredSignal
                 && item != retiredTrestle && item != retiredStoneArch
+                && !item.getId().getPath().equals("side_loader") && !item.getId().getPath().equals("side_unloader")
                 && (item != DIESEL_BUCKET || parameters.holders().lookupOrThrow(Registries.ITEM)
                     .get(VehicleFuel.EXTERNAL_DIESEL)
                     .map(net.minecraft.core.HolderSet::size).orElse(0) == 0)).forEach(item -> output.accept(item.get())))
@@ -338,16 +385,25 @@ public final class Trainmod {
         NeoForge.EVENT_BUS.addListener(BoreDrive::clearFallingBlocks);
         bus.addListener(TrolleyTickets::register);
         TrafficBoardSurvey.register(bus);
+        NeoForge.EVENT_BUS.addListener(CtcWebServer::started);
+        NeoForge.EVENT_BUS.addListener(CtcWebServer::stopping);
+        NeoForge.EVENT_BUS.addListener(CtcWebServer::stopped);
         bus.addListener(RailwayConsole::register);
         NeoForge.EVENT_BUS.addListener(RailwayConsole::loggedOut);
         NeoForge.EVENT_BUS.addListener(TrainVehicle::interactWithTrolleyDriver);
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
+        bus.addListener(CargoStation::registerCapabilities);
         bus.addListener(BatteryPack::registerCapabilities);
         bus.addListener(TransformerBank::registerCapabilities);
         bus.addListener(CatenaryOverlay::register);
-        bus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) ->
-            event.put(TREECUTTERS_WORKER.get(), TreecuttersWorker.createAttributes().build()));
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) -> {
+            event.put(TREECUTTERS_WORKER.get(), TreecuttersWorker.workerAttributes().build());
+            event.put(CONDUCTOR.get(), RailwayCrew.createAttributes().build());
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent event) -> {
+            if (event.getNewAboutToBeSetTarget() instanceof RailwayCrew) event.setCanceled(true);
+        });
         SOUNDS.register(bus);
         BLOCKS.register(bus);
         ITEMS.register(bus);

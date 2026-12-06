@@ -2,10 +2,16 @@ package org.ja4.trainmod;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
@@ -24,19 +30,37 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
+import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class PlacementGhosts {
     private static final ContextKey<Preview> PREVIEW =
         new ContextKey<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "placement_preview"));
+    private static final ContextKey<Preview> PLANS =
+        new ContextKey<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "saved_track_ghosts"));
     private static final int RAIL = 0x84cbdceb;
     private static final int TIE = 0x758a94a5;
     private static final int STAND = 0x8ed2dfea;
     private static final int STAND_CONNECTED = 0x8e9fdfad;
     private static final int MISSING = 0x6cef454d;
+    private static final int PLAN_RAIL = 0xb067ccff;
+    private static final int PLAN_TIE = 0x707cafc7;
+    private static final int PLAN_EXCAVATION = 0x30ff5146;
+    private static final int PLAN_FOOTING = 0x86ffb33e;
+    private static final int MAX_VISIBLE_PLANS = 12;
     static final int TRANSFORMER = 0xbf96f2a3;
     private static Preview pending;
+    private static Preview planned;
+
+    private static final class GhostRender {
+        private static final RenderPipeline PIPELINE = RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
+            .withLocation(Identifier.fromNamespaceAndPath(Trainmod.ID, "pipeline/track_ghosts"))
+            .withDepthStencilState(Optional.empty()).build();
+        private static final RenderType MATERIAL = RenderType.create("trainmod_track_ghosts",
+            RenderSetup.builder(PIPELINE).sortOnUpload().createRenderSetup());
+    }
 
     private record Preview(Level level, List<Quad> faces) {}
 
@@ -50,20 +74,39 @@ final class PlacementGhosts {
     }
 
     @SubscribeEvent
+    static void registerPipeline(RegisterRenderPipelinesEvent event) { event.registerPipeline(GhostRender.PIPELINE); }
+
+    @SubscribeEvent
+    static void registerPlans(RegisterClientPayloadHandlersEvent event) {
+        event.register(CurvedTrackPlans.Sync.TYPE, (payload, context) -> CurvedTrackPlans.receive(context.player().level(), payload));
+    }
+
+    @SubscribeEvent
     static void tick(ClientTickEvent.Post event) {
         var client = Minecraft.getInstance();
         pending = null;
-        if (client.player == null || client.level == null || client.gui.screen() != null || client.player.isSpectator()
-            || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+        planned = null;
+        if (client.player == null || client.level == null || client.gui.screen() != null || client.player.isSpectator()) return;
+        var plans = new ArrayList<Quad>();
+        var saved = CurvedTrackPlans.visible(client.level);
+        saved.stream().limit(MAX_VISIBLE_PLANS).forEach(plan -> trackPlan(client.level, plans, plan));
+        if (!plans.isEmpty()) planned = new Preview(client.level, plans);
+        if (!(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
         for (InteractionHand hand : InteractionHand.values()) {
             var stack = client.player.getItemInHand(hand);
             if (stack.getItem() instanceof TrackItem track) {
                 var placement = track.preview(client.level, new UseOnContext(client.player, hand, hit), client.player);
                 if (placement != null) {
-                    var faces = new ArrayList<Quad>();
-                    rails(client.level, faces, track.kind(), placement);
-                    placement.missingSupports().forEach(pos -> support(faces, pos));
-                    pending = new Preview(client.level, faces);
+                    if (CurvedTrackPlans.supports(track.kind()) && client.player.isSecondaryUseActive()) {
+                        var plan = CurvedTrackPlans.Plan.from(track.kind(), placement);
+                        if (!saved.contains(plan)) trackPlan(client.level, plans, plan);
+                        planned = new Preview(client.level, plans);
+                    } else {
+                        var faces = new ArrayList<Quad>();
+                        rails(client.level, faces, track.kind(), placement, RAIL, TIE);
+                        placement.missingSupports().forEach(pos -> support(faces, pos));
+                        pending = new Preview(client.level, faces);
+                    }
                 }
                 return;
             }
@@ -123,18 +166,45 @@ final class PlacementGhosts {
     static void extract(ExtractLevelRenderStateEvent event) {
         var preview = pending;
         if (preview != null && preview.level == event.getLevel()) event.getRenderState().setRenderData(PREVIEW, preview);
+        var ghosts = planned;
+        if (ghosts != null && ghosts.level == event.getLevel()) event.getRenderState().setRenderData(PLANS, ghosts);
     }
 
     @SubscribeEvent
     static void submit(SubmitCustomGeometryEvent event) {
         var preview = event.getLevelRenderState().getRenderData(PREVIEW);
-        if (preview == null) return;
+        if (preview != null) submit(event, preview, RenderTypes.debugQuads());
+        var ghosts = event.getLevelRenderState().getRenderData(PLANS);
+        if (ghosts != null) submit(event, ghosts, GhostRender.MATERIAL);
+    }
+
+    private static void submit(SubmitCustomGeometryEvent event, Preview preview, RenderType material) {
         Vec3 camera = event.getLevelRenderState().cameraRenderState.pos;
-        event.getSubmitNodeCollector().submitCustomGeometry(event.getPoseStack(), RenderTypes.debugQuads(),
+        event.getSubmitNodeCollector().submitCustomGeometry(event.getPoseStack(), material,
             (pose, consumer) -> preview.faces.forEach(face -> face.draw(pose, consumer, camera)));
     }
 
-    private static void rails(Level level, List<Quad> faces, TrackGeometry.Kind kind, TrackItem.Placement placement) {
+    private static void trackPlan(Level level, List<Quad> faces, CurvedTrackPlans.Plan plan) {
+        if (!level.isLoaded(plan.root())) return;
+        var trackCells = Set.copyOf(plan.railCells());
+        for (var offset : plan.corridor().cut().keySet()) {
+            var pos = plan.root().offset(offset);
+            if (!level.isLoaded(pos) || level.getBlockState(pos).isAir()) continue;
+            if (RailNetwork.isRail(level.getBlockState(pos)) && !trackCells.contains(pos)
+                && CurvedTrackPlans.partOfApproach(level, plan, pos)) continue;
+            Vec3 min = Vec3.atLowerCornerOf(pos).add(0.035, 0.035, 0.035);
+            box(faces, min, min.add(0.93, 0.93, 0.93), Function.identity(), PLAN_EXCAVATION);
+        }
+        for (var track : trackCells) {
+            if (!level.isLoaded(track) || TrackBlock.supported(level, track)) continue;
+            Vec3 min = Vec3.atLowerCornerOf(track.below()).add(0.06, 0.06, 0.06);
+            box(faces, min, min.add(0.88, 0.88, 0.88), Function.identity(), PLAN_FOOTING);
+        }
+        rails(level, faces, plan.kind(), plan.placement(), PLAN_RAIL, PLAN_TIE);
+    }
+
+    private static void rails(Level level, List<Quad> faces, TrackGeometry.Kind kind, TrackItem.Placement placement,
+                              int railColor, int tieColor) {
         Vec3 origin = Vec3.atBottomCenterOf(placement.root());
         for (var path : placement.shape().routes()) {
             int bank = kind.bankedCurve()
@@ -146,7 +216,7 @@ final class PlacementGhosts {
                     faces.add(new Quad(point(origin, kind, path, bank, a, side - 0.03, 0.253),
                         point(origin, kind, path, bank, b, side - 0.03, 0.253),
                         point(origin, kind, path, bank, b, side + 0.03, 0.253),
-                        point(origin, kind, path, bank, a, side + 0.03, 0.253), RAIL));
+                        point(origin, kind, path, bank, a, side + 0.03, 0.253), railColor));
                 }
             }
             if (!kind.hasBallast()) {
@@ -157,7 +227,7 @@ final class PlacementGhosts {
                     Vec3 forward = path.tangent(at);
                     Vec3 across = new Vec3(forward.z, 0, -forward.x);
                     box(faces, new Vec3(-0.44, 0, -0.064), new Vec3(0.44, 0.174, 0.064),
-                        v -> center.add(across.scale(v.x)).add(0, v.y, 0).add(forward.scale(v.z)), TIE);
+                        v -> center.add(across.scale(v.x)).add(0, v.y, 0).add(forward.scale(v.z)), tieColor);
                 }
                 continue;
             }
@@ -166,7 +236,7 @@ final class PlacementGhosts {
                 faces.add(new Quad(point(origin, kind, path, bank, a, -0.44, 0.174),
                     point(origin, kind, path, bank, b, -0.44, 0.174),
                     point(origin, kind, path, bank, b, 0.44, 0.174),
-                    point(origin, kind, path, bank, a, 0.44, 0.174), TIE));
+                    point(origin, kind, path, bank, a, 0.44, 0.174), tieColor));
             }
         }
     }

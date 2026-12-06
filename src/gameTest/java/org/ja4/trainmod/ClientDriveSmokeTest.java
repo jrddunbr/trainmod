@@ -2,6 +2,8 @@ package org.ja4.trainmod;
 
 import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.core.BlockPos;
@@ -44,12 +46,17 @@ final class ClientDriveSmokeTest {
             }
             case WAIT_FOR_VEHICLE -> {
                 if (client.player.getVehicle() instanceof TrainVehicle engine && engine.getId() == engineId
-                    && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())) {
+                    && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())
+                    && client.level.getBlockState(risingCurve(trackStart).offset(4, 0, 9)).is(Trainmod.BALLAST.get())) {
                     if (!checkBallast(client)) {
                         finish(client, "ballast ends or three-block join");
                         return;
                     }
-                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout joins");
+                    if (!checkCurveJoint(client)) {
+                        finish(client, "ballast seam between rising curves");
+                        return;
+                    }
+                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout and rising curve joins");
                     stage = Stage.THROTTLE;
                 }
             }
@@ -62,19 +69,24 @@ final class ClientDriveSmokeTest {
     private static void prepare(ServerPlayer driver) {
         var level = driver.level();
         BlockPos start = new BlockPos(driver.blockPosition().getX(), 125, driver.blockPosition().getZ());
+        var curve = risingCurve(start);
+        var kind = TrackGeometry.Kind.CURVE_MEDIUM_GRADE;
+        RailwayGameTests.piece(level, curve, kind, 0, true);
+        RailwayGameTests.piece(level, curve.offset(4, 1, 9), kind, 4, false, true);
+        level.setBlockAndUpdate(curve.offset(4, 0, 9), Trainmod.BALLAST.get().defaultBlockState());
         for (int i = 0; i < 24; i++) {
             var cell = start.south(i);
             level.getChunkAt(cell);
             RailwayGameTests.straight(level, cell, 0);
         }
-        for (var kind : new TrackGeometry.Kind[]{TrackGeometry.Kind.TURNOUT_45, TrackGeometry.Kind.CURVE_MEDIUM,
+        for (var type : new TrackGeometry.Kind[]{TrackGeometry.Kind.TURNOUT_45, TrackGeometry.Kind.CURVE_MEDIUM,
                 TrackGeometry.Kind.TURNOUT_PARALLEL}) {
-            BlockPos root = start.offset(5 + 9 * (kind.ordinal() % 3), 0, 3);
-            for (BlockPos offset : kind.shape(0, true).cells()) {
+            BlockPos root = start.offset(5 + 9 * (type.ordinal() % 3), 0, 3);
+            for (BlockPos offset : type.shape(0, true).cells()) {
                 level.getChunkAt(root.offset(offset));
             }
-            RailwayGameTests.piece(level, root, kind, 0, true);
-            if (kind.turnout()) {
+            RailwayGameTests.piece(level, root, type, 0, true);
+            if (type.turnout()) {
                 level.setBlockAndUpdate(root.west(), Trainmod.STAND.get().defaultBlockState());
             }
         }
@@ -113,6 +125,38 @@ final class ClientDriveSmokeTest {
     private static BlockPos raisedSwitch(BlockPos start) { return start.offset(-12, 0, 15); }
 
     private static BlockPos raisedTransition(BlockPos start) { return start.offset(-6, 0, -4); }
+
+    private static BlockPos risingCurve(BlockPos start) { return start.offset(6, 0, -14); }
+
+    private static boolean checkCurveJoint(Minecraft client) {
+        var root = risingCurve(trackStart);
+        var route = TrackGeometry.Kind.CURVE_MEDIUM_GRADE.shape(0, true).routes().getFirst();
+        var center = Vec3.atBottomCenterOf(root).add(route.endpoint(true));
+        var heading = route.tangent(route.length).multiply(1, 0, 1).normalize();
+        var before = seamVertices(client, root.offset(3, 1, 8), center, heading);
+        var after = seamVertices(client, root.offset(4, 1, 9), center, heading);
+        if (before.size() >= 10 && before.equals(after)) return true;
+        LogUtils.getLogger().error("Rising curve ballast edge vertices differ: {} / {}", before, after);
+        return false;
+    }
+
+    private record SeamVertex(long across, long height) {}
+
+    private static Set<SeamVertex> seamVertices(Minecraft client, BlockPos pos, Vec3 center, Vec3 heading) {
+        Vec3 origin = Vec3.atLowerCornerOf(pos).subtract(center);
+        var vertices = new HashSet<SeamVertex>();
+        for (var quad : gravelQuads(client, pos)) {
+            for (int i = 0; i < 4; i++) {
+                var vertex = quad.position(i);
+                var point = origin.add(vertex.x(), vertex.y(), vertex.z());
+                if (Math.abs(point.dot(heading)) < 1e-5) {
+                    double across = point.x * heading.z - point.z * heading.x;
+                    vertices.add(new SeamVertex(Math.round(across * 10_000), Math.round(point.y * 10_000)));
+                }
+            }
+        }
+        return vertices;
+    }
 
     private static boolean checkBallast(Minecraft client) {
         BlockPos raised = trackStart.offset(-5, 0, 5);

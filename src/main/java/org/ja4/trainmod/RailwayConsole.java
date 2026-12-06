@@ -474,10 +474,12 @@ final class RailwayConsole {
                 var snapshot = ctc.snapshot(level, tower);
                 var page = new Builder(tower.name());
                 page.field = tower.name();
-                page.note = tower.manual() ? "Manual dispatch" : "Automatic dispatch";
-                if (survey.refresh(devices, snapshot.missingChunks())) page.note += " · " + TrafficBoardSurvey.STATUS;
+                page.note = tower.allStop() ? "All Stop" : tower.manual() ? "Manual dispatch" : "Automatic dispatch";
+                if (tower.allStop()) page.choice("Resume dispatch", ignored -> ctc.allStop(tower, false));
+                if (!snapshot.surveyed() && survey.refresh(devices, snapshot.missingChunks()))
+                    page.note += " · " + TrafficBoardSurvey.STATUS;
                 page.refresh = true;
-                page.edges = snapshot.edges();
+                page.edges = snapshot.edges().stream().map(TrafficDiagram.Edge::forConsole).toList();
                 page.choice("Rename", value -> {
                     if (!ctc.rename(tower, value)) player.sendOverlayMessage(Component.literal("Choose a unique tower name of up to 48 characters"));
                 });
@@ -506,9 +508,7 @@ final class RailwayConsole {
                     String equipment = ctc.equipmentName(device.pos());
                     if (equipment.isEmpty()) equipment = TrafficControl.Device.assignedName(false, ++switches);
                     String name = membership == null ? equipment : membership.name() + " " + equipment;
-                    var rail = device.signal() ? RailRouting.physical(level, device.key()) : null;
-                    var travel = rail == null ? net.minecraft.world.phys.Vec3.ZERO
-                        : rail.path().tangent(device.distance()).scale(device.direction());
+                    var travel = snapshot.travel().get(i);
                     page.nodes.add(new Node(name + "  |  " + status,
                         device.signal() ? view.aspect().color : 0xe2cd9e, action, snapshot.anchors().get(i),
                         device.signal(), membership == null ? "" : membership.name(), device.rail().getX(), device.rail().getZ(),

@@ -33,7 +33,7 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
     private final ModelPart foot = part(CONCRETE, -3.5f, 0, -3.5f, 7,
         (float) (16 * TrackGeometry.RAIL_HEIGHT), 7);
     private final MetricEntityModel wire = metric(part(WIRE, -0.27f, -0.27f, 0, 0.54f, 0.54f, 16));
-    private final MetricEntityModel post = metric(TrainClient.bakeColoredCubes(CatenaryTower.mastModel()).get(STEEL));
+    private final MetricEntityModel post = metric(TrainClient.bakeColoredCubes(CatenaryTower.Mast.BOXES).get(STEEL));
     private final MetricEntityModel arm = metric(TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(STEEL, -1.15f, -1, 0, 2.3f, 0.48f, 16),
         new VehicleModels.Box(STEEL, -1.15f, 0.52f, 0, 2.3f, 0.48f, 16),

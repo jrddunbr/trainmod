@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 final class TrafficControl extends SavedData {
@@ -35,13 +37,14 @@ final class TrafficControl extends SavedData {
         }
     }
 
-    record Tower(UUID id, BlockPos pos, String name, boolean manual, boolean removed) {
+    record Tower(UUID id, BlockPos pos, String name, boolean manual, boolean removed, boolean allStop) {
         static final Codec<Tower> CODEC = RecordCodecBuilder.create(i -> i.group(
             UUIDUtil.CODEC.fieldOf("id").forGetter(Tower::id),
             BlockPos.CODEC.fieldOf("pos").forGetter(Tower::pos),
             Codec.STRING.fieldOf("name").forGetter(Tower::name),
             Codec.BOOL.fieldOf("manual").forGetter(Tower::manual),
-            Codec.BOOL.optionalFieldOf("removed", false).forGetter(Tower::removed)
+            Codec.BOOL.optionalFieldOf("removed", false).forGetter(Tower::removed),
+            Codec.BOOL.optionalFieldOf("allStop", false).forGetter(Tower::allStop)
         ).apply(i, Tower::new));
     }
 
@@ -75,7 +78,7 @@ final class TrafficControl extends SavedData {
     }
 
     record Snapshot(long revision, Tower tower, List<DeviceView> devices, List<Integer> anchors, List<TrafficDiagram.Edge> edges,
-                    Set<ChunkPos> missingChunks) {}
+                    List<Vec3> travel, Set<ChunkPos> missingChunks, boolean surveyed) {}
     record DeviceView(Device device, Aspect aspect, boolean reversed, String status, boolean local) {}
     record Encounter(Device device, double distance) {}
     record CabRoute(Set<UUID> signals, Set<BlockPos> approaches) {}
@@ -84,20 +87,20 @@ final class TrafficControl extends SavedData {
             BlockPos.CODEC.fieldOf("pos").forGetter(Alignment::pos),
             Codec.BOOL.fieldOf("reverse").forGetter(Alignment::reverse)
         ).apply(i, Alignment::new));
-    }
-
-    private record Reserve(UUID train, Set<BlockPos> rails, Map<BlockPos, Boolean> points, boolean entered,
-                           List<RailOccupancy.Range> ranges, List<RailOccupancy.Range> track) {
-        private static final Codec<Map<BlockPos, Boolean>> POINTS = Alignment.CODEC.listOf().xmap(
+        static final Codec<Map<BlockPos, Boolean>> MAP_CODEC = CODEC.listOf().xmap(
             alignments -> {
                 Map<BlockPos, Boolean> result = new HashMap<>();
                 alignments.forEach(alignment -> result.put(alignment.pos, alignment.reverse));
                 return Map.copyOf(result);
             }, map -> map.entrySet().stream().map(entry -> new Alignment(entry.getKey(), entry.getValue())).toList());
+    }
+
+    private record Reserve(UUID train, Set<BlockPos> rails, Map<BlockPos, Boolean> points, boolean entered,
+                           List<RailOccupancy.Range> ranges, List<RailOccupancy.Range> track) {
         private static final Codec<Reserve> CODEC = RecordCodecBuilder.create(i -> i.group(
             UUIDUtil.CODEC.fieldOf("train").forGetter(Reserve::train),
             BlockPos.CODEC.listOf().xmap(Set::copyOf, List::copyOf).fieldOf("rails").forGetter(Reserve::rails),
-            POINTS.fieldOf("points").forGetter(Reserve::points),
+            Alignment.MAP_CODEC.fieldOf("points").forGetter(Reserve::points),
             Codec.BOOL.fieldOf("entered").forGetter(Reserve::entered),
             RailOccupancy.Range.CODEC.listOf().optionalFieldOf("ranges", List.of()).forGetter(Reserve::ranges),
             RailOccupancy.Range.CODEC.listOf().optionalFieldOf("track", List.of()).forGetter(Reserve::track)
@@ -112,7 +115,6 @@ final class TrafficControl extends SavedData {
 
         Reserve enteredRoute() { return entered ? this : new Reserve(train, rails, points, true, ranges, track); }
 
-        Reserve withPoints(Map<BlockPos, Boolean> aligned) { return new Reserve(train, rails, aligned, entered, ranges, track); }
     }
 
     private record SavedLock(BlockPos pos, Reserve reserve, boolean signal) {
@@ -123,8 +125,35 @@ final class TrafficControl extends SavedData {
         ).apply(i, SavedLock::new));
     }
 
-    private static final UUID MANUAL_CLEAR = new UUID(0, 0);
-    private static final double MANUAL_APPROACH_LENGTH = 24;
+    record ManualInterlock(UUID id, UUID tower, @Nullable UUID train, List<RailOccupancy.Range> blocks,
+                           Set<BlockPos> points, Set<BlockPos> signals, boolean waived, Set<BlockPos> cleared) {
+        static final Codec<ManualInterlock> CODEC = RecordCodecBuilder.create(i -> i.group(
+            UUIDUtil.CODEC.fieldOf("id").forGetter(ManualInterlock::id),
+            UUIDUtil.CODEC.fieldOf("tower").forGetter(ManualInterlock::tower),
+            UUIDUtil.CODEC.optionalFieldOf("train").forGetter(route -> java.util.Optional.ofNullable(route.train)),
+            RailOccupancy.Range.CODEC.listOf().fieldOf("blocks").forGetter(ManualInterlock::blocks),
+            BlockPos.CODEC.listOf().xmap(Set::copyOf, List::copyOf).fieldOf("points").forGetter(ManualInterlock::points),
+            BlockPos.CODEC.listOf().xmap(Set::copyOf, List::copyOf).fieldOf("signals").forGetter(ManualInterlock::signals),
+            Codec.BOOL.optionalFieldOf("waived", false).forGetter(ManualInterlock::waived),
+            BlockPos.CODEC.listOf().optionalFieldOf("cleared", List.of()).xmap(Set::copyOf, List::copyOf).forGetter(ManualInterlock::cleared)
+        ).apply(i, (id, tower, train, blocks, points, signals, waived, cleared) ->
+            new ManualInterlock(id, tower, train.orElse(null), blocks, points, signals, waived, cleared)));
+    }
+
+    record Handoff(Device signal, List<RailOccupancy.Range> track) {
+        boolean covers(RailOccupancy.Range first, RailOccupancy.Range second) {
+            if (first.route() < 0 || first.route() != second.route()) return false;
+            double from = Math.max(first.first(), second.first());
+            double to = Math.min(first.last(), second.last());
+            return track.stream().anyMatch(range -> range.root().equals(first.root()) && range.route() == first.route()
+                && range.first() <= from + 1e-5 && range.last() >= to - 1e-5);
+        }
+    }
+
+    record InterlockView(String id, boolean manual, boolean waived, List<String> signals, int blocks, int switches,
+                         String train, boolean entered) {}
+    record ServicePlan(int direction, RailRouting.Search search) {}
+
     private static final int MAX_AUTHORITY = 512;
     static final double DISPATCH_LOOKAHEAD = 96;
     private static final int LOOKAHEAD_SIGNALS = 3;
@@ -139,7 +168,13 @@ final class TrafficControl extends SavedData {
             SavedLock.CODEC.listOf().optionalFieldOf("locks", List.of()).forGetter(TrafficControl::savedLocks),
             EquipmentName.CODEC.listOf().optionalFieldOf("equipmentNames", List.of()).forGetter(data ->
                 data.equipmentNames.entrySet().stream().map(entry -> new EquipmentName(entry.getKey(), entry.getValue())).toList()),
-            Reserve.CODEC.listOf().optionalFieldOf("releasedRoutes", List.of()).forGetter(data -> List.copyOf(data.releasedRoutes))
+            Reserve.CODEC.listOf().optionalFieldOf("releasedRoutes", List.of()).forGetter(data -> List.copyOf(data.releasedRoutes)),
+            BlockPos.CODEC.listOf().optionalFieldOf("manualClear", List.of()).forGetter(data -> List.copyOf(data.manualClear)),
+            Alignment.MAP_CODEC.optionalFieldOf("controlledPoints", Map.of()).forGetter(data -> Map.copyOf(data.controlledPoints)),
+            Alignment.MAP_CODEC.optionalFieldOf("pendingPoints", Map.of()).forGetter(data -> Map.copyOf(data.pendingPoints)),
+            SavedTrafficDiagram.CODEC.listOf().optionalFieldOf("diagrams", List.of()).forGetter(data -> List.copyOf(data.diagrams.values())),
+            ManualInterlock.CODEC.listOf().optionalFieldOf("manualInterlocks", List.of()).forGetter(data -> List.copyOf(data.manualInterlocks.values())),
+            BlockPos.CODEC.listOf().optionalFieldOf("cancelledEntries", List.of()).forGetter(data -> List.copyOf(data.cancelledEntries))
         ).apply(i, TrafficControl::new)));
 
     private final Map<UUID, Tower> towers = new HashMap<>();
@@ -153,12 +188,18 @@ final class TrafficControl extends SavedData {
     private final Map<BlockPos, Reserve> localLocks = new HashMap<>();
     private final List<Reserve> releasedRoutes = new ArrayList<>();
     private final Map<BlockPos, Boolean> controlledPoints = new HashMap<>();
+    private final Map<BlockPos, Boolean> pendingPoints = new HashMap<>();
+    private final Map<UUID, SavedTrafficDiagram> diagrams = new HashMap<>();
+    private final Map<UUID, ManualInterlock> manualInterlocks = new LinkedHashMap<>();
+    private final Set<BlockPos> cancelledEntries = new HashSet<>();
     private long revision;
 
     private TrafficControl() {}
 
     private TrafficControl(List<Tower> savedTowers, List<Device> savedDevices, List<SavedLock> savedLocks,
-                           List<EquipmentName> savedNames, List<Reserve> released) {
+                           List<EquipmentName> savedNames, List<Reserve> released, List<BlockPos> requestedSignals,
+                           Map<BlockPos, Boolean> commandedPoints, Map<BlockPos, Boolean> queuedPoints,
+                           List<SavedTrafficDiagram> savedDiagrams, List<ManualInterlock> savedInterlocks, List<BlockPos> cancelled) {
         savedTowers.forEach(tower -> towers.put(tower.id, tower));
         savedNames.forEach(name -> equipmentNames.put(name.pos, name.name));
         savedDevices.forEach(device -> devices.put(device.pos, device));
@@ -167,15 +208,18 @@ final class TrafficControl extends SavedData {
             devices.put(device.pos, new Device(device.id, device.pos, device.tower, device.rail, device.route,
                 device.direction, device.distance, nextDeviceNumber(device.pos, device.tower, device.signal()))));
         if (savedDevices.stream().anyMatch(device -> device.number <= 0)) setDirty();
-        for (var saved : savedLocks) {
-            (saved.signal ? reservations : localLocks).put(saved.pos, saved.reserve);
-        }
+        for (var saved : savedLocks) (saved.signal ? reservations : localLocks).put(saved.pos, saved.reserve);
         releasedRoutes.addAll(released);
+        manualClear.addAll(requestedSignals);
+        controlledPoints.putAll(commandedPoints);
+        pendingPoints.putAll(queuedPoints);
+        savedDiagrams.forEach(diagram -> diagrams.put(diagram.tower(), diagram));
+        savedInterlocks.forEach(interlock -> manualInterlocks.put(interlock.id, interlock));
+        cancelledEntries.addAll(cancelled);
     }
 
     private List<SavedLock> savedLocks() {
         return java.util.stream.Stream.concat(reservations.entrySet().stream()
-            .filter(entry -> !entry.getValue().train.equals(MANUAL_CLEAR))
             .map(entry -> new SavedLock(entry.getKey(), entry.getValue(), true)),
             localLocks.entrySet().stream().map(entry -> new SavedLock(entry.getKey(), entry.getValue(), false))).toList();
     }
@@ -211,7 +255,7 @@ final class TrafficControl extends SavedData {
         String name = base;
         int suffix = 2;
         while (usesName(name, null)) name = base + " (" + suffix++ + ")";
-        Tower tower = new Tower(UUID.randomUUID(), pos.immutable(), name, false, false);
+        Tower tower = new Tower(UUID.randomUUID(), pos.immutable(), name, false, false, false);
         towers.put(tower.id, tower);
         changed();
         return tower;
@@ -220,7 +264,7 @@ final class TrafficControl extends SavedData {
     boolean rename(Tower tower, String proposed) {
         String name = proposed.strip();
         if (!tower.equals(tower(tower.id)) || name.isEmpty() || name.length() > 48 || usesName(name, tower.id)) return false;
-        towers.put(tower.id, new Tower(tower.id, tower.pos, name, tower.manual, false));
+        towers.put(tower.id, new Tower(tower.id, tower.pos, name, tower.manual, false, tower.allStop));
         changed();
         return true;
     }
@@ -231,25 +275,47 @@ final class TrafficControl extends SavedData {
 
     void changeMode(Tower tower) {
         if (!tower.equals(tower(tower.id))) return;
-        towers.put(tower.id, new Tower(tower.id, tower.pos, tower.name, !tower.manual, false));
+        towers.put(tower.id, new Tower(tower.id, tower.pos, tower.name, !tower.manual, false, tower.allStop));
         for (Device device : devices(tower.id)) {
+            if (device.signal() && manualInterlockAt(device.pos) != null) continue;
             manualClear.remove(device.pos);
             aspects.remove(device.pos);
+            followingSignals.remove(device.pos);
+            if (!device.signal()) pendingPoints.remove(device.rail);
+            status.remove(device.pos);
         }
+        changed();
+    }
+
+    void allStop(Tower tower, boolean hold) {
+        if (tower.allStop == hold) return;
+        towers.put(tower.id, new Tower(tower.id, tower.pos, tower.name, tower.manual, false, hold));
+        if (hold) for (var device : devices(tower.id)) {
+            if (!device.signal()) continue;
+            manualClear.remove(device.pos);
+            aspects.remove(device.pos);
+            followingSignals.remove(device.pos);
+        }
+        if (!hold) resumeCancelled(tower);
         changed();
     }
 
     void removeTower(ServerLevel level, BlockPos pos) {
         Tower tower = towerAt(pos);
         if (tower == null) return;
-        towers.put(tower.id, new Tower(tower.id, tower.pos, tower.name, tower.manual, true));
+        var cancelled = manualInterlocks.values().stream().filter(route -> route.tower.equals(tower.id)).toList();
+        cancelled.forEach(this::cancelManualInterlock);
+        localLocks.values().removeIf(reserve -> hasPointInTower(reserve, tower));
+        towers.put(tower.id, new Tower(tower.id, tower.pos, tower.name, tower.manual, true, tower.allStop));
         for (Device device : devices(tower.id)) {
+            if (device.signal()) reservations.remove(device.pos);
             aspects.remove(device.pos);
             manualClear.remove(device.pos);
             followingSignals.remove(device.pos);
             status.remove(device.pos);
             releasePoint(level, device);
         }
+        diagrams.remove(tower.id());
         changed();
     }
 
@@ -258,7 +324,7 @@ final class TrafficControl extends SavedData {
         var previous = towers.get(id);
         if (current == null || previous == null || !previous.removed || !devices(current.id).isEmpty()) return false;
         towers.remove(current.id);
-        towers.put(id, new Tower(id, pos.immutable(), previous.name, previous.manual, false));
+        towers.put(id, new Tower(id, pos.immutable(), previous.name, previous.manual, false, previous.allStop));
         changed();
         return true;
     }
@@ -288,6 +354,176 @@ final class TrafficControl extends SavedData {
 
     boolean trackInUse(ServerLevel level, Set<BlockPos> roots) {
         return conflict(level, null, null, roots.stream().map(RailOccupancy.Range::whole).toList());
+    }
+
+    @Nullable ManualInterlock manualInterlockAt(BlockPos signal) {
+        return manualInterlocks.values().stream().filter(route -> route.signals.contains(signal)).findFirst().orElse(null);
+    }
+
+    boolean pointInterlocked(BlockPos point) {
+        return manualInterlocks.values().stream().anyMatch(route -> route.points.contains(point))
+            || locks().anyMatch(lock -> lock.points.containsKey(point));
+    }
+
+    boolean signalInterlocked(BlockPos signal) { return manualInterlockAt(signal) != null || reservations.containsKey(signal); }
+
+    String interlockConflict(ServerLevel level, List<RailOccupancy.Range> blocks, Set<BlockPos> points, Set<BlockPos> signals,
+                             List<Handoff> handoffs, @Nullable UUID train) {
+        for (var route : manualInterlocks.values()) {
+            if (route.points.stream().anyMatch(points::contains) || route.signals.stream().anyMatch(signals::contains)
+                || conflictsWithInterlock(level, route, blocks, handoffs, train))
+                return "The route overlaps an active interlock at " + towerName(route.tower) + ".";
+        }
+        for (var entry : reservations.entrySet()) {
+            var lock = entry.getValue();
+            if (signals.contains(entry.getKey()) || reserveOverlaps(level, lock, blocks, points)) {
+                var signal = device(entry.getKey());
+                return "Automatic reservation " + equipmentName(entry.getKey()) + (signal == null ? "" : " at " + towerName(signal.tower))
+                    + " holds this route for " + interlockTrain(level, lock.train) + ".";
+            }
+        }
+        for (var lock : otherLocks().toList()) {
+            if (reserveOverlaps(level, lock, blocks, points))
+                return "An automatic reservation for " + interlockTrain(level, lock.train) + " holds this route.";
+        }
+        return "";
+    }
+
+    private String towerName(UUID id) {
+        var tower = tower(id);
+        return tower == null ? "a neighboring tower" : tower.name;
+    }
+
+    private boolean conflictsWithInterlock(ServerLevel level, ManualInterlock route, List<RailOccupancy.Range> blocks,
+                                           List<Handoff> handoffs, @Nullable UUID train) {
+        var compatible = handoffs.stream().filter(handoff -> handoff.signal.tower.equals(route.tower)
+            && route.signals.contains(handoff.signal.pos)
+            && (route.cleared.contains(handoff.signal.pos) || route.cleared.isEmpty() && manualClear.contains(handoff.signal.pos))
+            && (route.train == null || train == null || route.train.equals(train))).toList();
+        return route.blocks.stream().anyMatch(first -> blocks.stream().anyMatch(second -> first.intersects(level, second)
+            && compatible.stream().noneMatch(handoff -> handoff.covers(first, second))));
+    }
+
+    private static boolean reserveOverlaps(ServerLevel level, Reserve reserve, List<RailOccupancy.Range> blocks, Set<BlockPos> points) {
+        return reserve.points.keySet().stream().anyMatch(points::contains) || RailOccupancy.intersects(level, reserve.footprint(), blocks);
+    }
+
+    boolean occupiedForInterlock(ServerLevel level, @Nullable TrainVehicle train, Vec3 start, List<RailOccupancy.Range> origin,
+                                 List<RailOccupancy.Range> blocks) {
+        net.minecraft.world.entity.Entity departure = train;
+        double nearest = Double.POSITIVE_INFINITY;
+        var occupied = new ArrayList<net.minecraft.world.entity.Entity>();
+        for (var entity : level.getAllEntities()) {
+            var position = train != null || origin.isEmpty() ? null : RailOccupancy.position(level, entity);
+            if (position != null) {
+                var center = RailOccupancy.range(level, position.rail(), position.distance(), position.distance());
+                double distance = position.point().distanceToSqr(start);
+                if (distance < nearest && origin.stream().anyMatch(center::overlapsSameTrack)) {
+                    departure = entity;
+                    nearest = distance;
+                }
+            }
+            if (RailOccupancy.intersects(level, blocks, RailOccupancy.vehicle(level, entity))) {
+                occupied.add(entity);
+            }
+        }
+        if (departure == null) return !occupied.isEmpty();
+        var departing = departure instanceof TrainVehicle car ? Set.copyOf(car.loadedTrain(level)) : Set.of(departure);
+        return occupied.stream().anyMatch(entity -> !departing.contains(entity));
+    }
+
+    void addManualInterlock(ManualInterlock interlock) {
+        manualInterlocks.put(interlock.id, interlock);
+        changed();
+    }
+
+    private void cancelManualInterlock(ManualInterlock interlock) {
+        manualInterlocks.remove(interlock.id);
+        for (var signal : interlock.signals) stopSignal(signal, "Interlock cancelled");
+        changed();
+    }
+
+    private void stopSignal(BlockPos position, String reason) {
+        manualClear.remove(position);
+        aspects.remove(position);
+        followingSignals.remove(position);
+        status.put(position, reason);
+    }
+
+    List<InterlockView> interlocks(ServerLevel level, Tower tower) {
+        var result = new ArrayList<InterlockView>();
+        for (var route : manualInterlocks.values()) if (route.tower.equals(tower.id)) {
+            result.add(new InterlockView(route.id.toString(), true, route.waived,
+                route.signals.stream().map(this::equipmentName).filter(name -> !name.isEmpty()).sorted().toList(),
+                route.blocks.stream().map(RailOccupancy.Range::root).collect(java.util.stream.Collectors.toSet()).size(),
+                route.points.size(), interlockTrain(level, route.train), false));
+        }
+        for (var entry : reservations.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
+            var signal = device(entry.getKey());
+            if (signal == null || !signal.tower.equals(tower.id)) continue;
+            var reserve = entry.getValue();
+            result.add(new InterlockView("signal:" + signal.pos.asLong(), false, false, List.of(equipmentName(signal.pos)),
+                reserve.rails.size(), reserve.points.size(), interlockTrain(level, reserve.train), reserve.entered));
+        }
+        for (var entry : localLocks.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
+            var reserve = entry.getValue();
+            if (!hasPointInTower(reserve, tower)) continue;
+            result.add(new InterlockView("approach:" + entry.getKey().asLong(), false, false, List.of(),
+                reserve.rails.size(), reserve.points.size(), interlockTrain(level, reserve.train), reserve.entered));
+        }
+        return List.copyOf(result);
+    }
+
+    private static String interlockTrain(ServerLevel level, @Nullable UUID train) {
+        if (train == null) return "";
+        return level.getEntity(train) instanceof TrainVehicle loaded ? loaded.trafficLabel(level) : "Train " + train.toString().substring(0, 8);
+    }
+
+    private boolean hasPointInTower(Reserve reserve, Tower tower) {
+        return reserve.points.keySet().stream().map(this::pointDevice).anyMatch(point -> point != null && point.tower.equals(tower.id));
+    }
+
+    boolean cancelInterlock(Tower tower, String id) {
+        if (id.startsWith("signal:")) {
+            var pos = BlockPos.of(Long.parseLong(id.substring(7)));
+            var device = device(pos);
+            if (device == null || !device.tower.equals(tower.id) || reservations.remove(pos) == null) return false;
+            cancelledEntries.add(pos);
+            stopSignal(pos, "Interlock cancelled");
+        } else if (id.startsWith("approach:")) {
+            var pos = BlockPos.of(Long.parseLong(id.substring(9)));
+            var reserve = localLocks.get(pos);
+            if (reserve == null || !hasPointInTower(reserve, tower)) return false;
+            cancelledEntries.addAll(reserve.points.keySet());
+            localLocks.remove(pos);
+        } else {
+            var manual = manualInterlocks.get(UUID.fromString(id));
+            if (manual == null || !manual.tower.equals(tower.id)) return false;
+            cancelManualInterlock(manual);
+        }
+        changed();
+        return true;
+    }
+
+    int cancelAllInterlocks(ServerLevel level, Tower tower, @Nullable Boolean manual) {
+        int count = 0;
+        for (var interlock : interlocks(level, tower)) {
+            if ((manual == null || manual == interlock.manual) && cancelInterlock(tower, interlock.id())) count++;
+        }
+        return count;
+    }
+
+    boolean hasCancelled(Tower tower) {
+        return devices(tower.id).stream().anyMatch(device -> cancelledEntries.contains(device.signal() ? device.pos : device.rail));
+    }
+
+    void resumeCancelled(Tower tower) {
+        for (var device : devices(tower.id)) {
+            if (cancelledEntries.remove(device.signal() ? device.pos : device.rail)) {
+                status.remove(device.pos);
+                changed();
+            }
+        }
     }
 
     void trackUpgraded(ServerLevel level, TrackUpgrade upgrade) {
@@ -347,6 +583,7 @@ final class TrafficControl extends SavedData {
         unpair(pos);
         devices.put(pos.immutable(), new Device(previous == null ? UUID.randomUUID() : previous.id,
             pos.immutable(), tower.id, rail.immutable(), route, direction, distance, number));
+        if (!signal) rememberPoint(level, rail);
         changed();
         DispatchLabel.refresh(level, pos);
         return true;
@@ -366,7 +603,13 @@ final class TrafficControl extends SavedData {
     private @Nullable Device unpair(BlockPos pos) {
         Device previous = devices.remove(pos);
         if (previous == null) return null;
-        if (!previous.signal()) controlledPoints.remove(previous.rail);
+        var affected = manualInterlocks.values().stream().filter(route -> previous.signal()
+            ? route.signals.contains(pos) : route.points.contains(previous.rail)).toList();
+        affected.forEach(this::cancelManualInterlock);
+        if (!previous.signal()) {
+            controlledPoints.remove(previous.rail);
+            pendingPoints.remove(previous.rail);
+        }
         aspects.remove(pos);
         followingSignals.remove(pos);
         manualClear.remove(pos);
@@ -378,6 +621,7 @@ final class TrafficControl extends SavedData {
     private void releasePoint(ServerLevel level, Device device) {
         if (device.signal()) return;
         controlledPoints.remove(device.rail);
+        pendingPoints.remove(device.rail);
         if (level.isLoaded(device.rail) && level.getBlockState(device.rail).getBlock() instanceof TrackBlock.Turnout turnout)
             turnout.refreshPower(level, device.rail);
     }
@@ -387,13 +631,14 @@ final class TrafficControl extends SavedData {
         setDirty();
     }
 
-    Aspect aspect(BlockPos pos) { return aspects.getOrDefault(pos, Aspect.STOP); }
+    Aspect aspect(BlockPos pos) { return manualClear.contains(pos) ? Aspect.CLEAR : aspects.getOrDefault(pos, Aspect.STOP); }
 
     String signalHold(ServerLevel level, TrainVehicle train, Device signal) {
         String reason = status.getOrDefault(signal.pos, "");
+        var tower = tower(signal.tower);
+        if (tower != null && tower.allStop) return "Waiting at signal " + equipmentName(signal.pos) + " · Tower at All Stop";
         var reservation = reservations.get(signal.pos);
-        if (reservation != null && !reservation.train.equals(MANUAL_CLEAR)
-            && train.loadedTrain(level).stream().noneMatch(car -> car.getUUID().equals(reservation.train))) {
+        if (reservation != null && train.loadedTrain(level).stream().noneMatch(car -> car.getUUID().equals(reservation.train))) {
             reason = "Route reserved by another train";
         }
         return "Waiting at signal " + equipmentName(signal.pos) + (reason.isEmpty() ? "" : " · " + reason);
@@ -403,8 +648,10 @@ final class TrafficControl extends SavedData {
         var own = train.loadedTrain(level);
         var owners = own.stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
         List<RailOccupancy.Range> blocked = new ArrayList<>();
-        locks().filter(lock -> !lock.train.equals(MANUAL_CLEAR) && !owners.contains(lock.train))
+        locks().filter(lock -> !owners.contains(lock.train))
             .forEach(lock -> blocked.addAll(lock.footprint()));
+        manualInterlocks.values().stream().filter(lock -> lock.train != null && !owners.contains(lock.train))
+            .forEach(lock -> blocked.addAll(lock.blocks));
         for (var entity : level.getAllEntities()) {
             if (!own.contains(entity)) blocked.addAll(RailOccupancy.vehicle(level, entity));
         }
@@ -414,6 +661,11 @@ final class TrafficControl extends SavedData {
     private @Nullable Device pointDevice(BlockPos point) {
         return devices.values().stream().filter(device -> !device.signal() && device.rail.equals(point)
             && tower(device.tower) != null).findFirst().orElse(null);
+    }
+
+    private boolean underManualControl(@Nullable Device device) {
+        var owner = device == null ? null : tower(device.tower);
+        return owner != null && owner.manual;
     }
 
     @Nullable Boolean pointCommand(BlockPos pos) { return controlledPoints.get(pos); }
@@ -438,6 +690,29 @@ final class TrafficControl extends SavedData {
             && !entry.getValue().entered && !occupied.contains(entry.getKey()))) changed();
     }
 
+    void changeServiceEnds(ServerLevel level, TrainVehicle train) {
+        cancelCabApproach(level, train);
+        var owners = train.loadedTrain(level).stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
+        if (reservations.entrySet().removeIf(entry -> {
+            if (!canCancelForReverse(level, owners, entry.getValue())) return false;
+            stopSignal(entry.getKey(), "Train changed ends");
+            return true;
+        })) changed();
+        if (localLocks.values().removeIf(lock -> canCancelForReverse(level, owners, lock))) changed();
+    }
+
+    private static boolean canCancelForReverse(ServerLevel level, Set<UUID> owners, Reserve lock) {
+        if (!owners.contains(lock.train) || lock.points.isEmpty()) return false;
+        for (var point : lock.points.keySet()) {
+            if (!pointReady(level, point)) return false;
+            var state = level.getBlockState(point);
+            if (!(state.getBlock() instanceof TrackBlock.Turnout turnout)) return false;
+            var panel = turnout.panel(state);
+            if (panel == null || turnout.occupied(level, point, state, panel)) return false;
+        }
+        return true;
+    }
+
     void localPointChanged(BlockPos pos, boolean reverse) {
         if (holdsPoint(pos)) return;
         if (reservations.entrySet().removeIf(entry -> {
@@ -449,10 +724,6 @@ final class TrafficControl extends SavedData {
             status.put(entry.getKey(), "Waiting for manual turnout alignment");
             return true;
         })) changed();
-    }
-
-    private String pointObstruction(ServerLevel level, BlockPos pos, boolean reverse) {
-        return pointObstruction(level, pos, reverse, Set.of());
     }
 
     private String pointObstruction(ServerLevel level, BlockPos pos, boolean reverse, Set<UUID> routeOwners) {
@@ -477,87 +748,260 @@ final class TrafficControl extends SavedData {
         return Boolean.valueOf(!reverse).equals(points.get(pos));
     }
 
-    private void releasePriorAlignments(Map<BlockPos, Reserve> locks, Set<UUID> owners, Map<BlockPos, Boolean> points) {
-        for (var entry : locks.entrySet()) {
+    private void cancelPriorAlignments(Map<BlockPos, Reserve> locks, Set<UUID> owners, Map<BlockPos, Boolean> points) {
+        var entries = locks.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
             var prior = entry.getValue();
             if (!prior.entered || !owners.contains(prior.train) || prior.points.isEmpty()) continue;
-            var retained = new LinkedHashMap<>(prior.points);
-            if (retained.entrySet().removeIf(point -> wantsOpposite(points, point.getKey(), point.getValue()))) {
-                entry.setValue(prior.withPoints(Map.copyOf(retained)));
+            if (prior.points.entrySet().stream().anyMatch(point -> wantsOpposite(points, point.getKey(), point.getValue()))) {
+                if (locks == reservations) stopSignal(entry.getKey(), "Train changed ends");
+                entries.remove();
                 changed();
             }
         }
     }
 
     private void setPoint(ServerLevel level, BlockPos pos, boolean reverse) {
-        controlledPoints.put(pos, reverse);
+        if (!Boolean.valueOf(reverse).equals(controlledPoints.put(pos, reverse))) changed();
         var state = level.getBlockState(pos);
         if (state.getBlock() instanceof TrackBlock.Turnout turnout) turnout.refreshPower(level, pos);
     }
 
     void manualPoint(ServerLevel level, Tower tower, Device device) {
-        if (!tower.manual || device.signal() || !device.tower.equals(tower.id)) return;
+        setManualPoint(level, tower, device, !pointReversed(level, device));
+    }
+
+    String setManualPoint(ServerLevel level, Tower tower, Device device, boolean reverse) {
+        if (!tower.manual || device.signal() || !device.tower.equals(tower.id)) return "Turnout is outside manual control";
+        if (pointInterlocked(device.rail)) return "Cancel the active interlock before moving this turnout";
+        if (!pointReady(level, device.rail)) {
+            if (!Boolean.valueOf(reverse).equals(pendingPoints.put(device.rail, reverse))) changed();
+            TrafficBoardSurvey.loadTurnout(level, device.rail);
+            status.remove(device.pos);
+            return "";
+        }
         var state = level.getBlockState(device.rail);
-        if (!state.hasProperty(BlockStateProperties.POWERED)) return;
-        boolean reverse = !state.getValue(BlockStateProperties.POWERED);
-        String reason = pointObstruction(level, device.rail, reverse);
-        if (reason.isEmpty()) setPoint(level, device.rail, reverse);
-        status.put(device.pos, reason);
+        if (!(state.getBlock() instanceof TrackBlock.Turnout turnout) || turnout.panel(state) == null) return "Turnout missing";
+        if (pendingPoints.remove(device.rail) != null) changed();
+        setPoint(level, device.rail, reverse);
+        status.remove(device.pos);
+        return "";
+    }
+
+    static boolean pointReady(ServerLevel level, BlockPos point) {
+        return level.isLoaded(point) && level.areEntitiesLoaded(ChunkPos.containing(point).pack());
+    }
+
+    private boolean pointReversed(ServerLevel level, Device device) {
+        var queued = pendingPoints.get(device.rail);
+        if (queued != null) return queued;
+        return level.isLoaded(device.rail) ? level.getBlockState(device.rail)
+            .getOptionalValue(BlockStateProperties.POWERED).orElse(false) : controlledPoints.getOrDefault(device.rail, false);
+    }
+
+    private void rememberPoint(ServerLevel level, BlockPos point) {
+        if (controlledPoints.containsKey(point) || !level.isLoaded(point)) return;
+        var state = level.getBlockState(point);
+        if (state.getBlock() instanceof TrackBlock.Turnout) {
+            controlledPoints.put(point, state.getValue(BlockStateProperties.POWERED));
+            setDirty();
+        }
     }
 
     void manualSignal(ServerLevel level, Tower tower, Device device) {
-        if (!tower.manual || !device.signal() || !device.tower.equals(tower.id)) return;
-        if (!manualClear.add(device.pos)) {
-            manualClear.remove(device.pos);
-            aspects.remove(device.pos);
-            var reserved = reservations.get(device.pos);
-            if (reserved != null && reserved.train.equals(MANUAL_CLEAR)) reservations.remove(device.pos);
-            status.put(device.pos, "Held at stop");
-            return;
-        }
-        attemptManualClear(level, device);
+        setManualSignal(level, tower, device, !manualSignalRequested(device));
     }
 
-    private void attemptManualClear(ServerLevel level, Device device) {
-        if (reservations.containsKey(device.pos)) return;
-        var reference = RailRouting.physical(level, device.key());
-        RailNetwork.Position start = null;
-        if (reference != null) for (var rail : RailNetwork.linedRailsAt(level, device.rail)) {
-            double distance = boundaryDistance(device, reference, rail);
-            if (Double.isNaN(distance)) continue;
-            int direction = rail.path().tangent(distance).dot(reference.path().tangent(device.distance)) > 0
-                ? device.direction : -device.direction;
-            start = new RailNetwork.Position(rail, distance, direction);
-            if (rail.route() == device.route) break;
-        }
-        if (start == null) {
-            deny(device, "Track unavailable");
-            return;
-        }
-        var path = RailRouting.lined(level, start, MAX_AUTHORITY);
-        if (path.length() < MAX_AUTHORITY && !path.spans().isEmpty()
-            && path.spans().stream().noneMatch(span -> nextSignal(level, span, device) != null)) {
-            var last = path.spans().getLast();
-            for (var port : RailNetwork.portCells(last.rail().end(last.direction() > 0))) {
-                if (!level.isLoaded(port)) {
-                    deny(device, "Track or occupancy unknown");
-                    return;
+    boolean manualSignalRequested(Device device) { return manualClear.contains(device.pos); }
+
+    void trainPassedSignals(ServerLevel level, TrainVehicle leader, RailNetwork.Position start, double movement, double nose) {
+        if (aspects.isEmpty() && manualClear.isEmpty()) return;
+        var front = RailNetwork.advance(level, start, Math.copySign(nose, movement));
+        if (front == null) front = start;
+        if (movement < 0) front = new RailNetwork.Position(front.rail(), front.distance(), -front.forward());
+        double remaining = Math.abs(movement);
+        for (var span : RailRouting.lined(level, front, remaining + 1e-5).spans()) {
+            var through = new RailRouting.Span(span.rail(), span.from(),
+                span.from() + Math.min(remaining, span.length()) * span.direction(), span.direction());
+            for (var hit : encounters(level, through)) {
+                var signal = hit.device;
+                if (aspect(signal.pos) == Aspect.STOP) continue;
+                var reservation = reservations.get(signal.pos);
+                if (reservation != null && !reservation.entered) {
+                    if (leader.loadedTrain(level).stream().anyMatch(car -> car.getUUID().equals(reservation.train))) {
+                        reservations.put(signal.pos, reservation.enteredRoute());
+                    } else reservations.remove(signal.pos);
                 }
+                manualClear.remove(signal.pos);
+                deny(signal, "Train passed signal");
+                changed();
             }
+            remaining -= span.length();
+            if (remaining <= 1e-5) break;
         }
-        authorize(level, null, device, path);
+    }
+
+    void setManualSignal(ServerLevel level, Tower tower, Device device, boolean requested) {
+        if (!tower.manual || requested && (tower.allStop || signalInterlocked(device.pos))
+            || !device.signal() || !device.tower.equals(tower.id)) return;
+        if (!requested) aspects.remove(device.pos);
+        if (requested ? manualClear.add(device.pos) : manualClear.remove(device.pos)) changed();
+        status.put(device.pos, requested ? "" : "Held at stop");
+    }
+
+    void clearInterlockSignals(Set<BlockPos> clear, Set<BlockPos> opposing) {
+        for (var signal : opposing) stopSignal(signal, "Opposite direction held at Stop");
+        for (var signal : clear) {
+            manualClear.add(signal);
+            status.remove(signal);
+        }
+        changed();
     }
 
     Snapshot snapshot(ServerLevel level, Tower tower) {
-        var views = devices(tower.id).stream().map(device -> new DeviceView(device, aspect(device.pos),
-            level.isLoaded(device.rail) && level.getBlockState(device.rail)
-                .getOptionalValue(BlockStateProperties.POWERED).orElse(false), status.getOrDefault(device.pos, ""), false)).toList();
+        var views = devices(tower.id).stream().map(device -> {
+            String message = status.getOrDefault(device.pos, "");
+            if (!device.signal() && pendingPoints.containsKey(device.rail) && message.isEmpty()) message = "Turnout command queued";
+            return new DeviceView(device, aspect(device.pos), !device.signal() && pointReversed(level, device), message, false);
+        }).toList();
         var diagram = TrafficDiagram.build(level, tower, views);
-        return new Snapshot(revision, tower, diagram.devices(), diagram.anchors(), diagram.edges(), diagram.missingChunks());
+        var known = diagrams.get(tower.id());
+        var current = SavedTrafficDiagram.capture(tower.id(), diagram);
+        boolean retained = !current.complete() && known != null && known.matches(views)
+            && (known.complete() || known.sections().size() >= current.sections().size());
+        if (retained) {
+            var observed = known.observe(diagram);
+            if (!observed.equals(known)) {
+                diagrams.put(tower.id(), observed);
+                setDirty();
+            }
+            diagram = observed.restore(diagram);
+        } else if (!views.isEmpty() && (current.complete() || !current.sections().isEmpty())) {
+            if (known != null && current.complete() && diagram.edges().stream().anyMatch(TrafficDiagram.Edge::unknown)) {
+                current = current.retainUnknown(known, diagram);
+                diagram = current.restore(diagram);
+            }
+            if (!current.equals(known)) {
+                diagrams.put(tower.id(), current);
+                setDirty();
+            }
+        } else if (known != null) {
+            diagrams.remove(tower.id());
+            setDirty();
+        }
+        return new Snapshot(revision, tower, diagram.devices(), diagram.anchors(), diagram.edges(),
+            diagram.travel(), diagram.missingChunks(), current.complete() || retained && known.complete());
     }
 
     Set<UUID> reserveAhead(ServerLevel level, TrainVehicle train, RailRouting.Path path) {
         return reserveAhead(level, train, path, DISPATCH_LOOKAHEAD);
+    }
+
+    void prepareServiceRoute(ServerLevel level, TrainVehicle train, RailRouting.Path path, boolean changedEnds) {
+        reserveAhead(level, train, path);
+        double distance = 0;
+        for (var span : path.spans()) {
+            if (distance >= 12 || nextSignal(level, span, null) != null) break;
+            if (!alignLocal(level, train, span, changedEnds).isEmpty()) break;
+            distance += span.length();
+        }
+    }
+
+    ServicePlan planService(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                            int direction, boolean eitherCab, List<RailRouting.Goal> goals, double trainLength,
+                            List<RailOccupancy.Range> occupied) {
+        var direct = serviceLeg(level, train, front, rear, direction, eitherCab, goals, 0, occupied);
+        if (direct.search.path() != null || trainLength == 0) return direct;
+        var reversal = serviceLeg(level, train, front, rear, direction, eitherCab, goals, trainLength, occupied);
+        if (reversal.search.path() != null) return reversal;
+        return new ServicePlan(direct.direction, combineUnloaded(direct.search, reversal.search));
+    }
+
+    private ServicePlan serviceLeg(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                   RailNetwork.@Nullable Position rear, int direction, boolean eitherCab,
+                                   List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied) {
+        if (!eitherCab) {
+            var start = direction > 0 ? front : rear;
+            return new ServicePlan(direction, start == null ? new RailRouting.Search(null, Set.of())
+                : servicePath(level, train, start, goals, trainLength, occupied));
+        }
+        var forward = servicePath(level, train, front, goals, trainLength, occupied);
+        if (rear == null) return new ServicePlan(1, forward);
+        var reverse = servicePath(level, train, rear, goals, trainLength, occupied);
+        if (forward.path() == null && reverse.path() == null) return new ServicePlan(direction, combineUnloaded(forward, reverse));
+        return reverse.length() + 1e-5 < forward.length() ? new ServicePlan(-1, reverse) : new ServicePlan(1, forward);
+    }
+
+    private static RailRouting.Search combineUnloaded(RailRouting.Search first, RailRouting.Search second) {
+        var unloaded = new LinkedHashSet<>(first.unloaded());
+        unloaded.addAll(second.unloaded());
+        return new RailRouting.Search(null, unloaded);
+    }
+
+    private RailRouting.Search servicePath(ServerLevel level, TrainVehicle train, RailNetwork.Position start,
+                                          List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied) {
+        return RailRouting.planService(level, start, goals, trainLength, train.kind.length, occupied, span -> {
+            var footprint = List.of(RailOccupancy.exactRange(level, span));
+            if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
+                && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
+            for (var point : approachPoints(level, span).entrySet()) {
+                var stand = pointDevice(point.getKey());
+                if ((stand == null || underManualControl(stand) || pointInterlocked(point.getKey()))
+                    && !aligned(level, point.getKey(), point.getValue())) return false;
+            }
+            return true;
+        });
+    }
+
+    boolean serviceRouteExists(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                               int direction, boolean eitherCab, List<RailRouting.Goal> goals, double trainLength, double cabLength) {
+        if ((eitherCab || direction > 0) && RailRouting.planService(level, front, goals, trainLength, cabLength,
+            List.of(), span -> true).path() != null) return true;
+        return (eitherCab || direction < 0) && rear != null && RailRouting.planService(level, rear, goals, trainLength, cabLength,
+            List.of(), span -> true).path() != null;
+    }
+
+    boolean canFollow(ServerLevel level, TrainVehicle train, RailRouting.Span span) {
+        var footprint = List.of(RailOccupancy.exactRange(level, span));
+        if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
+            && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
+        if (locks().anyMatch(route -> !belongsToTrain(level, train, route.train)
+            && RailOccupancy.intersects(level, footprint, route.footprint()))) return false;
+        for (var point : approachPoints(level, span).entrySet()) {
+            if (cancelledEntries.contains(point.getKey()) || !aligned(level, point.getKey(), point.getValue())) return false;
+            if (locks().anyMatch(lock -> lock.points.containsKey(point.getKey()) && !belongsToTrain(level, train, lock.train))) return false;
+            var device = pointDevice(point.getKey());
+            if (device != null && !underManualControl(device) && !pointInterlocked(point.getKey())) return false;
+        }
+        return true;
+    }
+
+    boolean signalAllows(TrainVehicle train, Device signal, ServerLevel level) {
+        if (aspect(signal.pos) == Aspect.STOP) return false;
+        var manual = manualInterlockAt(signal.pos);
+        if (manual != null) return manual.train == null || belongsToTrain(level, train, manual.train);
+        var auto = reservations.get(signal.pos);
+        return auto == null || belongsToTrain(level, train, auto.train);
+    }
+
+    private static boolean belongsToTrain(ServerLevel level, TrainVehicle train, UUID owner) {
+        return owner.equals(train.getUUID()) || train.loadedTrain(level).stream().anyMatch(car -> owner.equals(car.getUUID()));
+    }
+
+    boolean wouldPassStop(ServerLevel level, TrainVehicle train, RailNetwork.Position lead, double movement, double nose) {
+        var front = RailNetwork.advance(level, lead, Math.copySign(nose, movement));
+        if (front == null) front = lead;
+        if (movement < 0) front = new RailNetwork.Position(front.rail(), front.distance(), -front.forward());
+        double remaining = Math.abs(movement);
+        for (var span : RailRouting.lined(level, front, remaining + 1e-5).spans()) {
+            var through = new RailRouting.Span(span.rail(), span.from(),
+                span.from() + Math.min(remaining, span.length()) * span.direction(), span.direction());
+            if (encounters(level, through).stream().anyMatch(hit -> !signalAllows(train, hit.device, level))) return true;
+            remaining -= span.length();
+            if (remaining <= 1e-5) break;
+        }
+        return false;
     }
 
     CabRoute reserveCabRoute(ServerLevel level, TrainVehicle train, RailRouting.Path path) {
@@ -601,31 +1045,33 @@ final class TrafficControl extends SavedData {
         // Read the aspect ahead after the tower has decided which downstream routes can clear.
         for (var signal : granted.reversed()) {
             Aspect aspect = aspect(signal.pos);
-            if (aspect != Aspect.DIVERGING && aspect != Aspect.STOP) aspects.put(signal.pos, approachAspect(signal.pos));
+            if (!manualSignalRequested(signal) && aspect != Aspect.DIVERGING && aspect != Aspect.STOP)
+                aspects.put(signal.pos, approachAspect(signal.pos));
         }
         return granted.stream().map(Device::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     /** The signal at the front of the request owns the reservation until the train's tail clears it. */
-    boolean authorize(ServerLevel level, @Nullable TrainVehicle train, Device signal, RailRouting.Path path) {
+    boolean authorize(ServerLevel level, TrainVehicle train, Device signal, RailRouting.Path path) {
         return authorize(level, train, signal, path, TrackProtection.activeWork(level));
     }
 
-    boolean authorize(ServerLevel level, @Nullable TrainVehicle train, Device signal, RailRouting.Path path,
+    boolean authorize(ServerLevel level, TrainVehicle train, Device signal, RailRouting.Path path,
                       List<RailOccupancy.Range> work) {
         return authorize(level, train, signal, path, work, 0, LOOKAHEAD_SIGNALS);
     }
 
-    private boolean authorize(ServerLevel level, @Nullable TrainVehicle train, Device signal, RailRouting.Path path,
+    private boolean authorize(ServerLevel level, TrainVehicle train, Device signal, RailRouting.Path path,
                               List<RailOccupancy.Range> work, double requiredLead, int signalsLeft) {
         Tower tower = tower(signal.tower);
-        if (tower == null || !level.isLoaded(signal.pos) || !(level.getBlockState(signal.pos).getBlock() instanceof TrafficSignal)) return false;
-        UUID id = train == null ? MANUAL_CLEAR : train.getUUID();
+        if (tower == null || level.isLoaded(signal.pos) && !(level.getBlockState(signal.pos).getBlock() instanceof TrafficSignal)) return false;
+        if (tower.allStop || cancelledEntries.contains(signal.pos)) return false;
+        if (tower.manual || manualInterlockAt(signal.pos) != null) return signalAllows(train, signal, level);
+        UUID id = train.getUUID();
         Reserve existing = reservations.get(signal.pos);
         UUID previousOwner = existing == null ? id : existing.train;
-        if (!previousOwner.equals(id) && !previousOwner.equals(MANUAL_CLEAR)
-            && (train == null || train.loadedTrain(level).stream().noneMatch(car -> car.getUUID().equals(previousOwner)))) return false;
-        if (existing != null && !existing.entered && train != null && !previousOwner.equals(MANUAL_CLEAR) && train.passedSignal(signal)) {
+        if (!previousOwner.equals(id) && train.loadedTrain(level).stream().noneMatch(car -> car.getUUID().equals(previousOwner))) return false;
+        if (existing != null && !existing.entered && train.passedSignal(signal)) {
             existing = existing.enteredRoute();
             reservations.put(signal.pos, existing);
             aspects.remove(signal.pos);
@@ -633,11 +1079,7 @@ final class TrafficControl extends SavedData {
         }
         if (existing != null && existing.entered) {
             String protection = protection(level, existing, work);
-            return protection.isEmpty() ? requiredLead <= 1e-5 && !existing.train.equals(MANUAL_CLEAR) : deny(signal, protection);
-        }
-        if (tower.manual && !manualClear.contains(signal.pos)) {
-            status.put(signal.pos, "Held at stop");
-            return false;
+            return protection.isEmpty() ? requiredLead <= 1e-5 : deny(signal, protection);
         }
         List<RailRouting.Span> route = section(level, signal, path);
         Set<BlockPos> roots = new HashSet<>();
@@ -671,33 +1113,39 @@ final class TrafficControl extends SavedData {
             if (existing != null && reservations.remove(signal.pos, existing)) changed();
             return deny(signal, foreign);
         }
-        double length = train == null ? MANUAL_APPROACH_LENGTH : train.consistLength(level);
+        double length = train.consistLength(level);
         if (roots.isEmpty()) return deny(signal, "Track unavailable");
         double clearance = Math.max(requiredLead, points.isEmpty() ? 0 : length);
         var last = route.getLast();
         var next = nextSignal(level, new RailRouting.Span(last.rail(), last.to(), last.to(), last.direction()), signal);
-        if (!tower.manual && train != null && train.trolleyAutomatic() && !points.isEmpty() && next != null
+        if (train.trolleyAutomatic() && !points.isEmpty() && next != null
             && arrivalTrackOccupied(level, train, path, last, next)) {
             // Keep the turnout and the shared station lead available to a train leaving the platform.
             if (existing != null && reservations.remove(signal.pos, existing)) changed();
             return deny(signal, "Waiting for the station lead to clear at " + equipmentName(next.device.pos));
         }
-        if (exit + 1e-5 < clearance && (train == null || next == null || signalsLeft <= 1)) return deny(signal, "Exit too short");
+        if (exit + 1e-5 < clearance && (next == null || signalsLeft <= 1)) return deny(signal, "Exit too short");
         var footprint = route.stream().map(span -> RailOccupancy.exactRange(level, span)).toList();
+        if (manualInterlocks.values().stream().anyMatch(lock -> lock.points.stream().anyMatch(points::containsKey)
+            || RailOccupancy.intersects(level, footprint, lock.blocks))) return deny(signal, "Route interlocked by the dispatcher");
+        if (existing != null && (!existing.points.equals(points)
+            || !existing.footprint().containsAll(footprint))) return false;
         if (conflict(level, train, signal, footprint)) return deny(signal, "Track occupied or reserved");
 
         for (var alignment : points.entrySet()) {
             Device stand = pointDevice(alignment.getKey());
-            if ((stand == null || towers.get(stand.tower).manual || train == null)
+            if ((stand == null || towers.get(stand.tower).manual)
                 && !aligned(level, alignment.getKey(), alignment.getValue())) {
                 return deny(signal, "Waiting for manual turnout alignment");
             }
         }
-        Set<UUID> owners = train == null || points.isEmpty() ? Set.of()
+        Set<UUID> owners = points.isEmpty() ? Set.of()
             : train.loadedTrain(level).stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
         Map<BlockPos, Boolean> commands = new LinkedHashMap<>();
         for (var alignment : points.entrySet()) {
             if (!holdsPoint(alignment.getKey())) continue;
+            if (locks().anyMatch(lock -> lock.points.containsKey(alignment.getKey()) && !belongsToTrain(level, train, lock.train)))
+                return deny(signal, "Turnout interlocked for another train");
             String reason = pointObstruction(level, alignment.getKey(), alignment.getValue(), owners, existing);
             if (!reason.isEmpty()) return deny(signal, reason);
             commands.put(alignment.getKey(), alignment.getValue());
@@ -712,13 +1160,15 @@ final class TrafficControl extends SavedData {
             }
         }
         if (!owners.isEmpty() && !commands.isEmpty()) {
-            // A reversing train can reline points it has cleared while its old block remains occupied.
-            releasePriorAlignments(reservations, owners, commands);
-            releasePriorAlignments(localLocks, owners, commands);
+            cancelPriorAlignments(reservations, owners, commands);
+            cancelPriorAlignments(localLocks, owners, commands);
         }
         commands.forEach((pos, reverse) -> setPoint(level, pos, reverse));
         var replacement = new Reserve(id, Set.copyOf(roots), Map.copyOf(points), false, List.of(), footprint);
-        if (!replacement.equals(reservations.put(signal.pos, replacement))) changed();
+        if (existing == null) {
+            reservations.put(signal.pos, replacement);
+            changed();
+        }
         if (next == null) followingSignals.remove(signal.pos);
         else followingSignals.put(signal.pos, next.device.pos);
         aspects.put(signal.pos, diverging ? Aspect.DIVERGING : approachAspect(signal.pos));
@@ -866,6 +1316,14 @@ final class TrafficControl extends SavedData {
         if (required.isEmpty()) return "";
         var rail = span.rail();
         var footprint = List.of(RailOccupancy.exactRange(level, span));
+        if (required.keySet().stream().anyMatch(cancelledEntries::contains)) return "Interlock cancelled";
+        var manual = manualInterlocks.values().stream().filter(route -> route.points.stream().anyMatch(required::containsKey)
+            || RailOccupancy.intersects(level, route.blocks, footprint)).findFirst().orElse(null);
+        if (manual != null) {
+            if (manual.train != null && !belongsToTrain(level, train, manual.train)) return "Route interlocked by the dispatcher";
+            return required.entrySet().stream().allMatch(point -> aligned(level, point.getKey(), point.getValue()))
+                ? "" : "Waiting for the interlocked route";
+        }
         if (conflict(level, train, null, footprint)) return "Waiting for turnout block to clear";
         Set<UUID> owners = changedEnds ? train.loadedTrain(level).stream().map(TrainVehicle::getUUID)
             .collect(java.util.stream.Collectors.toSet()) : Set.of();
@@ -874,7 +1332,7 @@ final class TrafficControl extends SavedData {
             var stand = pointDevice(point.getKey());
             if ((stand == null || towers.get(stand.tower).manual) && !aligned(level, point.getKey(), point.getValue()))
                 return "Waiting for manual turnout alignment";
-            if (stand != null) {
+            if (stand != null && !towers.get(stand.tower).manual) {
                 String obstruction = pointObstruction(level, point.getKey(), point.getValue(), owners);
                 if (!obstruction.isEmpty()) return equipmentName(stand.pos) + " · " + obstruction;
                 controlled.put(point.getKey(), point.getValue());
@@ -882,21 +1340,22 @@ final class TrafficControl extends SavedData {
         }
         if (controlled.isEmpty()) return "";
         if (changedEnds) {
-            releasePriorAlignments(reservations, owners, controlled);
-            releasePriorAlignments(localLocks, owners, controlled);
+            cancelPriorAlignments(reservations, owners, controlled);
+            cancelPriorAlignments(localLocks, owners, controlled);
         }
         var existing = localLocks.get(rail.root());
-        if (existing != null && existing.entered) existing.points.forEach(controlled::putIfAbsent);
+        if (existing != null) return belongsToTrain(level, train, existing.train) ? "" : "Turnout interlocked for another train";
         controlled.forEach((point, reverse) -> setPoint(level, point, reverse));
-        var replacement = new Reserve(train.getUUID(), Set.of(rail.root()), Map.copyOf(controlled),
-            existing != null && existing.entered, footprint, List.of());
-        if (!replacement.equals(localLocks.put(rail.root(), replacement))) changed();
+        localLocks.put(rail.root(), new Reserve(train.getUUID(), Set.of(rail.root()), Map.copyOf(controlled), false, footprint, List.of()));
+        changed();
         return "";
     }
 
     private boolean conflict(ServerLevel level, @Nullable TrainVehicle train, @Nullable Device granting, List<RailOccupancy.Range> footprint) {
         var own = train == null ? List.<TrainVehicle>of() : train.loadedTrain(level);
         var owners = own.stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
+        if (manualInterlocks.values().stream().anyMatch(lock -> (train == null || lock.train != null && !owners.contains(lock.train))
+            && RailOccupancy.intersects(level, lock.blocks, footprint))) return true;
         if (reservations.entrySet().stream().anyMatch(entry -> {
             var lock = entry.getValue();
             return (granting == null || !granting.pos.equals(entry.getKey())) && !owners.contains(lock.train)
@@ -953,11 +1412,18 @@ final class TrafficControl extends SavedData {
                 return train.loadedTrain(level).stream().noneMatch(car ->
                     RailOccupancy.intersects(level, route.footprint(), RailOccupancy.train(level, car)));
             })) changed();
-            controlledPoints.keySet().removeIf(pos -> !holdsPoint(pos));
+            if (controlledPoints.keySet().removeIf(pos -> !holdsPoint(pos))) changed();
+            for (var entry : Map.copyOf(pendingPoints).entrySet()) {
+                var pos = entry.getKey();
+                if (!pointReady(level, pos)) continue;
+                var point = pointDevice(pos);
+                if (point != null) setManualPoint(level, towers.get(point.tower), point, entry.getValue());
+            }
         }
-        if (level.getGameTime() % 20 == 0) for (BlockPos pos : List.copyOf(manualClear)) {
-            var signal = device(pos);
-            if (signal != null && level.isLoaded(pos)) attemptManualClear(level, signal);
+        if (level.getGameTime() % 20 == 0) {
+            for (var device : devices.values()) {
+                if (!device.signal() && tower(device.tower) != null) rememberPoint(level, device.rail);
+            }
         }
     }
 
@@ -982,7 +1448,6 @@ final class TrafficControl extends SavedData {
             deny(signal, closure);
             if (level.getEntity(reservation.train) instanceof TrainVehicle train && train.passedSignal(signal))
                 entry.setValue(reservation.enteredRoute());
-            else entries.remove();
             changed();
         }
     }
@@ -1001,10 +1466,6 @@ final class TrafficControl extends SavedData {
             var entry = entries.next();
             Reserve reservation = entry.getValue();
             var device = signalLocks ? device(entry.getKey()) : null;
-            if (reservation.train.equals(MANUAL_CLEAR)) {
-                if (device == null || !manualClear.contains(entry.getKey())) entries.remove();
-                continue;
-            }
             if (TrolleyTickets.restoring(level, reservation.train)) continue;
             var entity = level.getEntity(reservation.train);
             if (!(entity instanceof TrainVehicle train)) continue;
@@ -1019,11 +1480,8 @@ final class TrafficControl extends SavedData {
                 }
                 if (passed) aspects.remove(entry.getKey());
             }
-            if (occupied) {
-                var remaining = signalLocks && reservation.entered ? releaseClearedPlant(level, train, reservation, footprint) : null;
-                if (remaining == null) continue;
-                releasedRoutes.add(remaining);
-            } else if (!reservation.entered && (device != null && train.approachingSignal(level, device)
+            if (occupied) continue;
+            if (!reservation.entered && (device != null && train.approachingSignal(level, device)
                 || !signalLocks && train.approachingRail(entry.getKey()))) {
                 continue;
             }
@@ -1035,33 +1493,6 @@ final class TrafficControl extends SavedData {
                 manualClear.remove(entry.getKey());
             }
         }
-    }
-
-    private static @Nullable Reserve releaseClearedPlant(ServerLevel level, TrainVehicle train, Reserve reservation,
-                                                         List<RailOccupancy.Range> footprint) {
-        if (reservation.points.isEmpty() || reservation.track.isEmpty()) return null;
-        Set<BlockPos> plant = new HashSet<>();
-        for (var point : reservation.points.keySet()) {
-            if (!level.isLoaded(point)) return null;
-            var state = level.getBlockState(point);
-            if (!(state.getBlock() instanceof TrackBlock.Turnout turnout)) return null;
-            var panel = turnout.panel(state);
-            if (panel == null) return null;
-            plant.add(point.subtract(panel.control()));
-        }
-        int exit = 0;
-        for (int i = 0; i < reservation.track.size(); i++) {
-            if (plant.contains(reservation.track.get(i).root())) exit = i + 1;
-        }
-        if (exit == 0 || exit == reservation.track.size()) return null;
-        var approach = reservation.track.subList(0, exit);
-        if (footprint.stream().anyMatch(range -> plant.contains(range.root()))
-            || RailOccupancy.intersects(level, approach, footprint) || !train.consistLoaded(level)
-            || train.loadedTrain(level).stream().anyMatch(car -> car.cursor() == null)) return null;
-        // The cleared plant can take a different route while the train's original exit block remains protected.
-        var remaining = List.copyOf(reservation.track.subList(exit, reservation.track.size()));
-        var roots = remaining.stream().map(RailOccupancy.Range::root).collect(java.util.stream.Collectors.toUnmodifiableSet());
-        return new Reserve(reservation.train, roots, Map.of(), true, List.of(), remaining);
     }
 
     void vehicleRemoved(UUID id) {

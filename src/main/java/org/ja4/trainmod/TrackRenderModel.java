@@ -86,7 +86,8 @@ final class TrackRenderModel implements DynamicBlockStateModel {
     @Override
     public void collectParts(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random,
                              List<BlockStateModelPart> parts) {
-        if (!(state.getBlock() instanceof TrackBlock track)) return;
+        // The dumper's rails are part of its moving steel cradle.
+        if (!(state.getBlock() instanceof TrackBlock track) || CargoStation.Track.rotating(state)) return;
         var shape = track.shape(state);
         int index = track.index(state);
         if (index >= shape.cells().size()) return;
@@ -112,9 +113,11 @@ final class TrackRenderModel implements DynamicBlockStateModel {
             boolean raised = level.getBlockState(pos.below()).is(Trainmod.BALLAST.get());
             add(parts, new GeometryKey(layout, bank, raised ? Part.JOINED_BALLAST : Part.BALLAST, BlockPos.ZERO, 0), cell);
             BallastSurface.addRailEnds(level, pos, state, gravel, parts);
-            if (kind.bankedCurve() && first < parts.size()) {
-                var footing = new CurveBallastGround(level, pos, cell, route, raised);
-                for (int i = first; i < parts.size(); i++) parts.set(i, footing.conform(parts.get(i)));
+            if (first < parts.size()) {
+                var footing = new BallastGround(level, pos, cell, kind, shape, bank, raised);
+                if (footing.needed()) {
+                    for (int i = first; i < parts.size(); i++) parts.set(i, footing.conform(parts.get(i)));
+                }
             }
         }
         RailEndModel.addEnds(level, pos, state, steel, parts);
@@ -183,6 +186,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
 
     @Override
     public Material.Baked particleMaterial(BlockAndTintGetter level, BlockPos pos, BlockState state) {
+        if (CargoStation.Track.rotating(state)) return steel;
         return state.getBlock() instanceof TrackBlock track && !track.kind.hasBallast() ? wood : gravel;
     }
 

@@ -337,7 +337,7 @@ final class RailMesh {
 
     /** The covered foundation is rendered with the rail so both shoulders follow the same path. */
     static void roadbed(TrackGeometry.Kind kind, TrackGeometry.Shape shape, boolean raised, int banking, QuadSink sink) {
-        var bed = BallastProfile.bed(raised);
+        var bed = BallastProfile.mesh(raised);
         for (int route = 0; route < shape.routes().size(); route++) {
             TrackGeometry.Path path = shape.routes().get(route);
             double start = bedStart(kind, shape, route);

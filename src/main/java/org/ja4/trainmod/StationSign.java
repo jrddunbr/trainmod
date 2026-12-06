@@ -64,7 +64,7 @@ final class StationSign extends StandingSignBlock {
     @Override
     protected BlockState updateShape(BlockState state, LevelReader level, ScheduledTickAccess ticks, BlockPos pos,
                                      Direction side, BlockPos neighborPos, BlockState neighbor, RandomSource random) {
-        if (side == Direction.DOWN) state = state.setValue(StationFurniture.LOW, StationFurniture.isPlatform(neighbor));
+        if (side == Direction.DOWN) state = state.setValue(StationFurniture.LOW, StationFurniture.isPlatformSlab(neighbor));
         return super.updateShape(state, level, ticks, pos, side, neighborPos, neighbor, random);
     }
 

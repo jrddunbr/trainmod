@@ -552,12 +552,15 @@ final class RailwayAdditionsGameTest {
         var level = test.getLevel();
         BlockPos craneRail = isolatedTrack(test, 303).south(9);
         var forced = new HashSet<ChunkPos>();
+        var trainChunks = new ArrayList<ChunkPos>();
         for (int z = -64; z <= 16; z += 16) {
             var chunk = ChunkPos.containing(craneRail.south(z));
+            trainChunks.add(chunk);
             if (level.setChunkForced(chunk.x(), chunk.z(), true)) forced.add(chunk);
         }
         for (int z = -64; z <= 8; z++) RailwayGameTests.straight(level, craneRail.south(z), 0);
-        test.runAfterDelay(4, () -> {
+        test.startSequence().thenWaitUntil(() -> test.assertTrue(trainChunks.stream().allMatch(chunk -> level.areEntitiesLoaded(chunk.pack())),
+            "The train's forced chunks have loaded their entities")).thenExecute(() -> {
             var player = test.makeMockServerPlayerInLevel();
             var cars = new ArrayList<TrainVehicle>();
             try {
@@ -986,7 +989,7 @@ final class RailwayAdditionsGameTest {
         setTower(level, high, Trainmod.CATENARY_SINGLE.get(), Direction.EAST);
         var slopeAnchor = Catenary.attachments(level, low, level.getBlockState(low)).getFirst();
         var slopeWire = Catenary.spansFrom(level, slopeAnchor, 1).getFirst().wire();
-        test.assertTrue(slopeWire.getLast().y - slopeWire.getFirst().y > 0.99
+        test.assertTrue(Math.abs(slopeWire.getLast().y - slopeWire.getFirst().y - 8.0 / 9.0) < 1e-6
             && Catenary.continuous(level, new RailNetwork.Position(incline, incline.path().length / 2, 1)),
             "A wire follows the grade between towers at different elevations and powers the train");
         BlockPos gradeMount = grade.south(5).above(4);
@@ -1804,7 +1807,7 @@ final class RailwayAdditionsGameTest {
         });
         test.runAtTickTime(54, () -> {
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 6 && level.getBlockState(branch).isAir(),
-                "The villager walks to the edge of the six-block radius and puts the whole tree in the gondola before the teleport timeout");
+                "The worker walks to the edge of the six-block radius and puts the whole tree in the gondola before the teleport timeout");
             test.assertTrue(level.getBlockState(distant).is(Blocks.OAK_LOG), "Logs outside the six-block radius stay intact");
             workers.getFirst().kill(level);
         });
@@ -1914,12 +1917,12 @@ final class RailwayAdditionsGameTest {
             }
         });
         test.runAtTickTime(59, () -> {
-            test.assertTrue(swam[0], "The villager enters and swims across the water to reach the trunk");
+            test.assertTrue(swam[0], "The worker enters and swims across the water to reach the trunk");
             test.assertTrue(level.getBlockState(crown).isAir()
                 && !level.getEntitiesOfClass(ItemEntity.class,
                     new AABB(crown).setMinY(root.getY() - 1).inflate(2),
                     item -> item.getItem().is(Items.SPRUCE_LOG)).isEmpty(),
-                "The villager reaches fifty blocks overhead from dry ground before any teleport can occur");
+                "The worker reaches fifty blocks overhead from dry ground before any teleport can occur");
             car.discard();
             level.getServer().getPlayerList().remove(player);
             test.succeed();
@@ -1975,13 +1978,13 @@ final class RailwayAdditionsGameTest {
         test.runAtTickTime(115, () -> {
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 64 && gondola.cargo.countItem(Items.STICK) == 1
                 && gondola.cargo.countItem(Items.OAK_SAPLING) == 1 && gondola.cargo.countItem(Items.APPLE) == 1,
-                "The villager picks up fallen logs and leaf drops after space opens in the gondola");
+                "The worker picks up fallen logs and leaf drops after space opens in the gondola");
             test.assertTrue(gondola.cargo.countItem(Items.DIRT) == 0
                 && !level.getEntitiesOfClass(ItemEntity.class, area, item -> item.getItem().is(Items.DIRT)).isEmpty(),
                 "Other ground items stay where they were dropped");
             test.assertTrue(List.of(Items.APPLE, Items.STICK, Items.OAK_SAPLING).stream()
                 .anyMatch(item -> reports.contains(Component.translatable("message.trainmod.treecutter_collecting",
-                    new ItemStack(item).getHoverName()))), "A villager en route to a drop reports the item it is collecting");
+                    new ItemStack(item).getHoverName()))), "A worker en route to a drop reports the item it is collecting");
             car.discard();
             gondola.discard();
             level.getServer().getPlayerList().remove(player);
@@ -2240,7 +2243,7 @@ final class RailwayAdditionsGameTest {
                 worker.setOnGround(true);
             }).thenExecuteAfter(3, () -> {
                 test.assertTrue(level.getBlockState(trunk).isAir() && level.getBlockState(trunk.above(7)).isAir(),
-                    "The villager can cut down through the trunk while standing above it");
+                    "The worker can cut down through the trunk while standing above it");
                 test.assertTrue(level.getBlockState(cutLeaf).isAir() && level.getBlockState(edgeLeaf).is(Blocks.OAK_LEAVES)
                     && level.getBlockState(standingLog).is(Blocks.OAK_LOG),
                     "Pruning clears leaves by the felled trunk and keeps edge leaves two blocks from a standing log");
@@ -2691,7 +2694,7 @@ final class RailwayAdditionsGameTest {
         level.setBlockAndUpdate(pos, tower.defaultBlockState().setValue(CatenaryTower.FACING, facing));
     }
 
-    private static void couple(ServerPlayer player, TrainVehicle first, int firstEnd, TrainVehicle second, int secondEnd) {
+    static void couple(ServerPlayer player, TrainVehicle first, int firstEnd, TrainVehicle second, int secondEnd) {
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Trainmod.COUPLER.get()));
         player.setPos(first.position().add(1, 0, 0));
         int end = firstEnd > 0 ? 0 : 1;

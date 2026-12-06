@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>CTC Dispatch</title>
+  <link rel="stylesheet" href="/ctc.css">
+  <script src="/ctc.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="signal-mark" aria-hidden="true"></span><h1>CTC Dispatch</h1></div>
+    <div class="session"><span id="connection" class="connection" role="status">Connecting</span><span class="user">Admin</span></div>
+  </header>
+  <nav class="tower-bar" aria-label="CTC towers">
+    <span class="tower-label">Towers</span>
+    <div id="towers" class="tabs" role="tablist" aria-label="Select tower"></div>
+  </nav>
+
+  <main id="panel" role="tabpanel" aria-label="Tower dispatch panel">
+    <div class="tower-heading">
+      <div><h2 id="tower-name">Dispatch panel</h2><p id="tower-location"></p></div>
+      <div id="tower-actions" class="tower-actions" hidden>
+        <div id="mode" class="mode" role="group" aria-label="Dispatch mode">
+          <button type="button" data-action="mode" data-position="automatic" aria-pressed="false">Automatic</button>
+          <button type="button" data-action="mode" data-position="manual" aria-pressed="false">Manual</button>
+        </div>
+        <button id="all-stop" class="all-stop" type="button" data-action="all_stop">All Stop</button>
+        <button id="resume-tower" class="route-button" type="button" data-action="resume" hidden>Resume</button>
+        <a id="interlocks-link" class="route-button" href="#active-interlocks">Interlocks</a>
+      </div>
+    </div>
+
+    <section class="board" aria-label="Track diagram">
+      <div class="board-header">
+        <h3><span class="indicator" aria-hidden="true"></span>Track diagram</h3>
+        <span id="survey" class="survey"></span>
+        <button id="add-interlock" class="route-button" type="button" hidden>Add Interlock</button>
+        <div class="zoom" role="group" aria-label="Diagram zoom">
+          <button type="button" data-zoom="-1" aria-label="Zoom out">−</button>
+          <button type="button" data-zoom="0">Fit</button>
+          <button type="button" data-zoom="1" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <div id="interlock-route" class="interlock-route" hidden>
+        <p id="interlock-instruction" role="status"></p>
+        <select id="interlock-train" aria-label="Starting train" hidden></select>
+        <select id="interlock-destination" aria-label="Named destination" hidden></select>
+        <button id="create-interlock" class="route-button" type="button" hidden>Create Interlock</button>
+        <button id="waive-interlock" class="all-stop" type="button" hidden>Waive Occupancy and Create</button>
+        <button id="cancel-interlock" class="route-button" type="button">Cancel</button>
+      </div>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div class="board-body">
+        <div id="plot" class="plot">
+          <canvas id="diagram" aria-label="Live track, signals, turnouts, and train occupancy"></canvas>
+          <div id="empty" class="empty"><strong id="empty-title">Connecting to Minecraft</strong><p id="empty-note"></p></div>
+          <div id="tooltip" class="tooltip" aria-hidden="true" hidden></div>
+        </div>
+        <aside class="inspector" aria-labelledby="detail-heading">
+          <h3 id="detail-heading">Details</h3>
+          <div id="details" class="details"><p>Hover over a track section, signal, or turnout.</p></div>
+        </aside>
+      </div>
+      <footer class="legend" aria-label="Track status legend">
+        <span><i class="sample clear"></i>Unoccupied</span>
+        <span><i class="sample occupied"></i>Occupied</span>
+        <span><i class="sample protected"></i>Blue protection</span>
+        <span><i class="sample out"></i>Out of service</span>
+        <span><i class="sample outside"></i>Outside tower</span>
+        <span><i class="sample unknown"></i>Last known / unknown</span>
+      </footer>
+    </section>
+
+    <section id="active-interlocks" class="rack active-interlocks" aria-labelledby="active-interlocks-title" hidden>
+      <div class="desk-heading">
+        <h3 id="active-interlocks-title">Active interlocks</h3>
+        <div class="tower-actions">
+          <button id="cancel-all-interlocks" class="route-button" type="button" data-action="cancel_all_interlocks" data-position="manual">Cancel all interlocks</button>
+        </div>
+      </div>
+      <p id="interlock-notice" class="notice" role="status" hidden></p>
+      <div id="interlock-list"></div>
+    </section>
+
+    <section id="reservations" class="rack active-interlocks" aria-labelledby="reservations-title" hidden>
+      <div class="desk-heading">
+        <h3 id="reservations-title">Automatic reservations</h3>
+        <div class="tower-actions">
+          <button id="cancel-all-reservations" class="route-button" type="button" data-action="cancel_all_interlocks" data-position="automatic">Cancel all reservations</button>
+          <button id="resume-routing" class="route-button" type="button" data-action="resume_routing" hidden>Resume routing</button>
+        </div>
+      </div>
+      <p id="reservation-notice" class="notice" role="status" hidden></p>
+      <div id="reservation-list"></div>
+    </section>
+
+    <section id="controls" class="controls" aria-label="Dispatcher levers" hidden>
+      <div class="desk-heading">
+        <h2>Dispatcher levers</h2><p id="mode-hint"></p>
+      </div>
+      <div class="desk">
+        <section class="rack" aria-labelledby="signal-title"><h3 id="signal-title">Signal levers</h3><div id="signals" class="instruments"></div></section>
+        <section class="rack" aria-labelledby="switch-title"><h3 id="switch-title">Switch levers</h3><div id="switches" class="switch-groups"></div></section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

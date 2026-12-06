@@ -89,6 +89,11 @@ final class VehicleItem extends Item {
             identity = RailcarNumbering.assign(level, railroad == null ? ServerConfig.railroad() : railroad);
         }
         vehicle.setRailcarIdentity(identity);
+        var storedFluid = stack.get(Trainmod.TANK_CAR_FLUID.get());
+        if (vehicle.tank != null && storedFluid != null && !storedFluid.isEmpty()) {
+            vehicle.tank.set(0, net.neoforged.neoforge.transfer.fluid.FluidResource.of(storedFluid),
+                Math.min(storedFluid.getAmount(), CargoStation.CAR_TANK_CAPACITY));
+        }
         vehicle.moveToRail(position);
         vehicle.setOldPosAndRot();
         if (!level.addFreshEntity(vehicle)) {

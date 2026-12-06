@@ -214,7 +214,7 @@ final class TrolleyOperation {
         var cursor = travel > 0 ? front : rear;
         if (reverseAt != null && atGoal(level, cursor, List.of(reverseAt))) {
             if (trolley.trafficSpeed() == 0 && rear != null) {
-                TrafficControl.get(level).cancelCabApproach(level, trolley);
+                TrafficControl.get(level).changeServiceEnds(level, trolley);
                 travel = -travel;
                 reverseAt = null;
                 changedEnds = true;
@@ -237,11 +237,14 @@ final class TrolleyOperation {
             if (!canChangeDirection && cursor == null) return unavailable(level, trolley, "Waiting for the opposite Motor Coach cab");
             var routeGoals = reverseAt == null ? goals : List.of(reverseAt);
             double reversalLength = rear != null && reverseAt == null && !changedEnds ? trainLength : 0;
-            var occupied = TrafficControl.get(level).occupiedRoutes(level, trolley);
-            var result = findRoute(level, front, rear, routeGoals, canChangeDirection, reversalLength, trolley.kind.length, occupied);
+            var dispatch = TrafficControl.get(level);
+            var occupied = dispatch.occupiedRoutes(level, trolley);
+            var plan = dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, occupied);
+            var result = plan.search();
             if (result.path() == null && !occupied.isEmpty()) {
                 // A train with no clear alternative can still approach its next signal and wait for traffic.
-                result = findRoute(level, front, rear, routeGoals, canChangeDirection, reversalLength, trolley.kind.length, List.of());
+                plan = dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, List.of());
+                result = plan.search();
             }
             // If work or a failure closes our lined route, keep it for braking up to the obstruction.
             if (result.path() == null && remaining == null) {
@@ -255,9 +258,14 @@ final class TrolleyOperation {
                     path = null;
                     return Movement.STOP;
                 }
+                if (dispatch.serviceRouteExists(level, front, rear, travel, canChangeDirection, routeGoals, reversalLength, trolley.kind.length)) {
+                    status = "Waiting for dispatch to line a route to " + station.name();
+                    return Movement.STOP;
+                }
                 return unavailable(level, trolley, (rear == null ? "No forward route to " : "No route to ") + station.name());
             }
             if (result.path() != null) {
+                travel = plan.direction();
                 path = result.path();
                 remaining = path;
                 searchingChunks.clear();
@@ -269,7 +277,6 @@ final class TrolleyOperation {
                 var chunks = path.chunks();
                 chunks.addAll(returnChunks);
                 updateTickets(level, trolley, chunks);
-                TrafficControl.get(level).reserveAhead(level, trolley, authority(level, trolley, path));
             }
         }
         if (remaining.length() < STOP_TOLERANCE) {
@@ -277,7 +284,9 @@ final class TrolleyOperation {
             return Movement.STOP;
         }
         status = reverseAt == null ? "Heading to " + station.name() : "Pulling clear of the turnout to reverse for " + station.name();
-        var movement = movementAuthority(level, trolley, authority(level, trolley, remaining), remaining.length());
+        var authority = authority(level, trolley, remaining);
+        TrafficControl.get(level).prepareServiceRoute(level, trolley, authority, changedEnds);
+        var movement = movementAuthority(level, trolley, authority, remaining.length());
         if (!arrivalChimed && reverseAt == null && level.isLoaded(station.sign()) && remaining.length() <= ARRIVAL_CHIME_DISTANCE
             && movement.distance >= remaining.length() - STOP_TOLERANCE) {
             return new Movement(movement.direction, movement.distance, movement.speedLimit, station);
@@ -288,42 +297,6 @@ final class TrolleyOperation {
     private RailRouting.Path authority(ServerLevel level, TrainVehicle trolley, RailRouting.Path leg) {
         // The stopping point is at the cab center. The route also needs room for the nose beyond it.
         return reverseAt == null ? leg : RailRouting.continueLined(level, leg, trolley.kind.length / 2 + 0.15);
-    }
-
-    private RailRouting.Search findRoute(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
-                                         List<RailRouting.Goal> goals, boolean eitherCab, double trainLength, double cabLength,
-                                         List<RailOccupancy.Range> occupied) {
-        var direct = findLeg(level, front, rear, goals, eitherCab, 0, cabLength, occupied);
-        if (direct.path() != null || trainLength == 0) return direct;
-        var reversal = findLeg(level, front, rear, goals, eitherCab, trainLength, cabLength, occupied);
-        return reversal.path() != null ? reversal : combineUnloaded(direct, reversal);
-    }
-
-    private RailRouting.Search findLeg(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
-                                       List<RailRouting.Goal> goals, boolean eitherCab, double trainLength, double cabLength,
-                                       List<RailOccupancy.Range> occupied) {
-        if (!eitherCab) return search(level, travel > 0 ? front : rear, goals, trainLength, cabLength, occupied);
-        var forward = search(level, front, goals, trainLength, cabLength, occupied);
-        if (rear == null) {
-            travel = 1;
-            return forward;
-        }
-        var reverse = search(level, rear, goals, trainLength, cabLength, occupied);
-        travel = reverse.length() + 1e-5 < forward.length() ? -1 : 1;
-        if (forward.path() == null && reverse.path() == null) return combineUnloaded(forward, reverse);
-        return travel > 0 ? forward : reverse;
-    }
-
-    private static RailRouting.Search search(ServerLevel level, RailNetwork.Position start, List<RailRouting.Goal> goals,
-                                             double trainLength, double cabLength, List<RailOccupancy.Range> occupied) {
-        return trainLength > 0 ? RailRouting.findWithReversal(level, start, goals, trainLength, cabLength, occupied)
-            : RailRouting.findForService(level, start, goals, occupied);
-    }
-
-    private static RailRouting.Search combineUnloaded(RailRouting.Search first, RailRouting.Search second) {
-        var unloaded = new LinkedHashSet<>(first.unloaded());
-        unloaded.addAll(second.unloaded());
-        return new RailRouting.Search(null, unloaded);
     }
 
     private void resetReversal() {
@@ -415,7 +388,8 @@ final class TrolleyOperation {
             for (var encounter : traffic.encounters(level, span)) {
                 var signal = encounter.device();
                 double boundary = distance + Math.abs(encounter.distance() - span.from());
-                if (!traffic.authorize(level, trolley, signal, remaining, work)) {
+                if (boundary < nose - 1e-5) continue;
+                if (!traffic.signalAllows(trolley, signal, level)) {
                     status = traffic.signalHold(level, trolley, signal);
                     return new Movement(travel, Math.max(0, Math.min(stopDistance, boundary - nose - 0.15)), speedLimit);
                 }
@@ -425,14 +399,11 @@ final class TrolleyOperation {
                     speedLimit = 0.10;
                 }
             }
-            if (distance < 4) {
-                String obstruction = traffic.alignLocal(level, trolley,
-                    new RailRouting.Span(fresh, span.from(), span.to(), span.direction()), changedEnds);
-                if (!obstruction.isEmpty()) {
-                    status = obstruction;
-                    stopDistance = Math.min(stopDistance, distance - nose - 0.15);
-                    break;
-                }
+            if (distance < 4 && !traffic.canFollow(level, trolley,
+                new RailRouting.Span(fresh, span.from(), span.to(), span.direction()))) {
+                status = "Waiting for the dispatcher to line the route";
+                stopDistance = Math.min(stopDistance, distance - nose - 0.15);
+                break;
             }
             distance += span.length();
         }

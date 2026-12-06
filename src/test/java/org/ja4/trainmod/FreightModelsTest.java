@@ -26,7 +26,7 @@ final class FreightModelsTest {
             boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
-                case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A -> VehicleModels.Legend.SIDE_NUMBER;
+                case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A, TANK_CAR -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
                 case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR, TROLLEY, BRIDGE_CAR -> VehicleModels.Legend.IDENTITY;
             };

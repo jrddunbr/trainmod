@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.item.ItemStack;
@@ -71,43 +72,117 @@ final class TrackWork {
             return new Issue("buffer_reached");
         }
         double remaining = nose + travel;
-        RailNetwork.Rail rail;
-        boolean end;
+        var heading = facing;
+        var hazardTrack = new LinkedHashSet<BlockPos>();
+        var tail = RailNetwork.advance(level, position, -bore.kind.length / 2);
+        if (tail != null && tail.rail().levelStraight() && tail.tangent().dot(heading) > 0.999) {
+            int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
+            var cell = tail.trackCell();
+            if (cell != null && sliceHazard(level, cell, dx, dz)) hazardTrack.add(cell);
+            RailNetwork.crossesNewCell(level, tail, bore.kind.length / 2, passed -> {
+                if (sliceHazard(level, passed, dx, dz)) hazardTrack.add(passed);
+                return false;
+            });
+        }
         while (true) {
-            rail = position.rail();
-            end = position.forward() > 0;
+            var rail = position.rail();
+            boolean end = position.forward() > 0;
             double distance = end ? rail.path().length - position.distance() : position.distance();
             Vec3 exit = rail.path().tangent(end ? rail.path().length : 0).scale(position.forward());
             double lookAhead = position.distance() + position.forward() * Math.min(remaining, distance);
             if (rail.blocks(position.distance(), lookAhead)) return new Issue("buffer_reached");
-            if (distance > remaining) return null;
+            if (rail.levelStraight() && exit.dot(heading) > 0.999) {
+                collectHazards(level, position, lookAhead, hazardTrack);
+            } else if (!rail.levelStraight()) {
+                var issue = CurvedTrackPlans.lineExisting(level, driver, bore, rail, trailing);
+                if (issue != null) return issue;
+            }
+            if (distance > remaining) return lineTrack(level, driver, bore, heading, hazardTrack, trailing);
             remaining -= distance;
             RailNetwork.Position connected = RailNetwork.next(level, rail, end);
             if (connected == null) {
-                if (!rail.open(end) || !rail.levelStraight() || exit.dot(facing) < 0.999
-                    || Math.abs(rail.end(end).y - start.y) > 0.001) return new Issue("bore_heading");
-                break;
+                if (!rail.open(end)) return new Issue("bore_heading");
+                var plan = CurvedTrackPlans.connected(level, rail, end);
+                if (plan != null) {
+                    var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                    return issue != null ? issue : CurvedTrackPlans.build(level, driver, bore, plan, trailing);
+                }
+                // A finished curve or grade can feed the next cut at its level exit.
+                if (exit.dot(heading) < 0.999 || Math.abs(rail.end(end).y - start.y) > 0.001) {
+                    var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                    if (issue != null) return issue;
+                    hazardTrack.clear();
+                }
+                heading = exit;
+                if (Math.abs(heading.y) > 1e-5 || Math.abs(heading.x) > 1e-5 && Math.abs(heading.z) > 1e-5
+                    && Math.abs(Math.abs(heading.x) - Math.abs(heading.z)) > 1e-5) return new Issue("bore_heading");
+                return cutAhead(level, driver, bore, rail, end, heading, remaining, nose, hazardTrack, trailing);
             }
-            if (connected.tangent().dot(facing) < 0.999) return null;
+            if (connected.tangent().dot(heading) < 0.999 || Math.abs(connected.point().y - start.y) > 0.001) {
+                var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                if (issue != null) return issue;
+                heading = connected.tangent();
+                hazardTrack.clear();
+            }
             position = connected;
         }
-        BlockPos next = BlockPos.containing(rail.end(end).add(facing.scale(0.15)));
+    }
+
+    private static void collectHazards(ServerLevel level, RailNetwork.Position position, double to, Set<BlockPos> centers) {
+        int dx = (int) Math.round(position.tangent().x), dz = (int) Math.round(position.tangent().z);
+        var first = position.trackCell();
+        if (first != null && sliceHazard(level, first, dx, dz)) centers.add(first);
+        position.rail().crosses(position.distance(), to, cell -> {
+            if (sliceHazard(level, cell, dx, dz)) centers.add(cell);
+            return false;
+        });
+    }
+
+    private static boolean sliceHazard(ServerLevel level, BlockPos center, int dx, int dz) {
+        return slice(center, dx, dz).stream().anyMatch(base -> {
+            for (int y = 0; y < BORE_CUT_HEIGHT; y++) {
+                if (BoreLining.hazard(level, base.above(y))) return true;
+            }
+            return false;
+        });
+    }
+
+    private static Issue cutAhead(ServerLevel level, ServerPlayer driver, TrainVehicle bore, RailNetwork.Rail approach,
+                                  boolean end, Vec3 heading, double remaining, double nose, Set<BlockPos> hazardTrack,
+                                  List<TrainVehicle> trailing) {
+        Vec3 port = approach.end(end);
+        BlockPos next = BlockPos.containing(port.add(heading.scale(0.15)));
         if (!level.isLoaded(next)) return at("bore_unloaded", next);
         if (TrackBlock.broken(level.getBlockState(next)) || level.getBlockState(next).is(Trainmod.BUFFER_STOP.get())) {
             return new Issue("buffer_reached");
         }
         if (RailNetwork.isRail(level.getBlockState(next))) return at("bore_misaligned", next);
-        double spacing = diagonal ? Math.sqrt(2) : 1;
+        int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
+        double spacing = dx != 0 && dz != 0 ? Math.sqrt(2) : 1;
         int faces = 1 + (int) Math.floor(remaining / spacing);
-        // Feed the rail at the middle of the machine, behind the cutting head.
-        boolean lay = TrackGeometry.origin(next).subtract(start).dot(facing) <= travel + 0.32;
-        Issue issue = excavate(level, driver, bore, next, facing, faces, lay, trailing);
-        if (issue == null) bore.markBoreCut();
-        return issue;
+        // Feed the rail under the machine. On curves and grades, establish the join before the bore reaches the port.
+        double feedOffset = approach.levelStraight() ? TrackGeometry.origin(next).subtract(port).dot(heading) : 0;
+        boolean lay = feedOffset + nose - remaining <= 0.32;
+        var centers = new LinkedHashSet<>(hazardTrack);
+        for (int face = 0; face < faces; face++) {
+            BlockPos center = next.offset(face * dx, 0, face * dz);
+            if (face > 0 && RailNetwork.isRail(level.getBlockState(center))) break;
+            centers.add(center);
+        }
+        Set<BlockPos> existing = new HashSet<>(hazardTrack);
+        existing.addAll(approach.cells());
+        return excavate(level, driver, bore, next, heading, centers, existing, lay, trailing);
+    }
+
+    private static Issue lineTrack(ServerLevel level, ServerPlayer driver, TrainVehicle bore, Vec3 heading,
+                                   Set<BlockPos> hazardTrack, List<TrainVehicle> trailing) {
+        if (hazardTrack.isEmpty()) return null;
+        return excavate(level, driver, bore, hazardTrack.iterator().next(), heading, hazardTrack, hazardTrack, false, trailing);
     }
 
     private static Issue excavate(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos next,
-                                  Vec3 heading, int faces, boolean lay, List<TrainVehicle> trailing) {
+                                  Vec3 heading, Set<BlockPos> centers, Set<BlockPos> existingRails,
+                                  boolean lay, List<TrainVehicle> trailing) {
         int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
         int rotation = RailwayBlocks.Ballast.heading((float) Math.toDegrees(Math.atan2(-heading.x, heading.z)));
         BlockState existingRoadbed = level.getBlockState(next.below());
@@ -116,9 +191,9 @@ final class TrackWork {
         var trackKind = bridge ? TrackGeometry.Kind.BRIDGE_STRAIGHT : TrackGeometry.Kind.UNBALLASTED_STRAIGHT;
         List<SimpleContainer> gondolas = trailing.stream().map(car -> car.cargo).toList();
         var inventory = new WorkCargo();
-        boolean usesSupplies = !driver.getAbilities().instabuild;
+        boolean usesSupplies = !driver.hasInfiniteMaterials();
+        var supplyCargo = bore.boreSupplyCargo(level, gondolas);
         if (lay && usesSupplies) {
-            var supplyCargo = bore.boreSupplyCargo(level, gondolas);
             int rails = bridge ? BRIDGE_RAILS_PER_BLOCK : RAILS_PER_BLOCK;
             if (!inventory.supply(bore.supplies, TrainVehicle.RAIL_SUPPLY, supplyCargo, Trainmod.RAIL.get(), rails)) {
                 return new Issue("bore_need_rail", rails);
@@ -132,80 +207,99 @@ final class TrackWork {
         }
         Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
         if (needsStone) changes.put(next.below(), Blocks.COBBLESTONE.defaultBlockState());
-        for (int face = 0; face < faces; face++) {
-            BlockPos center = next.offset(face * dx, 0, face * dz);
-            if (face > 0 && RailNetwork.isRail(level.getBlockState(center))) break;
-            for (BlockPos base : slice(center, dx, dz)) {
-                for (int height = 0; height < BORE_CUT_HEIGHT; height++) {
-                    BlockPos cell = base.above(height);
-                    changes.put(cell, Blocks.AIR.defaultBlockState());
+        Set<BlockPos> cut = new LinkedHashSet<>();
+        Set<BlockPos> protectedFloors = new HashSet<>();
+        for (BlockPos rail : existingRails) protectedFloors.add(rail.below());
+        protectedFloors.add(next.below());
+        Map<BlockPos, Integer> wet = new LinkedHashMap<>();
+        Set<BlockPos> continuation = new HashSet<>();
+        Set<BlockPos> railFloors = new HashSet<>();
+        for (BlockPos center : centers) {
+            List<BlockPos> face = slice(center, dx, dz);
+            var clearance = new ArrayList<BlockPos>(face.size() * BORE_CUT_HEIGHT);
+            for (BlockPos base : face) {
+                for (int height = 0; height < BORE_CUT_HEIGHT; height++) clearance.add(base.above(height));
+            }
+            for (BlockPos cell : clearance) {
+                if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
+                if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
+                cut.add(cell);
+                boolean retain = existingRails.contains(cell) || protectedFloors.contains(cell);
+                changes.put(cell, retain ? level.getBlockState(cell) : Blocks.AIR.defaultBlockState());
+            }
+            for (int offset = -2; offset <= 2; offset++) {
+                var ahead = center.offset(offset * dx, 0, offset * dz);
+                for (BlockPos base : slice(ahead, dx, dz)) {
+                    for (int height = 0; height < BORE_CUT_HEIGHT; height++) continuation.add(base.above(height));
                 }
             }
+            if (clearance.stream().noneMatch(cell -> BoreLining.wet(level, cell))) continue;
+            railFloors.add(center.below());
+            int row = dx == 0 ? center.getZ() : center.getX();
+            for (BlockPos cell : clearance) wet.putIfAbsent(cell, row);
         }
-        Set<BlockPos> cut = Set.copyOf(changes.keySet());
-        for (BlockPos cell : cut) {
-            if (level.isInWorldBounds(cell) && level.isLoaded(cell)) clearVegetation(level, cell, changes);
+        if (lay) changes.put(next, Trainmod.TRACK.get(trackKind).get().segment(rotation, true, 0));
+        var lining = BoreLining.seal(level, cut, wet, continuation, railFloors, changes);
+        if (usesSupplies) {
+            var issue = BoreLining.supply(bore, supplyCargo, inventory, lining);
+            if (issue != null) return issue;
+        }
+        List<SimpleContainer> cargo = new ArrayList<>(gondolas);
+        cargo.add(bore.cargo);
+        cargo.add(bore.overflow);
+        return finishExcavation(level, driver, bore, next, cut, changes, inventory, cargo, protectedFloors);
+    }
+
+    static Issue finishExcavation(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos next,
+                                  Set<BlockPos> cut, Map<BlockPos, BlockState> changes, WorkCargo inventory,
+                                  List<SimpleContainer> cargo, Set<BlockPos> protectedFloors) {
+        for (BlockPos cell : List.copyOf(changes.keySet())) {
+            if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
+            if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
+            clearVegetation(level, cell, changes);
         }
         var logs = new LinkedHashSet<BlockPos>();
         var cutLogs = changes.keySet().stream().filter(pos -> ConnectedLogs.isLog(level, pos)).toList();
         BlockPos foundation = next.below();
-        if (!ConnectedLogs.follow(level, cutLogs, pos -> !pos.equals(foundation), logs)) return at("bore_too_many_logs", next);
+        if (!ConnectedLogs.follow(level, cutLogs, pos -> !protectedFloors.contains(pos), logs)) {
+            return at("bore_too_many_logs", next);
+        }
         logs.forEach(pos -> changes.putIfAbsent(pos, Blocks.AIR.defaultBlockState()));
-        if (lay) changes.put(next, Trainmod.TRACK.get(trackKind).get().segment(rotation, true, 0));
-        sealBoreLava(level, cut, foundation, changes);
-        List<SimpleContainer> cargo = new ArrayList<>(gondolas);
-        cargo.add(bore.cargo);
-        cargo.add(bore.overflow);
         ItemStack pickaxe = new ItemStack(Items.IRON_PICKAXE);
         ItemStack axe = new ItemStack(Items.IRON_AXE);
+        changes.entrySet().removeIf(entry -> level.getBlockState(entry.getKey()) == entry.getValue());
+        if (changes.isEmpty()) return null;
         for (var entry : changes.entrySet()) {
             BlockPos cell = entry.getKey();
             if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
             if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
-            if (!level.mayInteract(driver, cell)) return at("bore_protected", cell);
+            if (!level.mayInteract(driver, cell) || driver.blockActionRestricted(level, cell, driver.gameMode())) {
+                return at("bore_protected", cell);
+            }
             BlockState old = level.getBlockState(cell);
-            boolean sealsLava = old.is(Blocks.LAVA) && entry.getValue().is(Blocks.COBBLESTONE);
-            if (sealsLava || (cell.getY() >= next.getY() && cut.contains(cell))) {
+            if ((!entry.getValue().isAir() && !cell.equals(foundation)) || cut.contains(cell) && !openFluid(old)) {
                 Issue obstruction = faceObstruction(level, driver, bore, cell);
                 if (obstruction != null) return obstruction;
             }
-            if (old == entry.getValue() || old.isAir() || old.liquid()) {
-                continue;
-            }
+            if (old.isAir() || openFluid(old) && !clearableVegetation(old)) continue;
             if (TrackBlock.broken(old) || old.is(Trainmod.BUFFER_STOP.get())) return new Issue("buffer_reached");
             if (RailNetwork.isRail(old) || logs.contains(cell) && ConnectedLogs.supportsTrack(level, cell)) {
                 return at("bore_track_in_cut", cell);
             }
-            if (old.hasBlockEntity()) return at("bore_block_entity", cell, old.getBlock().getName());
-            if (old.getDestroySpeed(level, cell) < 0) return at("bore_unbreakable", cell, old.getBlock().getName());
-            if (!mayBreak(level, driver, cell, old)) {
-                return at("bore_protected", cell);
+            if (old.hasBlockEntity() || old.getBlock() instanceof CargoStation) {
+                return at("bore_block_entity", cell, old.getBlock().getName());
             }
+            if (old.getDestroySpeed(level, cell) < 0) return at("bore_unbreakable", cell, old.getBlock().getName());
+            if (!mayBreak(level, driver, cell, old)) return at("bore_protected", cell);
             if (clearableVegetation(old)) continue;
             for (ItemStack drop : Block.getDrops(old, level, cell, null, driver, logs.contains(cell) ? axe : pickaxe)) {
                 if (!inventory.collect(cargo, drop)) return at("bore_full", next, drop.getHoverName());
             }
         }
-        if (!apply(level, driver, changes, existingRoadbed)) {
-            return at("bore_place_denied", next);
-        }
+        if (!apply(level, driver, changes, level.getBlockState(foundation))) return at("bore_place_denied", next);
         inventory.commit();
+        bore.markBoreCut();
         return null;
-    }
-
-    private static void sealBoreLava(ServerLevel level, Set<BlockPos> cut, BlockPos foundation,
-                                     Map<BlockPos, BlockState> changes) {
-        // Seal the outside of the cut in the same transaction so exposed lava cannot refill it.
-        for (BlockPos cell : cut) {
-            if (cell.equals(foundation)) continue;
-            for (Direction direction : Direction.values()) {
-                BlockPos boundary = cell.relative(direction);
-                if (!changes.containsKey(boundary) && level.isInWorldBounds(boundary) && level.isLoaded(boundary)
-                    && level.getBlockState(boundary).is(Blocks.LAVA)) {
-                    changes.put(boundary, Blocks.COBBLESTONE.defaultBlockState());
-                }
-            }
-        }
     }
 
     private static Issue faceObstruction(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos cell) {
@@ -231,7 +325,7 @@ final class TrackWork {
     }
 
     static boolean mayBreak(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState state) {
-        return level.mayInteract(actor, pos) && !actor.blockActionRestricted(level, pos, actor.gameMode())
+        return !state.is(Blocks.BEDROCK) && level.mayInteract(actor, pos) && !actor.blockActionRestricted(level, pos, actor.gameMode())
             && !NeoForge.EVENT_BUS.post(new BreakBlockEvent(level, pos, state, actor)).isCanceled();
     }
 
@@ -250,7 +344,7 @@ final class TrackWork {
         BlockPos above = below.above();
         BlockState state = level.getBlockState(above);
         if (portions == 0 || !(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
-            || track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
+            || CargoStation.Track.ballastFree(state) || track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
         var rails = RailNetwork.physicalRailsAt(level, above);
         if (rails.isEmpty()) return 0;
         int used = 0;
@@ -303,7 +397,7 @@ final class TrackWork {
 
     private static boolean replaceRoadbed(ServerLevel level, ServerPlayer driver, BlockPos pos, BlockState ballast,
                                           List<SimpleContainer> cargo) {
-        if (!level.isLoaded(pos) || !level.mayInteract(driver, pos)) return false;
+        if (!canWorkAt(level, driver, pos)) return false;
         BlockState old = level.getBlockState(pos);
         boolean replacesSoil = ballastSoil(old);
         if (workerInWay(level, pos)
@@ -326,7 +420,7 @@ final class TrackWork {
         var vegetationDrops = new ArrayList<ItemStack>();
         for (BlockPos cell : changes.keySet()) {
             BlockState old = level.getBlockState(cell);
-            if (old.isAir()) continue;
+            if (old.isAir() || openFluid(old) && !clearableVegetation(old)) continue;
             if (!mayBreak(level, actor, cell, old)) return false;
             var drops = Block.getDrops(old, level, cell, null, actor, new ItemStack(Items.IRON_PICKAXE));
             if (clearableVegetation(old)) {
@@ -371,10 +465,21 @@ final class TrackWork {
     }
 
     private static boolean ballastOpen(BlockState state) {
-        return state.isAir() || state.getFluidState().isEmpty() && clearableVegetation(state);
+        return state.isAir() || clearableVegetation(state) || openFluid(state) && state.getFluidState().is(FluidTags.WATER);
     }
 
-    private static boolean ballastSoil(BlockState state) {
+    static boolean openFluid(BlockState state) {
+        return !state.getFluidState().isEmpty() && (state.liquid() || state.is(Blocks.BUBBLE_COLUMN)
+            || clearableVegetation(state));
+    }
+
+    static boolean temporaryRoadbed(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        BlockState below = level.getBlockState(pos.below());
+        return state.is(Blocks.COBBLESTONE) && (ballastOpen(below) || openFluid(below) || below.is(Trainmod.BALLAST.get()));
+    }
+
+    static boolean ballastSoil(BlockState state) {
         if (state.hasBlockEntity()) return false;
         return state.is(BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM)
             || state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL)
@@ -385,7 +490,20 @@ final class TrackWork {
     private static int ballastRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, int rotation,
                                       int crestWidth, int limit, List<SimpleContainer> cargo) {
         var material = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, rotation);
-        int placed = replaceRoadbed(level, actor, center, material, cargo) ? 1 : 0;
+        int placed = 0;
+        var centerState = level.getBlockState(center);
+        if (ballastOpen(centerState) || temporaryRoadbed(level, center) || centerState.is(Trainmod.BALLAST.get())) {
+            // A bore may have left a cobblestone pad over a gap. Fill beneath it before adding a crest.
+            int depth = ballastFooting(level, center);
+            if (depth < 0 && !centerState.is(Trainmod.BALLAST.get())) return 0;
+            for (int layer = depth - 1; layer >= 1 && placed < limit; layer--) {
+                var pos = center.below(layer);
+                if (level.getBlockState(pos).is(Trainmod.BALLAST.get())) continue;
+                if (!replaceRoadbed(level, actor, pos, material, cargo)) return placed;
+                placed++;
+            }
+        }
+        if (placed < limit && replaceRoadbed(level, actor, center, material, cargo)) placed++;
         if (placed == limit || !level.getBlockState(center).is(Trainmod.BALLAST.get()) || !level.mayInteract(actor, center)) {
             return placed;
         }
@@ -416,6 +534,18 @@ final class TrackWork {
             if (placeShoulder(level, actor, shoulder, material, cargo)) placed++;
         }
         return placed;
+    }
+
+    private static int ballastFooting(ServerLevel level, BlockPos center) {
+        for (int depth = 1; depth <= BALLAST_DEPTH + 1; depth++) {
+            var pos = center.below(depth);
+            if (!level.isLoaded(pos) || !level.isInsideBuildHeight(pos)) return -1;
+            var state = level.getBlockState(pos);
+            if (!state.is(Trainmod.BALLAST.get()) && !ballastOpen(state)) {
+                return BridgeBlock.solidTop(level, pos) || BridgeBlock.supportsRail(state) ? depth : -1;
+            }
+        }
+        return -1;
     }
 
     private static int formCrest(ServerLevel level, ServerPlayer actor, BlockPos center, BlockState material, int dx, int dz,
@@ -482,7 +612,8 @@ final class TrackWork {
     }
 
     private static boolean canWorkAt(ServerLevel level, ServerPlayer actor, BlockPos pos) {
-        return level.isInsideBuildHeight(pos) && level.isLoaded(pos) && level.mayInteract(actor, pos);
+        return level.isInsideBuildHeight(pos) && level.isLoaded(pos) && level.mayInteract(actor, pos)
+            && !CargoStation.Track.overRotaryPit(level, pos.above());
     }
 
     private static boolean ballastCanReach(ServerLevel level, ServerPlayer actor, BlockPos pos) {
@@ -517,8 +648,13 @@ final class TrackWork {
         int quiet = Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
         for (var entry : changes.entrySet()) {
             BlockPos pos = entry.getKey();
-            if (level.getBlockState(pos) == entry.getValue()) {
+            var old = level.getBlockState(pos);
+            if (old == entry.getValue()) {
                 continue;
+            }
+            if (old.is(Blocks.BEDROCK)) {
+                rollback(snapshots, quiet);
+                return false;
             }
             BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, pos, quiet);
             if (!level.setBlock(pos, entry.getValue(), quiet)) {
@@ -544,7 +680,7 @@ final class TrackWork {
     static boolean removeTrack(ServerLevel level, Map<BlockPos, BlockState> segments) {
         // Remove every segment before notifying neighbors, so callbacks can only claim the kit once.
         for (var entry : segments.entrySet()) {
-            if (level.getBlockState(entry.getKey()) != entry.getValue()) return false;
+            if (entry.getValue().is(Blocks.BEDROCK) || level.getBlockState(entry.getKey()) != entry.getValue()) return false;
         }
         List<BlockSnapshot> snapshots = new ArrayList<>();
         int quiet = Block.UPDATE_SKIP_ALL_SIDEEFFECTS;

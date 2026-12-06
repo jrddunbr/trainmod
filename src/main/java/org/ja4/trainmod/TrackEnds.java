@@ -10,6 +10,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 final class TrackEnds {
     private static final double PROBE = 0.04;
@@ -19,7 +20,10 @@ final class TrackEnds {
     static final int START = 1;
     static final int END = 2;
 
-    enum Connection { OPEN, RAIL, BARE, BRIDGE }
+    enum Connection { OPEN, RAIL, BARE, BRIDGE, BALLAST_FREE }
+
+    record Joint(Connection connection, BlockPos cell, BlockPos root, TrackGeometry.@Nullable Kind kind,
+                 TrackGeometry.Path path, boolean end) {}
 
     record Port(Vec3 center, Vec3 outward) {
         BlockPos landing() { return BlockPos.containing(center.add(outward.scale(PROBE)).add(0, 0.1, 0)); }
@@ -82,6 +86,11 @@ final class TrackEnds {
     }
 
     static Connection connection(BlockGetter level, BlockPos root, Port port) {
+        var joint = joint(level, root, port);
+        return joint == null ? Connection.OPEN : joint.connection();
+    }
+
+    static @Nullable Joint joint(BlockGetter level, BlockPos root, Port port) {
         BlockPos landing = port.landing();
         for (int dy = 0; dy >= -1; dy--) {
             BlockPos next = landing.offset(0, dy, 0);
@@ -93,31 +102,33 @@ final class TrackEnds {
                 BlockPos other = next.subtract(shape.cells().get(index));
                 if (other.equals(root)) continue;
                 for (var path : shape.routes()) {
-                    if (joins(path, Vec3.atBottomCenterOf(other), port)) {
-                        if (track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT && !TrackBlock.broken(state)) {
-                            return Connection.BRIDGE;
-                        }
-                        return TrackBlock.ballasted(state) ? Connection.RAIL : Connection.BARE;
-                    }
+                    int end = matchingEnd(path, Vec3.atBottomCenterOf(other), port);
+                    if (end < 0) continue;
+                    var connection = track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT && !TrackBlock.broken(state) ? Connection.BRIDGE
+                        : CargoStation.Track.ballastFree(state) ? Connection.BALLAST_FREE
+                        : TrackBlock.ballasted(state) ? Connection.RAIL : Connection.BARE;
+                    return new Joint(connection, next, other, track.kind, path, end == 1);
                 }
             } else if (BaseRailBlock.isRail(state)) {
                 var railShape = state.getOptionalValue(BlockStateProperties.RAIL_SHAPE)
                     .or(() -> state.getOptionalValue(BlockStateProperties.RAIL_SHAPE_STRAIGHT));
-                if (railShape.isPresent() && joins(RailNetwork.vanilla(railShape.get()), Vec3.atBottomCenterOf(next), port)) {
-                    return Connection.RAIL;
+                if (railShape.isPresent()) {
+                    var path = RailNetwork.vanilla(railShape.get());
+                    int end = matchingEnd(path, Vec3.atBottomCenterOf(next), port);
+                    if (end >= 0) return new Joint(Connection.RAIL, next, next, null, path, end == 1);
                 }
             }
         }
-        return Connection.OPEN;
+        return null;
     }
 
-    private static boolean joins(TrackGeometry.Path path, Vec3 origin, Port port) {
+    private static int matchingEnd(TrackGeometry.Path path, Vec3 origin, Port port) {
         for (boolean end : new boolean[]{false, true}) {
             Vec3 inward = horizontal(path.tangent(end ? path.length : 0)).scale(end ? -1 : 1);
             if (origin.add(path.endpoint(end)).distanceToSqr(port.center) < MATCH_DISTANCE_SQR
-                && inward.dot(port.outward) > 0.35) return true;
+                && inward.dot(port.outward) > 0.35) return end ? 1 : 0;
         }
-        return false;
+        return -1;
     }
 
     private static Vec3 horizontal(Vec3 vector) { return vector.multiply(1, 0, 1).normalize(); }

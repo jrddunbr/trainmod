@@ -62,10 +62,16 @@ final class RailwayGameTests {
 
     private static final List<Case> TESTS = List.of(
         new Case("connections", RailwayGameTests::connections),
+        // The headless server can advance hundreds of game ticks while the HTTP client makes real socket round trips.
+        new Case("ctc_web_dispatch", CtcWebServerGameTest::dispatch, 12000),
+        new Case("ctc_unloaded_interlock", CtcWebServerGameTest::unloadedInterlock, 12000),
+        new Case("ctc_unloaded_dispatch", CtcWebServerGameTest::unloadedDispatch, 2000),
         new Case("curve_banking", RailwayGameTests::curveBanking),
         new Case("buffer_stop", RailwayGameTests::bufferStop),
         new Case("wheel_end_of_track", RailwayGameTests::wheelEndOfTrack),
         new Case("track_items", RailwayGameTests::trackItems),
+        new Case("bore_curved_track_ghost", RailwayGameTests::boreCurvedTrackGhost),
+        new Case("bore_lining_existing_curve", RailwayGameTests::boreLiningExistingCurve),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
         new Case("ballast_bag", RailwayGameTests::ballastBag),
@@ -76,12 +82,24 @@ final class RailwayGameTests {
         new Case("scissor_stands", RailwayGameTests::scissorStands),
         new Case("long_scissor_stands", test -> scissorStands(test, TrackGeometry.Kind.SCISSORS_LONG)),
         new Case("visible_freight_and_doors", RailwayGameTests::visibleFreightAndDoors),
+        new Case("cargo_station_items", CargoStationGameTest::items),
+        new Case("cargo_station_loading_dock", CargoStationGameTest::loadingDock),
+        new Case("helix_blueprints", HelixBlueprintGameTest::buildsBothDirections),
+        new Case("cargo_station_replace_track", CargoStationGameTest::replaceLongStraight),
+        new Case("cargo_station_fluids", CargoStationGameTest::fluids),
+        new Case("tank_car_inventory", CargoStationGameTest::tankInventory),
+        new Case("cargo_station_rotary", CargoStationGameTest::rotary),
+        new Case("cargo_station_rotary_approaches", CargoStationGameTest::rotaryApproaches),
+        new Case("cargo_station_rolling_loader", CargoStationGameTest::overheadWhileRolling),
         new Case("festive_decorations_and_freight", RailwayGameTests::festiveDecorationsAndFreight),
         new Case("bulk_and_crated_freight", RailwayGameTests::bulkAndCratedFreight),
         new Case("placement_previews", RailwayGameTests::placementPreviews),
         new Case("freight_riders_and_brakes", RailwayGameTests::freightRidersAndBrakes),
+        new Case("railway_crew_hostile_protection", RailwayCrewGameTest::hostileProtection),
         new Case("bore_drives_and_lays_rail", RailwayGameTests::boreDrivesAndLaysRail),
         new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
+        new Case("submerged_bore", TerrainWorkGameTest::submergedBore),
+        new Case("ballast_and_deep_bridge_footings", TerrainWorkGameTest::footings),
         new Case("bore_work_train", RailwayAdditionsGameTest::boreWorkTrain),
         new Case("treecutters_crew", RailwayAdditionsGameTest::treecuttersCrew),
         new Case("treecutters_swimming_and_overhead", RailwayAdditionsGameTest::treecuttersSwimmingAndOverhead),
@@ -152,6 +170,8 @@ final class RailwayGameTests {
         new Case("ctc_towers", TrafficGameTest::towers),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
         new Case("ctc_cab_destination", TrafficGameTest::cabDestination, 160),
+        new Case("ctc_bore_cab_destination", TrafficGameTest::boreCabDestination, 1400),
+        new Case("ctc_manual_interlocked_coach", TrafficGameTest::manualInterlockedCoach),
         new Case("ctc_interlocking", TrafficGameTest::interlocking),
         new Case("ctc_signal_masts", TrafficGameTest::signalMasts),
         new Case("ctc_crossover_signals", TrafficGameTest::crossoverSignals),
@@ -476,6 +496,101 @@ final class RailwayGameTests {
         test.succeed();
     }
 
+    private static void boreCurvedTrackGhost(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos root = test.absolutePos(new BlockPos(6, 65, 6));
+        var kind = TrackGeometry.Kind.CURVE_MEDIUM;
+        var curve = Trainmod.TRACK_ITEMS.get(kind).get();
+        for (var ground : BlockPos.betweenClosed(root.offset(-4, -1, -10), root.offset(9, -1, 15))) {
+            level.setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
+        }
+        for (int row = 1; row <= 9; row++) straight(level, root.north(row), 0);
+        for (var solid : BlockPos.betweenClosed(root.offset(-2, 0, 0), root.offset(5, 3, 9))) {
+            level.setBlock(solid, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        var driver = test.makeMockServerPlayerInLevel();
+        var bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, root.north(3));
+        var regulator = vehicle(level, TrainVehicle.Kind.BALLAST_CAR, root.north(6));
+        try {
+            GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+            driver.setYRot(0);
+            driver.setPos(TrackGeometry.origin(root.north()).add(0, 1, -1));
+            driver.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(curve));
+            var click = useAt(driver, root.north(), 0.75, TrackGeometry.RAIL_HEIGHT, 0.86);
+            test.assertTrue(!curve.useOn(click).consumesAction(), "An ordinary placement still requires clearing the curve");
+            driver.setShiftKeyDown(true);
+            test.assertTrue(curve.useOn(click).consumesAction(), "Sneak-use saves through solid blocks");
+            var approach = RailNetwork.railAt(level, root.north());
+            var plan = CurvedTrackPlans.connected(level, approach, true);
+            test.assertTrue(plan != null && plan.root().equals(root) && level.getBlockState(root).is(Blocks.STONE)
+                && driver.getMainHandItem().getCount() == 1, "A ghost connects at the approach without placing blocks or spending the kit");
+            test.assertTrue(curve.useOn(click).consumesAction() && !CurvedTrackPlans.reserved(level, root),
+                "The same ghost can be removed without changing the terrain");
+            test.assertTrue(curve.useOn(click).consumesAction(), "The approach can be planned again");
+            driver.setShiftKeyDown(false);
+            var issue = TrackWork.extendIfNeeded(level, driver, bore, at(level, root.north(2)), 0.1, List.of());
+            test.assertTrue(issue != null && issue.key().equals("bore_need_rail") && CurvedTrackPlans.reserved(level, root),
+                "The unsupplied bore leaves the ghost and terrain intact");
+            bore.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 64));
+            bore.supplies.setItem(TrainVehicle.TIE_SUPPLY, new ItemStack(Trainmod.TIE_BUNDLE.get(), 64));
+            bore.supplies.setItem(TrainVehicle.STONE_SUPPLY, new ItemStack(Items.COBBLESTONE, 64));
+            regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 64));
+            regulator.cycleBallastMode();
+            regulator.cycleBallastMode();
+            regulator.toggleBallastWork(driver);
+            regulator.moveToRail(RailNetwork.advance(level, bore.cursor(), -(bore.kind.length + regulator.kind.length) / 2.0));
+            RailwayAdditionsGameTest.couple(driver, bore, -1, regulator, 1);
+            test.assertTrue(bore.coupledId(1) == regulator.getId(), "The regulator protects the bare rail as the work train advances");
+            driver.setPos(bore.position().add(0, 1, 0));
+            test.assertTrue(driver.startRiding(bore), "The driver boards the bore for the planned curve");
+            for (int tick = 0; tick < 160 && bore.getX() < root.getX() + 4.15; tick++) {
+                bore.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.WORK));
+                bore.tick();
+            }
+            var rail = RailNetwork.railAt(level, root);
+            test.assertTrue(rail != null && RailNetwork.next(level, approach, true) != null
+                && !CurvedTrackPlans.reserved(level, root), "The bore built the connected curve and cleared its ghost");
+            test.assertTrue(bore.getX() >= root.getX() + 4.15 && bore.cargo.countItem(Items.COBBLESTONE) > 50
+                && TrackBlock.ballasted(level.getBlockState(root)),
+                "The bore follows the curve onto its exit, and the regulator finishes bare ties. Position " + bore.position()
+                    + ", messages " + overlayMessages(driver));
+        } finally {
+            driver.stopRiding();
+            bore.discard();
+            regulator.discard();
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    private static void boreLiningExistingCurve(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos root = test.absolutePos(new BlockPos(5, 65, 5));
+        var kind = TrackGeometry.Kind.CURVE_SMALL;
+        piece(level, root, kind, 0, true);
+        straight(level, root.north(), 0);
+        straight(level, root.north(2), 0);
+        for (int height = 1; height <= 4; height++) {
+            level.setBlock(root.above(height), Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        var driver = test.makeMockServerPlayerInLevel();
+        var bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, root.north(2));
+        try {
+            GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+            driver.setPos(bore.position());
+            var issue = TrackWork.extendIfNeeded(level, driver, bore, bore.cursor(), 0.1, List.of());
+            test.assertTrue(issue == null && level.getBlockState(root.above()).isAir()
+                && (level.getBlockState(root.above(4)).is(Blocks.GLASS) || level.getBlockState(root.above(4)).is(Blocks.STONE_BRICKS)),
+                "The bore encloses a submerged curve that was laid before its arrival: " + issue);
+            test.assertTrue(RailNetwork.railAt(level, root) != null && TrackBlock.ballasted(level.getBlockState(root)),
+                "Lining a submerged curve preserves the complete track and its ballast");
+        } finally {
+            bore.discard();
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
     private static net.minecraft.world.item.context.UseOnContext useAt(ServerPlayer player, BlockPos block,
                                                                         double x, double y, double z) {
         var point = new Vec3(block.getX() + x, block.getY() + y, block.getZ() + z);
@@ -574,7 +689,7 @@ final class RailwayGameTests {
             for (int run : new int[]{6, 8}) {
                 var kind = run == 6 ? TrackGeometry.Kind.GRADE_6 : TrackGeometry.Kind.GRADE_8;
                 BlockPos root = test.absolutePos(new BlockPos(0, 105 + run, 0));
-                for (int i = 0; i <= run; i++) {
+                for (int i = 0; i < run; i++) {
                     level.setBlockAndUpdate(root.south(i).below(), Blocks.STONE.defaultBlockState());
                 }
                 player.setPos(TrackGeometry.origin(root.north()).add(0, 1, 0));
@@ -585,8 +700,17 @@ final class RailwayGameTests {
                 var rail = RailNetwork.railAt(level, root);
                 test.assertTrue(rail != null && rail.end(true).y - rail.end(false).y == 1
                     && rail.end(true).z - rail.end(false).z == run + 1, "Each grade places on level support and rises away");
-                test.assertTrue(level.getBlockState(root.south(run)).isAir(),
-                    "The top of a grade does not insert a solid cube under the running surface");
+                test.assertTrue(level.getBlockState(root.south(run)).isAir() && level.getBlockState(root.south(run).below()).isAir(),
+                    "The top of a grade can overhang with no support beneath its final track block");
+                if (run == 8) {
+                    BlockPos next = root.south(run + 1).above();
+                    piece(level, next, kind, 0, true);
+                    var nextRail = RailNetwork.railAt(level, next);
+                    test.assertTrue(nextRail != null && rail.end(true).equals(nextRail.end(false))
+                        && rail.path().tangent(rail.path().length).equals(nextRail.path().tangent(0))
+                        && rail.path().tangent(rail.path().length).y > 0,
+                        "Two consecutive ramps meet on a continuous incline rather than a shelf");
+                }
                 var car = vehicle(level, TrainVehicle.Kind.FLATCAR, root.south(run / 2));
                 double initial = car.getZ();
                 for (int i = 0; i < 12; i++) car.tick();
@@ -1901,6 +2025,7 @@ final class RailwayGameTests {
         level.setBlock(litter, Blocks.LEAF_LITTER.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         level.setBlock(slice.below(), Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true),
             Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        level.setBlockAndUpdate(slice.below(2), Blocks.STONE.defaultBlockState());
         level.setBlock(lavaAhead, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
         level.setBlock(lavaWall, Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 3), Block.UPDATE_CLIENTS);
         level.setBlock(lavaRoof, Blocks.LAVA.defaultBlockState(), Block.UPDATE_CLIENTS);
@@ -1937,7 +2062,8 @@ final class RailwayGameTests {
         BlockPos protectedCell = slice.above(3);
         level.setBlock(protectedCell, Blocks.BEDROCK.defaultBlockState(), Block.UPDATE_CLIENTS);
         test.assertTrue("bore_unbreakable".equals(TrackWork.extendIfNeeded(level, driver, bore, origin, 0, List.of(freight)).key())
-            && level.getBlockState(slice).is(Blocks.STONE), "An unbreakable block prevents the entire cut");
+            && level.getBlockState(slice).is(Blocks.STONE) && level.getBlockState(protectedCell).is(Blocks.BEDROCK),
+            "Bedrock prevents the entire cut and stays in place");
         level.setBlock(protectedCell, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
         test.assertTrue(TrackWork.extendIfNeeded(level, driver, bore, origin, 0, List.of(freight)) == null,
             "The supplied bore excavates a slice");
@@ -1946,7 +2072,7 @@ final class RailwayGameTests {
             && level.getBlockState(slice.below()).is(Blocks.COBBLESTONE), "Cobblestone replaces leaves beneath the bare ties");
         test.assertTrue(level.getBlockState(litter).isAir() && freight.cargo.countItem(Items.LEAF_LITTER) == 0,
             "The bore clears leaf litter with no room in cargo for plant drops");
-        test.assertTrue(level.getBlockState(lavaAhead).is(Blocks.COBBLESTONE)
+        test.assertTrue(BoreLining.bulkhead(level.getBlockState(lavaAhead))
             && level.getBlockState(lavaWall).is(Blocks.COBBLESTONE)
             && level.getBlockState(lavaRoof).is(Blocks.COBBLESTONE)
             && level.getBlockState(waterWall).is(Blocks.WATER),
