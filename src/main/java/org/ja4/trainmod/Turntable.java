@@ -1,0 +1,435 @@
+package org.ja4.trainmod;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import org.jspecify.annotations.Nullable;
+
+@EventBusSubscriber(modid = Trainmod.ID)
+final class Turntable extends BaseEntityBlock {
+    static final int TICKS_PER_TURN = 24;
+    private static final int DIAMETER = 7;
+    private static final int HALF = DIAMETER / 2;
+    private static final int CENTER = HALF * (DIAMETER + 1);
+    private static final int CLEARANCE = 3;
+    private static final double MAX_STOCK_RADIUS = 3.45;
+    static final double BRIDGE_RADIUS = 3.27;
+    static final double DECK_HALF_WIDTH = 0.58;
+    static final int PORTS = 8;
+    static final IntegerProperty PART = IntegerProperty.create("part", 0, DIAMETER * DIAMETER - 1);
+    private static final VoxelShape FLOOR = Block.box(0, 0, 0, 16, 3, 16);
+    private static final VoxelShape[] DECK_SHAPES = new VoxelShape[PORTS * 2 * DIAMETER * DIAMETER];
+    private static final List<BlockPos> FOOTPRINT = footprint();
+
+    Turntable(Properties properties) {
+        super(properties);
+        registerDefaultState(defaultBlockState().setValue(PART, CENTER));
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) { builder.add(PART); }
+
+    @Override
+    protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
+
+    @Override
+    public @Nullable BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return state.getValue(PART) == CENTER ? new Machine(pos, state) : null;
+    }
+
+    @Override
+    public <T extends BlockEntity> @Nullable BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        if (state.getValue(PART) != CENTER || level.isClientSide()) return null;
+        return createTickerHelper(type, Trainmod.TURNTABLE_ENTITY.get(), (world, pos, block, table) -> table.tick((ServerLevel) world));
+    }
+
+    @Override
+    protected VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        var machine = world.getBlockEntity(controller(pos, state)) instanceof Machine found ? found : null;
+        if (machine == null) return FLOOR;
+        int detent = Math.floorMod(Math.round(machine.angle(0) / 22.5f), PORTS * 2);
+        int part = state.getValue(PART);
+        int key = detent * DIAMETER * DIAMETER + part;
+        var shape = DECK_SHAPES[key];
+        if (shape == null) {
+            Vec3 heading = Vec3.directionFromRotation(0, detent * 22.5f);
+            var offset = offset(part);
+            var deck = FLOOR;
+            for (int x = 0; x < 8; x++) {
+                for (int z = 0; z < 8; z++) {
+                    double across = (offset.getX() + (x + 0.5) / 8 - 0.5) * heading.z
+                        - (offset.getZ() + (z + 0.5) / 8 - 0.5) * heading.x;
+                    double along = (offset.getX() + (x + 0.5) / 8 - 0.5) * heading.x
+                        + (offset.getZ() + (z + 0.5) / 8 - 0.5) * heading.z;
+                    if (Math.abs(across) <= DECK_HALF_WIDTH && Math.abs(along) <= BRIDGE_RADIUS) {
+                        deck = Shapes.or(deck, Block.box(2 * x, 13, 2 * z, 2 * x + 2, 18.2, 2 * z + 2));
+                    }
+                }
+            }
+            DECK_SHAPES[key] = shape = deck.optimize();
+        }
+        return shape;
+    }
+
+    @Override
+    protected VoxelShape getCollisionShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        return getShape(state, world, pos, context);
+    }
+
+    private static BlockPos offset(int part) {
+        return new BlockPos(part % DIAMETER - HALF, 0, part / DIAMETER - HALF);
+    }
+
+    private static List<BlockPos> footprint() {
+        var result = new ArrayList<BlockPos>();
+        for (int part = 0; part < DIAMETER * DIAMETER; part++) {
+            var pos = offset(part);
+            if (pos.getX() * pos.getX() + pos.getZ() * pos.getZ() <= 12) result.add(pos);
+        }
+        return List.copyOf(result);
+    }
+
+    private static BlockPos controller(BlockPos floor, BlockState state) { return floor.subtract(offset(state.getValue(PART))); }
+
+    private static int part(BlockPos offset) { return (offset.getZ() + HALF) * DIAMETER + offset.getX() + HALF; }
+
+    static boolean occupiesTrackCell(Level level, BlockPos pos) {
+        return level.getBlockState(pos.below()).getBlock() instanceof Turntable;
+    }
+
+    static @Nullable Machine atTrack(Level level, BlockPos pos) { return atFloor(level, pos.below()); }
+
+    static @Nullable Machine atFloor(Level level, BlockPos floor) {
+        var state = level.getBlockState(floor);
+        if (!(state.getBlock() instanceof Turntable)) return null;
+        var root = controller(floor, state);
+        return level.isLoaded(root) && level.getBlockEntity(root) instanceof Machine table ? table : null;
+    }
+
+    static boolean holds(TrainVehicle car) {
+        BlockPos rail = car.railRoot();
+        return rail != null && car.level().isLoaded(rail) && atTrack(car.level(), rail) instanceof Machine table && table.turning();
+    }
+
+    @SubscribeEvent
+    static void guardBreak(BreakBlockEvent event) {
+        if (event.getLevel() instanceof ServerLevel level && event.getState().getBlock() instanceof Turntable
+            && atFloor(level, event.getPos()) instanceof Machine table && (table.turning() || !table.stock(level).isEmpty())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @Override
+    protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
+        remove(level, controller(pos, state));
+    }
+
+    private void remove(ServerLevel level, BlockPos root) {
+        Map<BlockPos, BlockState> remaining = new LinkedHashMap<>();
+        for (var offset : FOOTPRINT) {
+            var pos = root.offset(offset);
+            var state = defaultBlockState().setValue(PART, part(offset));
+            if (level.getBlockState(pos) == state) remaining.put(pos, state);
+        }
+        TrackWork.removeTrack(level, remaining);
+    }
+
+    @Override
+    public void playerDestroy(ServerLevel level, ServerPlayer player, BlockPos pos, BlockState state,
+                              @Nullable BlockEntity entity, ItemStack tool) {
+        super.playerDestroy(level, player, pos, state, entity, tool);
+        popResource(level, pos, new ItemStack(asItem()));
+    }
+
+    static final class Kit extends BlockItem {
+        private final Turntable table;
+
+        Kit(Turntable table, Properties properties) {
+            super(table, properties);
+            this.table = table;
+        }
+
+        @Override
+        public InteractionResult useOn(UseOnContext context) {
+            if (context.getLevel().isClientSide()) return InteractionResult.SUCCESS;
+            if (!(context.getPlayer() instanceof ServerPlayer player)) return InteractionResult.FAIL;
+            var floor = context.getClickedPos();
+            if (context.getClickedFace() != Direction.UP || !table.place(player.level(), player, floor)) {
+                player.sendOverlayMessage(Component.translatable("message.trainmod.turntable_space"));
+                return InteractionResult.FAIL;
+            }
+            context.getItemInHand().consume(1, player);
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    boolean place(ServerLevel level, ServerPlayer player, BlockPos root) {
+        Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
+        for (var offset : FOOTPRINT) {
+            var floor = root.offset(offset);
+            if (!level.isLoaded(floor) || !level.isInWorldBounds(floor.above(CLEARANCE))
+                || !level.mayInteract(player, floor) || player.blockActionRestricted(level, floor, player.gameMode())) return false;
+            var old = level.getBlockState(floor);
+            if (!open(old) && (!diggable(old) || !TrackWork.mayBreak(level, player, floor, old))) return false;
+            for (int height = 1; height <= CLEARANCE; height++) {
+                if (!open(level.getBlockState(floor.above(height)))) return false;
+            }
+            changes.put(floor, defaultBlockState().setValue(PART, part(offset)));
+        }
+        if (!level.getEntitiesOfClass(TrainVehicle.class, new AABB(root).inflate(4, 0, 4).expandTowards(0, 3, 0)).isEmpty()) {
+            return false;
+        }
+        if (!TrackWork.apply(level, player, changes, level.getBlockState(root))) return false;
+        if (level.getBlockEntity(root) instanceof Machine machine) {
+            machine.bearing = Math.floorMod(Math.round(player.getYRot() / 45), PORTS);
+            machine.sync(level);
+        }
+        return true;
+    }
+
+    private static boolean open(BlockState state) {
+        return state.getFluidState().isEmpty() && !state.hasBlockEntity() && state.canBeReplaced();
+    }
+
+    private static boolean diggable(BlockState state) {
+        return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.BASE_STONE_OVERWORLD)
+            || state.is(BlockTags.BASE_STONE_NETHER) || state.is(Blocks.GRAVEL) || state.is(Blocks.COBBLESTONE);
+    }
+
+    static Vec3 heading(int bearing) {
+        Vec3 yaw = Vec3.directionFromRotation(0, bearing * 45);
+        return new Vec3(Math.round(yaw.x), 0, Math.round(yaw.z)).normalize();
+    }
+
+    static double radius(int bearing) { return (bearing & 1) == 0 ? 3.5 : 2.5 * Math.sqrt(2); }
+
+    static final class Machine extends BlockEntity {
+        private int bearing;
+        private int direction;
+        private int age;
+        private long clientSample;
+        private long nextBlockedNotice;
+
+        Machine(BlockPos pos, BlockState state) { super(Trainmod.TURNTABLE_ENTITY.get(), pos, state); }
+
+        BlockPos railRoot() { return worldPosition.above(); }
+
+        Vec3 center() { return TrackGeometry.origin(railRoot()); }
+
+        boolean turning() { return direction != 0; }
+
+        private float angle(float partial, int stage) {
+            float progress = Math.clamp((stage + partial) / TICKS_PER_TURN, 0, 1);
+            return 45 * (bearing + direction * progress * progress * (3 - 2 * progress));
+        }
+
+        float angle(float partial) {
+            int stage = age;
+            if (turning() && level != null && level.isClientSide()) stage += (int) (level.getGameTime() - clientSample);
+            return angle(partial, stage);
+        }
+
+        RailNetwork.Port port(int at) {
+            Vec3 axis = heading(at);
+            Vec3 point = center().add(axis.scale(radius(at)));
+            return new RailNetwork.Port(point, axis, BlockPos.containing(point.add(axis.scale(0.15))));
+        }
+
+        private boolean connected(Level world, int at) {
+            var port = port(at);
+            if (!world.isLoaded(port.landing()) || occupiesTrackCell(world, port.landing())) return false;
+            for (var rail : RailNetwork.physicalRailsAt(world, port.landing())) {
+                for (boolean end : new boolean[]{false, true}) {
+                    Vec3 inward = rail.path().tangent(end ? rail.path().length : 0).scale(end ? -1 : 1);
+                    if (rail.end(end).distanceToSqr(port.point()) < 1e-6 && inward.dot(port.outward()) > 0.999) return true;
+                }
+            }
+            return false;
+        }
+
+        int connections(Level world) {
+            int connected = 0;
+            for (int port = 0; port < PORTS; port++) if (connected(world, port)) connected |= 1 << port;
+            return connected;
+        }
+
+        List<RailNetwork.Port> openPorts(Level world) {
+            var result = new ArrayList<RailNetwork.Port>(PORTS);
+            for (int port = 0; port < PORTS; port++) if (!connected(world, port)) result.add(port(port));
+            return result;
+        }
+
+        RailNetwork.Rail rail(Level world) {
+            int end = Math.floorMod(bearing + direction, PORTS);
+            Vec3 axis = turning() ? Vec3.directionFromRotation(0, angle(0)) : heading(bearing);
+            double extent = turning() ? BRIDGE_RADIUS : radius(bearing);
+            Vec3 edge = axis.scale(extent);
+            var path = new TrackGeometry.Path(List.of(edge.scale(-1), edge));
+            var cells = path.columns().stream().map(span -> railRoot().offset(span.column())).distinct().toList();
+            return new RailNetwork.Rail(railRoot(), path, cells, 0, false,
+                !turning() && connected(world, (end + 4) % PORTS), !turning() && connected(world, end), Set.of());
+        }
+
+        private List<TrainVehicle> stock(ServerLevel world) {
+            Vec3 center = center();
+            return world.getEntitiesOfClass(TrainVehicle.class, AABB.ofSize(center.add(0, 1, 0), 9, 3, 9),
+                car -> intersectsPit(center, car.getBoundingBox()));
+        }
+
+        private static boolean intersectsPit(Vec3 center, AABB box) {
+            double x = Math.max(0, Math.max(box.minX - center.x, center.x - box.maxX));
+            double z = Math.max(0, Math.max(box.minZ - center.z, center.z - box.maxZ));
+            return x * x + z * z < MAX_STOCK_RADIUS * MAX_STOCK_RADIUS;
+        }
+
+        private boolean loaded(ServerLevel world) {
+            return FOOTPRINT.stream().allMatch(offset -> world.areEntitiesLoaded(ChunkPos.containing(worldPosition.offset(offset)).pack()));
+        }
+
+        int push(Vec3 position, Vec3 movement) {
+            Vec3 offset = position.subtract(center());
+            Vec3 axis = heading(bearing);
+            Vec3 lateral = SwitchLayout.lateral(axis);
+            double along = offset.dot(axis), across = offset.dot(lateral), force = movement.dot(lateral);
+            if (offset.y < -1.2 || offset.y > -0.48 || Math.abs(along) < 2.0 || Math.abs(along) > 3.28
+                || Math.abs(across) < 0.58 || Math.abs(across) > 1.02 || Math.abs(force) < 0.04 || across * force >= 0) return 0;
+            return along * force < 0 ? 1 : -1;
+        }
+
+        boolean start(ServerLevel world, ServerPlayer player, int turn) {
+            if (turning() || turn == 0 || !loaded(world) || !world.mayInteract(player, worldPosition)
+                || player.blockActionRestricted(world, worldPosition, player.gameMode())) return false;
+            var stock = stock(world);
+            if (!world.getEntitiesOfClass(AbstractMinecart.class, new AABB(worldPosition).inflate(4, 1, 4),
+                cart -> intersectsPit(center(), cart.getBoundingBox())).isEmpty() || !fits(world, stock)) {
+                if (world.getGameTime() >= nextBlockedNotice) {
+                    player.sendOverlayMessage(Component.translatable("message.trainmod.turntable_stock"));
+                    nextBlockedNotice = world.getGameTime() + 20;
+                }
+                return false;
+            }
+            direction = Integer.signum(turn);
+            age = 0;
+            sync(world);
+            return true;
+        }
+
+        private boolean fits(ServerLevel world, List<TrainVehicle> stock) {
+            for (var car : stock) {
+                if (!railRoot().equals(car.railRoot()) || !car.stationaryForTransfer(world) || !car.consistLoaded(world)
+                    || !stock.containsAll(car.loadedTrain(world))) return false;
+                double distance = Math.abs(car.position().subtract(center()).dot(heading(bearing)));
+                if (Math.hypot(distance + car.kind.length / 2, car.kind.width / 2) > MAX_STOCK_RADIUS) return false;
+            }
+            return true;
+        }
+
+        private void tick(ServerLevel world) {
+            if (turning()) {
+                if (loaded(world)) rotate(world);
+                return;
+            }
+            Vec3 point = center();
+            for (var player : world.getEntitiesOfClass(ServerPlayer.class, AABB.ofSize(point.add(0, -0.75, 0), 7, 1.5, 7))) {
+                if (player.isSpectator() || player.isPassenger() || !player.onGround()) continue;
+                Vec3 motion = player.getKnownMovement();
+                if (motion.horizontalDistanceSqr() < 0.002) {
+                    var input = player.getLastClientInput();
+                    Vec3 facing = Vec3.directionFromRotation(0, player.getYRot());
+                    double forward = Boolean.compare(input.forward(), input.backward());
+                    double lateral = Boolean.compare(input.left(), input.right());
+                    motion = facing.scale(forward).add(SwitchLayout.lateral(facing).scale(lateral)).scale(0.1);
+                }
+                int turn = push(player.position(), motion);
+                if (turn != 0 && start(world, player, turn)) return;
+            }
+        }
+
+        private void rotate(ServerLevel world) {
+            var cars = stock(world).stream().filter(car -> railRoot().equals(car.railRoot())).toList();
+            Vec3 before = Vec3.directionFromRotation(0, angle(0, age));
+            if (++age >= TICKS_PER_TURN) {
+                bearing = Math.floorMod(bearing + direction, PORTS);
+                direction = 0;
+                age = 0;
+            }
+            var next = rail(world);
+            for (var car : cars) {
+                double offset = car.position().subtract(center()).dot(before);
+                int facing = car.facing().dot(before) >= 0 ? 1 : -1;
+                car.moveToRail(new RailNetwork.Position(next, next.path().length / 2 + offset, facing));
+            }
+            if (age % 4 == 0) sync(world);
+            else setChanged();
+        }
+
+        private void sync(ServerLevel world) {
+            setChanged();
+            var state = getBlockState();
+            world.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
+        }
+
+        @Override
+        protected void loadAdditional(ValueInput input) {
+            super.loadAdditional(input);
+            bearing = Math.floorMod(input.getIntOr("Bearing", 0), PORTS);
+            direction = Integer.signum(input.getIntOr("Direction", 0));
+            age = Math.clamp(input.getIntOr("Age", 0), 0, TICKS_PER_TURN - 1);
+            if (level != null && level.isClientSide()) clientSample = level.getGameTime();
+        }
+
+        @Override
+        protected void saveAdditional(ValueOutput output) {
+            super.saveAdditional(output);
+            output.putInt("Bearing", bearing);
+            output.putInt("Direction", direction);
+            output.putInt("Age", age);
+        }
+
+        @Override
+        public CompoundTag getUpdateTag(HolderLookup.Provider registries) { return saveCustomOnly(registries); }
+
+        @Override
+        public ClientboundBlockEntityDataPacket getUpdatePacket() { return ClientboundBlockEntityDataPacket.create(this); }
+    }
+}

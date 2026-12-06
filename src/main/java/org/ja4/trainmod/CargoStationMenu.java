@@ -12,10 +12,13 @@ import net.neoforged.neoforge.transfer.item.ItemResource;
 import org.jspecify.annotations.Nullable;
 
 final class CargoStationMenu extends AbstractContainerMenu {
+    enum Layout { STANDARD, ROTARY, CRATE }
+
     static final int FILTER_ROW = 33;
     static final int BUFFER_ROW = 73;
     private final int machineSlots;
     private final int extraBufferHeight;
+    private final Layout layout;
     private final CargoStation.@Nullable Machine machine;
     private final SimpleContainer filters;
     private final DataSlot mode;
@@ -23,21 +26,32 @@ final class CargoStationMenu extends AbstractContainerMenu {
     private final DataSlot amount;
     private final DataSlot loading;
     private final DataSlot dock;
+    private final DataSlot requiresPower;
 
-    CargoStationMenu(int id, Inventory inventory) { this(id, inventory, false, null); }
+    CargoStationMenu(int id, Inventory inventory) { this(id, inventory, Layout.STANDARD, null); }
 
-    CargoStationMenu(int id, Inventory inventory, boolean rotary) { this(id, inventory, rotary, null); }
+    CargoStationMenu(int id, Inventory inventory, Layout layout) { this(id, inventory, layout, null); }
 
     CargoStationMenu(int id, Inventory inventory, CargoStation.@Nullable Machine machine) {
-        this(id, inventory, machine != null && machine.kind == CargoStation.Kind.ROTARY_UNLOADER, machine);
+        this(id, inventory, machine == null ? Layout.STANDARD : machine.crate() ? Layout.CRATE
+            : machine.kind == CargoStation.Kind.ROTARY_UNLOADER ? Layout.ROTARY : Layout.STANDARD, machine);
     }
 
-    private CargoStationMenu(int id, Inventory inventory, boolean rotary, CargoStation.@Nullable Machine machine) {
-        super(rotary ? Trainmod.ROTARY_UNLOADER_MENU.get() : Trainmod.CARGO_STATION_MENU.get(), id);
+    private CargoStationMenu(int id, Inventory inventory, Layout layout, CargoStation.@Nullable Machine machine) {
+        super(switch (layout) {
+            case STANDARD -> Trainmod.CARGO_STATION_MENU.get();
+            case ROTARY -> Trainmod.ROTARY_UNLOADER_MENU.get();
+            case CRATE -> Trainmod.SIDE_CARGO_MENU.get();
+        }, id);
+        this.layout = layout;
         this.machine = machine;
-        int bufferSlots = rotary ? CargoStation.ROTARY_BUFFER_SLOTS : CargoStation.SLOTS;
+        int bufferSlots = switch (layout) {
+            case STANDARD -> CargoStation.SLOTS;
+            case ROTARY -> CargoStation.ROTARY_BUFFER_SLOTS;
+            case CRATE -> 1;
+        };
         machineSlots = CargoStation.SLOTS + bufferSlots;
-        extraBufferHeight = 18 * (bufferSlots / CargoStation.SLOTS - 1);
+        extraBufferHeight = 18 * ((bufferSlots - 1) / CargoStation.SLOTS);
         filters = machine == null ? new SimpleContainer(CargoStation.SLOTS) : machine.filters;
         var buffer = machine == null ? new SimpleContainer(bufferSlots) : machine.buffer;
         mode = addDataSlot(DataSlot.standalone());
@@ -45,6 +59,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
         amount = addDataSlot(DataSlot.standalone());
         loading = addDataSlot(DataSlot.standalone());
         dock = addDataSlot(DataSlot.standalone());
+        requiresPower = addDataSlot(DataSlot.standalone());
         updateData();
         for (int slot = 0; slot < CargoStation.SLOTS; slot++) {
             addSlot(new Slot(filters, slot, 8 + 18 * slot, FILTER_ROW) {
@@ -56,13 +71,14 @@ final class CargoStationMenu extends AbstractContainerMenu {
             });
         }
         for (int slot = 0; slot < bufferSlots; slot++) {
-            addSlot(new Slot(buffer, slot, 8 + 18 * (slot % CargoStation.SLOTS), BUFFER_ROW + 18 * (slot / CargoStation.SLOTS)) {
+            int x = crate() ? 129 : 8 + 18 * (slot % CargoStation.SLOTS);
+            addSlot(new Slot(buffer, slot, x, BUFFER_ROW + 18 * (slot / CargoStation.SLOTS)) {
                 @Override
                 public boolean isActive() { return !fluid(); }
 
                 @Override
                 public boolean mayPlace(ItemStack stack) {
-                    return isActive() && loading.get() != 0 && (machine == null || machine.permits(ItemResource.of(stack)));
+                    return isActive() && (crate() || loading() && (machine == null || machine.permits(ItemResource.of(stack))));
                 }
             });
         }
@@ -76,6 +92,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
         amount.set(machine.fluid.getAmountAsInt(0));
         loading.set(machine.loading() ? 1 : 0);
         dock.set(machine.kind.dock() ? 1 : 0);
+        requiresPower.set(machine.requiresPower() ? 1 : 0);
     }
 
     @Override
@@ -92,6 +109,10 @@ final class CargoStationMenu extends AbstractContainerMenu {
 
     boolean dock() { return dock.get() != 0; }
 
+    boolean crate() { return layout == Layout.CRATE; }
+
+    boolean requiresPower() { return requiresPower.get() != 0; }
+
     boolean loading() { return loading.get() != 0; }
 
     int extraBufferHeight() { return extraBufferHeight; }
@@ -105,8 +126,10 @@ final class CargoStationMenu extends AbstractContainerMenu {
         if (id == 0) {
             machine.whitelist = !machine.whitelist;
             machine.setChanged();
-        } else if (id == 1 && machine.kind.dock()) {
-            machine.toggleDockMode();
+        } else if (id == 1 && (machine.kind.dock() || machine.kind.fluid || machine.crate())) {
+            machine.toggleDirection();
+        } else if (id == 2 && machine.crate()) {
+            machine.togglePowerMode();
         } else return false;
         broadcastChanges();
         return true;

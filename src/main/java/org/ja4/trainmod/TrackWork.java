@@ -140,6 +140,7 @@ final class TrackWork {
 
     private static boolean sliceHazard(ServerLevel level, BlockPos center, int dx, int dz) {
         return slice(center, dx, dz).stream().anyMatch(base -> {
+            if (BoreLining.roofLava(level, base.above(BORE_CUT_HEIGHT))) return true;
             for (int y = 0; y < BORE_CUT_HEIGHT; y++) {
                 if (BoreLining.hazard(level, base.above(y))) return true;
             }
@@ -156,7 +157,9 @@ final class TrackWork {
         if (TrackBlock.broken(level.getBlockState(next)) || level.getBlockState(next).is(Trainmod.BUFFER_STOP.get())) {
             return new Issue("buffer_reached");
         }
-        if (RailNetwork.isRail(level.getBlockState(next))) return at("bore_misaligned", next);
+        if (RailNetwork.isRail(level.getBlockState(next)) || Turntable.occupiesTrackCell(level, next)) {
+            return at("bore_misaligned", next);
+        }
         int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
         double spacing = dx != 0 && dz != 0 ? Math.sqrt(2) : 1;
         int faces = 1 + (int) Math.floor(remaining / spacing);
@@ -343,31 +346,68 @@ final class TrackWork {
                        List<SimpleContainer> cargo) {
         BlockPos above = below.above();
         BlockState state = level.getBlockState(above);
-        if (portions == 0 || !(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
+        mode = mode.forLevel(level);
+        boolean nether = mode == TrainVehicle.BallastMode.NETHER;
+        if (portions == 0 && !nether || !(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
             || CargoStation.Track.ballastFree(state) || track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
         var rails = RailNetwork.physicalRailsAt(level, above);
         if (rails.isEmpty()) return 0;
         int used = 0;
-        if (TrackBlock.unballasted(state)) {
-            if (!level.mayInteract(driver, above)) return 0;
+        if (portions > 0 && (TrackBlock.unballasted(state) || nether && !TrackBlock.netherBallasted(state))) {
+            if (!canWorkAt(level, driver, above)) return 0;
             BlockState finished = track.kind == TrackGeometry.Kind.UNBALLASTED_STRAIGHT
                 ? Trainmod.TRACK.get(TrackGeometry.Kind.STRAIGHT).get().segment(
                     state.getValue(TrackBlock.ROTATION), state.getValue(TrackBlock.HAND) == ChestType.LEFT, 0)
-                : state.setValue(TrackBlock.CONDITION, TrackBlock.Condition.BALLASTED);
+                : state;
+            finished = finished.setValue(TrackBlock.CONDITION, nether ? TrackBlock.Condition.NETHER_BALLASTED : TrackBlock.Condition.BALLASTED);
             if (!apply(level, driver, Map.of(above, finished), level.getBlockState(below))) return 0;
             used++;
+        }
+        var shape = track.shape(state);
+        BlockPos cell = above.subtract(rails.getFirst().root());
+        if (nether) {
+            if (netherRoadbed(level, driver, below, ballastHeadings(shape, cell), cargo) && used == 0) {
+                playBallastSound(level, driver, below);
+            }
+            return used;
         }
         int blocks = (portions - used) / BALLAST_PORTIONS;
         if (mode == TrainVehicle.BallastMode.TRACK_ONLY || blocks == 0) return used;
         int crestWidth = mode == TrainVehicle.BallastMode.WIDE ? 1 : 0;
-        var shape = track.shape(state);
-        BlockPos cell = above.subtract(rails.getFirst().root());
         int placed = 0;
         for (int heading : ballastHeadings(shape, cell)) {
             placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo);
             if (placed == blocks) break;
         }
         return used + BALLAST_PORTIONS * placed;
+    }
+
+    private static boolean netherRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, Set<Integer> headings,
+                                         List<SimpleContainer> cargo) {
+        var core = level.getBlockState(center);
+        boolean anchored = TrackBlock.supported(level, center) || TrackBlock.supported(level, center.above())
+            && !temporaryRoadbed(level, center) && !core.is(Trainmod.BALLAST.get());
+        if (!anchored) return false;
+        var row = new LinkedHashSet<BlockPos>();
+        row.add(center);
+        for (int rotation : headings) {
+            Vec3 heading = Vec3.directionFromRotation(0, rotation * 22.5f);
+            int dx = (int) Math.round(-heading.z), dz = (int) Math.round(heading.x);
+            for (int side : new int[]{-1, 1}) row.add(slopeCell(center, dx, dz, side, dx != 0 && dz != 0));
+        }
+        boolean changed = false;
+        for (BlockPos pos : row) {
+            if (!canWorkAt(level, actor, pos) || workerInWay(level, pos)) continue;
+            var old = level.getBlockState(pos);
+            if (old.is(Blocks.NETHERRACK) || bridgeFoundation(old)
+                || !pos.equals(center) && !ballastOpen(level.getBlockState(pos.above()))) continue;
+            boolean soil = ballastSoil(old) || old.is(Trainmod.BALLAST.get());
+            if (!soil && !ballastOpen(old)) continue;
+            var stock = new WorkCargo();
+            if (!stock.supply(cargo, Items.NETHERRACK, 1)) break;
+            if (layBallast(level, actor, pos, Blocks.NETHERRACK.defaultBlockState(), cargo, soil, stock)) changed = true;
+        }
+        return changed;
     }
 
     private static Set<Integer> ballastHeadings(TrackGeometry.Shape shape, BlockPos cell) {
@@ -386,13 +426,16 @@ final class TrackWork {
     }
 
     static void playBallastSound(ServerLevel level, ServerPlayer actor, BlockPos pos) {
-        var sound = Trainmod.BALLAST.get().defaultBlockState().getSoundType(level, pos, actor);
+        var state = level.getBlockState(pos);
+        var soundState = state.is(Blocks.NETHERRACK) || TrackBlock.netherBallasted(state)
+            ? Blocks.NETHERRACK.defaultBlockState() : Trainmod.BALLAST.get().defaultBlockState();
+        var sound = soundState.getSoundType(level, pos, actor);
         level.playSound(null, pos, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS,
             (sound.getVolume() + 1) / 2, sound.getPitch() * 0.8f);
     }
 
     private static boolean bridgeFoundation(BlockState state) {
-        return state.is(Blocks.STONE_BRICKS) || BridgeBlock.supportsRail(state);
+        return BridgeWork.masonry(state) || BridgeBlock.supportsRail(state);
     }
 
     private static boolean replaceRoadbed(ServerLevel level, ServerPlayer driver, BlockPos pos, BlockState ballast,
@@ -409,14 +452,20 @@ final class TrackWork {
 
     private static boolean layBallast(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState ballast,
                                       List<SimpleContainer> cargo, boolean clearSurface) {
+        return layBallast(level, actor, pos, ballast, cargo, clearSurface, new WorkCargo());
+    }
+
+    private static boolean layBallast(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState ballast,
+                                      List<SimpleContainer> cargo, boolean clearSurface, WorkCargo inventory) {
         if (!clearSurface && level.getBlockState(pos).isAir()) {
-            return apply(level, actor, Map.of(pos, ballast), level.getBlockState(pos.below()));
+            if (!apply(level, actor, Map.of(pos, ballast), level.getBlockState(pos.below()))) return false;
+            inventory.commit();
+            return true;
         }
         Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
         changes.put(pos, ballast);
         clearVegetation(level, pos, changes);
         if (clearSurface) clearVegetation(level, pos.above(), changes);
-        var inventory = new WorkCargo();
         var vegetationDrops = new ArrayList<ItemStack>();
         for (BlockPos cell : changes.keySet()) {
             BlockState old = level.getBlockState(cell);
@@ -456,7 +505,7 @@ final class TrackWork {
         if (state.hasBlockEntity() || state.liquid() || state.is(BlockTags.LOGS) || block instanceof TicketBooth) return false;
         return block instanceof VegetationBlock || block instanceof GrowingPlantBlock || block instanceof HugeMushroomBlock
             || state.is(BlockTags.REPLACEABLE_BY_TREES) || state.is(BlockTags.FLOWERS) || state.is(BlockTags.CROPS)
-            || state.is(BlockTags.LEAVES) || state.is(BlockTags.CORALS) || state.is(BlockTags.WALL_CORALS)
+            || state.is(BlockTags.LEAVES) || state.is(BlockTags.WART_BLOCKS) || state.is(BlockTags.CORALS) || state.is(BlockTags.WALL_CORALS)
             || state.is(Blocks.MOSS_CARPET) || state.is(Blocks.BAMBOO) || state.is(Blocks.BAMBOO_SAPLING)
             || state.is(Blocks.SUGAR_CANE) || state.is(Blocks.CACTUS) || state.is(Blocks.COCOA)
             || state.is(Blocks.BIG_DRIPLEAF) || state.is(Blocks.BIG_DRIPLEAF_STEM) || state.is(Blocks.CHORUS_PLANT)
@@ -484,6 +533,7 @@ final class TrackWork {
         return state.is(BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM)
             || state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL)
             || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+            || state.is(Blocks.CRIMSON_NYLIUM) || state.is(Blocks.WARPED_NYLIUM)
             || state.is(Blocks.COBBLESTONE) || state.is(Blocks.COBBLED_DEEPSLATE);
     }
 

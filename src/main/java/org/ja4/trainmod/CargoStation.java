@@ -91,6 +91,7 @@ final class CargoStation extends BaseEntityBlock {
     private static final List<Integer> TRACK_OFFSETS = List.of(-1, 0, 1, -2, 2);
     static final IntegerProperty PART = IntegerProperty.create("part", 0, GANTRY_BASE_PART + CRADLE_TRACK - 1);
     static final BooleanProperty MODERN = BooleanProperty.create("modern");
+    static final BooleanProperty TRANSFER = BooleanProperty.create("transfer");
     static final int SLOTS = 9;
     static final int ROTARY_BUFFER_SLOTS = 4 * SLOTS;
     private static final double ALIGNMENT_TOLERANCE = 0.35;
@@ -98,21 +99,24 @@ final class CargoStation extends BaseEntityBlock {
     private static final VoxelShape GANTRY_POST = Block.box(6, 0, 6.45, 10, 16, 9.55);
     private static final VoxelShape GANTRY_FOOT = Shapes.or(GANTRY_POST, Block.box(4.5, 0, 4.5, 11.5, 4, 11.5));
     private static final VoxelShape GANTRY_HOPPER = Shapes.or(Block.box(6, 0, 6, 10, 7, 10), Block.box(1, 7, 1, 15, 16, 15));
+    private static final VoxelShape FLUID_TANK = Block.box(1, 0, 1, 15, 15, 15);
 
     enum RotarySignal { RED, GREEN, ORANGE }
 
-    record Contents(boolean whitelist, List<ItemResource> filters, FluidResource fluid, int amount, boolean loading) {
+    record Contents(boolean whitelist, List<ItemResource> filters, FluidResource fluid, int amount, boolean loading,
+                    boolean requiresPower) {
         static final Codec<Contents> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.BOOL.fieldOf("whitelist").forGetter(Contents::whitelist),
             ItemResource.OPTIONAL_CODEC.listOf(0, SLOTS).fieldOf("filters").forGetter(Contents::filters),
             FluidResource.OPTIONAL_CODEC.fieldOf("fluid").forGetter(Contents::fluid),
             Codec.intRange(0, BUFFER_CAPACITY).fieldOf("amount").forGetter(Contents::amount),
-            Codec.BOOL.optionalFieldOf("loading", true).forGetter(Contents::loading)
+            Codec.BOOL.optionalFieldOf("loading", true).forGetter(Contents::loading),
+            Codec.BOOL.optionalFieldOf("requires_power", false).forGetter(Contents::requiresPower)
         ).apply(instance, Contents::new));
         static final StreamCodec<RegistryFriendlyByteBuf, Contents> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.BOOL, Contents::whitelist, ItemResource.STREAM_CODEC.apply(ByteBufCodecs.list(SLOTS)), Contents::filters,
             FluidResource.STREAM_CODEC, Contents::fluid, ByteBufCodecs.VAR_INT, Contents::amount,
-            ByteBufCodecs.BOOL, Contents::loading, Contents::new);
+            ByteBufCodecs.BOOL, Contents::loading, ByteBufCodecs.BOOL, Contents::requiresPower, Contents::new);
 
         Contents {
             filters = List.copyOf(filters);
@@ -158,6 +162,8 @@ final class CargoStation extends BaseEntityBlock {
 
         boolean dock() { return this == WOOD_LOADING_DOCK || this == STONE_LOADING_DOCK; }
 
+        boolean side() { return this == SIDE_LOADER || this == SIDE_UNLOADER; }
+
         int bufferSlots() { return this == ROTARY_UNLOADER ? ROTARY_BUFFER_SLOTS : SLOTS; }
 
         boolean modernFrame() { return this == GONDOLA_LOADER || fluid; }
@@ -179,6 +185,12 @@ final class CargoStation extends BaseEntityBlock {
             return part >= base ? new Offset(0, -1, TRACK_OFFSETS.get(part - base)) : frame(modern).get(part);
         }
 
+        private Offset controllerOffset(boolean modern, boolean transfer) {
+            if (transfer && side()) return new Offset(0, 0, 0);
+            if (transfer && fluid) return new Offset(1, 0, 0);
+            return offset(0, modern);
+        }
+
         boolean accepts(TrainVehicle car) {
             return switch (this) {
                 case GONDOLA_LOADER -> car.kind == TrainVehicle.Kind.GONDOLA || car.kind == TrainVehicle.Kind.BALLAST_CAR;
@@ -195,12 +207,12 @@ final class CargoStation extends BaseEntityBlock {
         super(properties);
         this.kind = kind;
         registerDefaultState(defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH)
-            .setValue(PART, 0).setValue(MODERN, false));
+            .setValue(PART, 0).setValue(MODERN, false).setValue(TRANSFER, false));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(BlockStateProperties.HORIZONTAL_FACING, PART, MODERN);
+        builder.add(BlockStateProperties.HORIZONTAL_FACING, PART, MODERN, TRANSFER);
     }
 
     @Override
@@ -236,24 +248,31 @@ final class CargoStation extends BaseEntityBlock {
         var machine = findController(level, state, pos);
         if (machine == null) return InteractionResult.TRY_WITH_EMPTY_HAND;
         if (!level.isClientSide()) {
-            Machine.transfer(kind.loading ? container : machine.fluidPort, kind.loading ? machine.fluidPort : container,
+            Machine.transfer(machine.loading() ? container : machine.fluidPort, machine.loading() ? machine.fluidPort : container,
                 ignored -> true, 1000, null);
         }
         return InteractionResult.SUCCESS;
     }
 
     private BlockPos center(BlockState state, BlockPos pos) {
-        return kind.offset(state.getValue(PART), state.getValue(MODERN)).from(pos, direction(state), -1);
+        return offset(state).from(pos, direction(state), -1);
     }
 
     private BlockPos controller(BlockState state, BlockPos pos) {
-        return kind.offset(0, state.getValue(MODERN)).from(center(state, pos), direction(state), 1);
+        return offset(state.setValue(PART, 0)).from(center(state, pos), direction(state), 1);
+    }
+
+    private Offset offset(BlockState state) {
+        int part = state.getValue(PART);
+        boolean modern = state.getValue(MODERN);
+        return part == 0 ? kind.controllerOffset(modern, state.getValue(TRANSFER)) : kind.offset(part, modern);
     }
 
     private @Nullable Machine findController(Level level, BlockState state, BlockPos pos) {
         int part = state.getValue(PART);
         boolean modern = state.getValue(MODERN);
         int base = kind.baseStart(modern);
+        if (kind.side() && state.getValue(TRANSFER) && part != 0) return null;
         if (part >= kind.frameParts(modern) && (part < base || part >= base + kind.trackCount())) return null;
         return level.getBlockEntity(controller(state, pos)) instanceof Machine machine && machine.kind == kind
             && machine.facing() == direction(state) ? machine : null;
@@ -264,7 +283,8 @@ final class CargoStation extends BaseEntityBlock {
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         return defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, context.getHorizontalDirection())
-            .setValue(MODERN, kind.dock() && StationFurniture.hasPlatformBelow(context.getLevel(), context.getClickedPos()));
+            .setValue(MODERN, kind.dock() && StationFurniture.hasPlatformBelow(context.getLevel(), context.getClickedPos()))
+            .setValue(TRANSFER, kind.side());
     }
 
     @Override
@@ -276,6 +296,7 @@ final class CargoStation extends BaseEntityBlock {
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        if (kind.fluid && state.getValue(TRANSFER) && state.getValue(PART) == 0) return FLUID_TANK;
         if (!state.getValue(MODERN)) return Shapes.block();
         if (kind.dock()) return DOCK_SUPPORT;
         if (kind != Kind.GONDOLA_LOADER) return Shapes.block();
@@ -312,7 +333,8 @@ final class CargoStation extends BaseEntityBlock {
         event.registerBlockEntity(Capabilities.Item.BLOCK, Trainmod.CARGO_STATION_ENTITY.get(),
             (machine, side) -> machine.kind.fluid ? null : machine.itemPort);
         event.registerBlockEntity(Capabilities.Fluid.BLOCK, Trainmod.CARGO_STATION_ENTITY.get(),
-            (machine, side) -> machine.kind.fluid ? machine.fluidPort : null);
+            (machine, side) -> machine.kind.fluid && (side == null || !machine.transferFrame() || side == machine.fluidBack())
+                ? machine.fluidPort : null);
         event.registerEntity(Capabilities.Fluid.ENTITY, Trainmod.VEHICLES.get(TrainVehicle.Kind.TANK_CAR).get(),
             (car, side) -> car.tank);
     }
@@ -327,7 +349,7 @@ final class CargoStation extends BaseEntityBlock {
 
         @Override
         public InteractionResult useOn(UseOnContext context) {
-            if (station.kind.dock()) {
+            if (station.kind.dock() || station.kind.side()) {
                 var pos = new BlockPlaceContext(context).getClickedPos();
                 var contents = context.getItemInHand().get(Trainmod.CARGO_STATION_CONTENTS.get());
                 var result = super.useOn(context);
@@ -345,7 +367,7 @@ final class CargoStation extends BaseEntityBlock {
                 player.sendOverlayMessage(Component.translatable("message.trainmod.cargo_station_space", station.kind.trackCount()));
                 return InteractionResult.FAIL;
             }
-            var root = station.kind.offset(0, station.kind.modernFrame()).from(center, facing, 1);
+            var root = station.offset(station.installState(facing)).from(center, facing, 1);
             var contents = context.getItemInHand().get(Trainmod.CARGO_STATION_CONTENTS.get());
             if (contents != null && level.getBlockEntity(root) instanceof Machine machine) machine.restoreContents(contents);
             context.getItemInHand().consume(1, player);
@@ -419,9 +441,12 @@ final class CargoStation extends BaseEntityBlock {
                     for (int lane = 0; lane < kind.trackCount(); lane++) {
                         var center = pos.relative(direction, -TRACK_OFFSETS.get(lane));
                         for (boolean modern : kind.modernFrame() ? List.of(false, true) : List.of(false)) {
-                            var controller = kind.offset(0, modern).from(center, direction, 1);
-                            if (level.getBlockEntity(controller) instanceof Machine machine && machine.kind == kind
-                                && machine.modern() == modern && machine.facing() == direction && (machine.rails & 1 << lane) != 0) return machine;
+                            for (boolean transfer : modern && kind.fluid ? List.of(false, true) : List.of(false)) {
+                                var controller = kind.controllerOffset(modern, transfer).from(center, direction, 1);
+                                if (level.getBlockEntity(controller) instanceof Machine machine && machine.kind == kind
+                                    && machine.modern() == modern && machine.transferFrame() == transfer
+                                    && machine.facing() == direction && (machine.rails & 1 << lane) != 0) return machine;
+                            }
                         }
                     }
                 }
@@ -441,12 +466,19 @@ final class CargoStation extends BaseEntityBlock {
         return player.subtract(Vec3.atCenterOf(center)).dot(shoulder) < 0 ? facing.getOpposite() : facing;
     }
 
+    private BlockState installState(Direction facing) {
+        return defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing)
+            .setValue(MODERN, kind.modernFrame()).setValue(TRANSFER, kind.fluid);
+    }
+
     boolean place(ServerLevel level, ServerPlayer player, BlockPos center, Direction facing) {
-        boolean modern = kind.modernFrame();
-        BlockState origin = defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing).setValue(MODERN, modern);
+        if (kind.side() || kind.dock()) return false;
+        BlockState origin = installState(facing);
+        boolean modern = origin.getValue(MODERN);
         var changes = new LinkedHashMap<BlockPos, BlockState>();
         for (int part = 0; part < kind.frameParts(modern); part++) {
-            changes.put(kind.offset(part, modern).from(center, facing, 1), origin.setValue(PART, part));
+            var state = origin.setValue(PART, part);
+            changes.put(offset(state).from(center, facing, 1), state);
         }
         var trackCells = new LinkedHashSet<BlockPos>();
         var replaced = new LinkedHashMap<BlockPos, RailNetwork.Rail>();
@@ -495,7 +527,7 @@ final class CargoStation extends BaseEntityBlock {
         var drops = player.preventsBlockDrops() ? List.<ItemStack>of() : displacedDrops(level, player, trackCells, replaced, removedGround);
         if (!TrackWork.apply(level, player, changes, level.getBlockState(center.below()))) return false;
         if (!replaced.isEmpty()) upgrade.rebind(level);
-        if (level.getBlockEntity(kind.offset(0, modern).from(center, facing, 1)) instanceof Machine machine) {
+        if (level.getBlockEntity(offset(origin).from(center, facing, 1)) instanceof Machine machine) {
             machine.rails = (1 << kind.trackCount()) - 1;
             machine.bases = bases;
             machine.setChanged();
@@ -575,6 +607,7 @@ final class CargoStation extends BaseEntityBlock {
         private List<Fluid> filterFluids = List.of();
         boolean whitelist;
         private boolean loading;
+        private boolean requiresPower;
         private int rails;
         private int bases;
         private @Nullable UUID dumping;
@@ -586,7 +619,7 @@ final class CargoStation extends BaseEntityBlock {
             super(Trainmod.CARGO_STATION_ENTITY.get(), pos, state);
             kind = ((CargoStation) state.getBlock()).kind;
             loading = kind.loading;
-            buffer = new SimpleContainer(kind.bufferSlots()) {
+            buffer = new SimpleContainer(crate() ? 1 : kind.bufferSlots()) {
                 @Override
                 public void setChanged() { Machine.this.setChanged(); }
             };
@@ -598,11 +631,18 @@ final class CargoStation extends BaseEntityBlock {
                 }
             };
             items = VanillaContainerWrapper.of(buffer);
-            itemPort = new Port<>(items, this::loading, this::permits);
+            itemPort = crate() ? items : new Port<>(items, this::loading, this::permits);
             fluidPort = new Port<>(fluid, this::loading, this::permits);
         }
 
         boolean loading() { return loading; }
+
+        boolean requiresPower() { return requiresPower; }
+
+        void togglePowerMode() {
+            requiresPower = !requiresPower;
+            setChanged();
+        }
 
         RotarySignal rotarySignal() { return rotarySignal; }
 
@@ -617,34 +657,50 @@ final class CargoStation extends BaseEntityBlock {
         public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
             var tag = super.getUpdateTag(registries);
             if (kind == Kind.ROTARY_UNLOADER) tag.putInt("RotarySignal", rotarySignal.ordinal());
+            if (kind.fluid) tag.putBoolean("FluidLoading", loading);
             return tag;
         }
 
         @Override
         public @Nullable ClientboundBlockEntityDataPacket getUpdatePacket() {
-            return kind == Kind.ROTARY_UNLOADER ? ClientboundBlockEntityDataPacket.create(this) : null;
+            return kind == Kind.ROTARY_UNLOADER || kind.fluid ? ClientboundBlockEntityDataPacket.create(this) : null;
         }
 
         @Override
         public void handleUpdateTag(ValueInput input) {
-            if (kind != Kind.ROTARY_UNLOADER) {
+            if (kind == Kind.ROTARY_UNLOADER) {
+                var values = RotarySignal.values();
+                rotarySignal = values[Math.clamp(input.getIntOr("RotarySignal", 0), 0, values.length - 1)];
+            } else if (kind.fluid) {
+                loading = input.getBooleanOr("FluidLoading", kind.loading);
+            } else {
                 loadWithComponents(input);
-                return;
             }
-            var values = RotarySignal.values();
-            rotarySignal = values[Math.clamp(input.getIntOr("RotarySignal", 0), 0, values.length - 1)];
         }
 
         @Override
         public void onDataPacket(Connection connection, ValueInput input) { handleUpdateTag(input); }
 
-        void toggleDockMode() {
-            if (!kind.dock()) return;
+        void toggleDirection() {
+            if (!kind.dock() && !kind.fluid && !crate()) return;
             loading = !loading;
             setChanged();
+            syncFluidMode();
+        }
+
+        private void syncFluidMode() {
+            if (!kind.fluid || !(level instanceof ServerLevel server)) return;
+            var state = getBlockState();
+            server.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
         }
 
         boolean modern() { return getBlockState().getValue(MODERN); }
+
+        boolean transferFrame() { return getBlockState().getValue(TRANSFER); }
+
+        boolean crate() { return kind.side() && transferFrame(); }
+
+        Direction fluidBack() { return facing().getClockWise(); }
 
         private void refreshFluidFilters() {
             if (!kind.fluid) return;
@@ -683,18 +739,20 @@ final class CargoStation extends BaseEntityBlock {
 
         private Contents contents() {
             return new Contents(whitelist, filters.getItems().stream().map(ItemResource::of).toList(),
-                fluid.getResource(0), fluid.getAmountAsInt(0), loading);
+                fluid.getResource(0), fluid.getAmountAsInt(0), loading, requiresPower);
         }
 
         private void restoreContents(Contents contents) {
             whitelist = contents.whitelist();
-            if (kind.dock()) loading = contents.loading();
+            if (kind.dock() || kind.fluid || crate()) loading = contents.loading();
+            if (crate()) requiresPower = contents.requiresPower();
             for (int slot = 0; slot < Math.min(SLOTS, contents.filters().size()); slot++) {
                 var filter = contents.filters().get(slot);
                 filters.getItems().set(slot, filter.isEmpty() ? ItemStack.EMPTY : filter.toStack(1));
             }
             filters.setChanged();
             if (kind.fluid) fluid.set(0, contents.fluid(), contents.amount());
+            syncFluidMode();
         }
 
         boolean holds(UUID car) { return car.equals(dumping); }
@@ -709,6 +767,14 @@ final class CargoStation extends BaseEntityBlock {
 
         private void tick(ServerLevel level) {
             boolean transferTick = level.getGameTime() % 4 == 0;
+            if (crate()) {
+                if (transferTick && (!requiresPower || level.hasNeighborSignal(worldPosition))) {
+                    exchangeWithNeighbors(level);
+                    var car = SideCargoTransfer.nearbyCar(level, worldPosition, kind::accepts);
+                    if (car != null) transferItems(car);
+                }
+                return;
+            }
             if (kind.dock()) {
                 if (!transferTick) return;
                 exchangeWithNeighbors(level);
@@ -718,14 +784,16 @@ final class CargoStation extends BaseEntityBlock {
             }
             var center = center();
             var facing = facing();
+            var station = (CargoStation) getBlockState().getBlock();
             boolean ready = true;
             for (int part = 0; part < kind.frameParts(modern()); part++) {
-                var pos = kind.offset(part, modern()).from(center, facing, 1);
+                var state = getBlockState().setValue(PART, part);
+                var pos = station.offset(state).from(center, facing, 1);
                 if (!level.isLoaded(pos)) {
                     signal(level, RotarySignal.RED);
                     return;
                 }
-                if (level.getBlockState(pos) != getBlockState().setValue(PART, part)) ready = false;
+                if (level.getBlockState(pos) != state) ready = false;
             }
             for (int slot = 0; slot < kind.trackCount(); slot++) {
                 boolean installed = (rails & 1 << slot) != 0;
@@ -792,7 +860,7 @@ final class CargoStation extends BaseEntityBlock {
                 if (rotary) {
                     checkRotary(level, center, facing, car);
                 } else if (kind.fluid) {
-                    transfer(kind.loading ? fluid : car.tank, kind.loading ? car.tank : fluid, this::permits, 1000, null);
+                    transfer(loading ? fluid : car.tank, loading ? car.tank : fluid, this::permits, 1000, null);
                 } else {
                     transferItems(car);
                 }
@@ -914,13 +982,14 @@ final class CargoStation extends BaseEntityBlock {
         private void exchangeWithNeighbors(ServerLevel level) {
             for (Direction side : Direction.values()) {
                 if (kind.dock() && side != (loading ? Direction.UP : Direction.DOWN)) continue;
+                if (kind.fluid && transferFrame() && side != fluidBack()) continue;
                 var pos = worldPosition.relative(side);
                 if (kind.dock() && side == Direction.DOWN && StationFurniture.isPlatformSlab(level.getBlockState(pos))) pos = pos.below();
                 if (!level.isLoaded(pos) || level.getBlockState(pos).getBlock() instanceof CargoStation) continue;
                 if (kind.fluid) {
                     var target = level.getCapability(Capabilities.Fluid.BLOCK, pos, side.getOpposite());
-                    transfer(kind.loading ? target : fluid, kind.loading ? fluid : target,
-                        kind.loading ? this::permits : ignored -> true, 1000, null);
+                    transfer(loading ? target : fluid, loading ? fluid : target,
+                        loading ? this::permits : ignored -> true, 1000, null);
                 } else {
                     var target = level.getCapability(Capabilities.Item.BLOCK, pos, side.getOpposite());
                     transfer(loading ? target : items, loading ? items : target,
@@ -936,12 +1005,14 @@ final class CargoStation extends BaseEntityBlock {
         }
 
         private Map<BlockPos, BlockState> installedBlocks(ServerLevel level, BlockPos excluded) {
+            if (crate()) return Map.of();
             var center = center();
             var facing = facing();
+            var station = (CargoStation) getBlockState().getBlock();
             Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
             for (int part = 0; part < kind.frameParts(modern()); part++) {
-                var pos = kind.offset(part, modern()).from(center, facing, 1);
                 var state = getBlockState().setValue(PART, part);
+                var pos = station.offset(state).from(center, facing, 1);
                 if (level.getBlockState(pos) == state) changes.put(pos, state);
             }
             for (int slot = 0; slot < kind.trackCount(); slot++) {
@@ -966,7 +1037,7 @@ final class CargoStation extends BaseEntityBlock {
             if (!mayDismantle(level, player, pos)) return false;
             var kit = new ItemStack(getBlockState().getBlock());
             var contents = contents();
-            if (kind.dock() && !loading || contents.amount() > 0 || contents.whitelist()
+            if (loading != kind.loading || requiresPower || contents.amount() > 0 || contents.whitelist()
                 || contents.filters().stream().anyMatch(filter -> !filter.isEmpty())) {
                 kit.set(Trainmod.CARGO_STATION_CONTENTS.get(), contents);
             }
@@ -993,6 +1064,11 @@ final class CargoStation extends BaseEntityBlock {
             super.loadAdditional(input);
             whitelist = input.getBooleanOr("Whitelist", false);
             if (kind.dock()) loading = input.getBooleanOr("DockLoading", true);
+            if (kind.fluid) loading = input.getBooleanOr("FluidLoading", kind.loading);
+            if (crate()) {
+                loading = input.getBooleanOr("SideLoading", kind.loading);
+                requiresPower = input.getBooleanOr("RequiresPower", false);
+            }
             int trackMask = (1 << kind.trackCount()) - 1;
             rails = input.getIntOr("InstalledRails", 0) & trackMask;
             bases = input.getIntOr("InstalledBases", 0) & trackMask;
@@ -1019,6 +1095,11 @@ final class CargoStation extends BaseEntityBlock {
             super.saveAdditional(output);
             output.putBoolean("Whitelist", whitelist);
             if (kind.dock()) output.putBoolean("DockLoading", loading);
+            if (kind.fluid) output.putBoolean("FluidLoading", loading);
+            if (crate()) {
+                output.putBoolean("SideLoading", loading);
+                output.putBoolean("RequiresPower", requiresPower);
+            }
             output.putInt("InstalledRails", rails);
             output.putInt("InstalledBases", bases);
             if (dumping != null) output.store("Dumping", UUIDUtil.CODEC, dumping);

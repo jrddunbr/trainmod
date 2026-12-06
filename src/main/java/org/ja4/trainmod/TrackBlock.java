@@ -31,7 +31,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 class TrackBlock extends Block {
     enum Condition implements StringRepresentable {
-        BALLASTED("ballasted"), UNBALLASTED("unballasted"), BROKEN("broken");
+        BALLASTED("ballasted"), UNBALLASTED("unballasted"), BROKEN("broken"), NETHER_BALLASTED("nether_ballasted");
 
         private final String name;
 
@@ -83,7 +83,11 @@ class TrackBlock extends Block {
 
     static boolean ballasted(BlockState state) {
         return state.getBlock() instanceof TrackBlock track && track.kind.hasBallast() && !CargoStation.Track.ballastFree(state)
-            && state.getValue(CONDITION) == Condition.BALLASTED;
+            && (state.getValue(CONDITION) == Condition.BALLASTED || netherBallasted(state));
+    }
+
+    static boolean netherBallasted(BlockState state) {
+        return state.hasProperty(CONDITION) && state.getValue(CONDITION) == Condition.NETHER_BALLASTED;
     }
 
     static boolean unballasted(BlockState state) {

@@ -43,7 +43,7 @@ final class BallastSurface {
         if (index >= shape.cells().size()) return;
         BlockPos cell = shape.cells().get(index);
         BlockPos root = pos.subtract(cell);
-        boolean raised = level.getBlockState(pos.below()).is(Trainmod.BALLAST.get());
+        boolean raised = !TrackBlock.netherBallasted(state) && level.getBlockState(pos.below()).is(Trainmod.BALLAST.get());
         BallastSurface surface = null;
         for (var port : TrackEnds.at(shape, cell, root)) {
             var connection = TrackEnds.connection(level, root, port);

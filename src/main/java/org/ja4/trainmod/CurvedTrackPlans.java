@@ -25,9 +25,11 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -35,6 +37,8 @@ import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -109,6 +113,14 @@ final class CurvedTrackPlans extends SavedData {
 
         @Override
         public Type<Sync> type() { return TYPE; }
+    }
+
+    record RemoveGhost(BlockPos root) implements CustomPacketPayload {
+        static final Type<RemoveGhost> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "remove_track_ghost"));
+        static final StreamCodec<ByteBuf, RemoveGhost> STREAM_CODEC = BlockPos.STREAM_CODEC.map(RemoveGhost::new, RemoveGhost::root);
+
+        @Override
+        public Type<RemoveGhost> type() { return TYPE; }
     }
 
     record Corridor(Map<BlockPos, Integer> cut, Set<BlockPos> continuation) {}
@@ -218,7 +230,47 @@ final class CurvedTrackPlans extends SavedData {
 
     @SubscribeEvent
     static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").playToClient(Sync.TYPE, Sync.STREAM_CODEC);
+        event.registrar("1").playToClient(Sync.TYPE, Sync.STREAM_CODEC)
+            .playToServer(RemoveGhost.TYPE, RemoveGhost.STREAM_CODEC, (packet, context) -> {
+                if (context.player() instanceof ServerPlayer player) removeAimed(player, packet.root());
+            });
+    }
+
+    static boolean removeAimed(ServerPlayer player, BlockPos root) {
+        var level = player.level();
+        var data = get(level);
+        var plan = data.roots.get(root);
+        if (player.isSpectator() || plan == null || !level.mayInteract(player, root)
+            || player.blockActionRestricted(level, root, player.gameMode())) return false;
+        if (aimedPlan(level, player, List.of(plan)) != plan) return false;
+        data.remove(plan);
+        player.sendOverlayMessage(Component.translatable("message.trainmod.track_plan_removed"));
+        data.send(level, player);
+        return true;
+    }
+
+    static @Nullable Plan aimedPlan(Level level, Player player, List<Plan> plans) {
+        var eye = player.getEyePosition();
+        var end = eye.add(player.getLookAngle().scale(player.blockInteractionRange()));
+        var obstruction = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        double blocked = obstruction.getType() == HitResult.Type.MISS ? Double.POSITIVE_INFINITY
+            : eye.distanceTo(obstruction.getLocation());
+        Plan nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (var plan : plans) {
+            for (var cell : plan.railCells()) {
+                var box = new AABB(cell.getX(), cell.getY() - .08, cell.getZ(),
+                    cell.getX() + 1, cell.getY() + .55, cell.getZ() + 1).inflate(.035);
+                var point = box.clip(eye, end).orElse(null);
+                if (point == null) continue;
+                double distance = point.distanceTo(eye);
+                if (distance < best && (distance <= blocked + .08 || cell.equals(obstruction.getBlockPos()))) {
+                    best = distance;
+                    nearest = plan;
+                }
+            }
+        }
+        return nearest;
     }
 
     @SubscribeEvent
@@ -323,7 +375,11 @@ final class CurvedTrackPlans extends SavedData {
         if (!(state.getBlock() instanceof TrackBlock track) || !supports(track.kind)) return null;
         var plan = new Plan(rail.root(), track.kind, state.getValue(TrackBlock.ROTATION),
             state.getValue(TrackBlock.HAND) == ChestType.LEFT, state.getOptionalValue(TrackBlock.DIAGONAL_LOW).orElse(false));
-        boolean hazardous = plan.corridor().cut().keySet().stream().anyMatch(offset -> BoreLining.hazard(level, plan.root().offset(offset)));
+        var cut = plan.corridor().cut().keySet();
+        boolean hazardous = cut.stream().anyMatch(offset -> {
+            var cell = plan.root().offset(offset);
+            return BoreLining.hazard(level, cell) || !cut.contains(offset.above()) && BoreLining.roofLava(level, cell.above());
+        });
         return hazardous ? excavate(level, driver, bore, plan, trailing, true) : null;
     }
 

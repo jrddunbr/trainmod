@@ -153,13 +153,17 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     enum BallastMode {
-        NARROW, WIDE, TRACK_ONLY;
+        NARROW, WIDE, TRACK_ONLY, NETHER;
 
         private static final BallastMode[] MODES = values();
 
         static BallastMode byId(int id) { return id >= 0 && id < MODES.length ? MODES[id] : NARROW; }
 
         BallastMode next() { return MODES[(ordinal() + 1) % MODES.length]; }
+
+        BallastMode forLevel(Level level) {
+            return level.dimension() == Level.NETHER && (this == NARROW || this == WIDE) ? NETHER : this;
+        }
     }
 
     private record Member(TrainVehicle vehicle, int movement, int parent, int parentEnd) {}
@@ -361,10 +365,11 @@ final class TrainVehicle extends VehicleEntity {
     private float boreTurn;
     private float previousBoreTurn;
     private boolean boardFront;
-    private boolean boardingWithSneak;
-    private int boardingKeyGrace;
+    private final java.util.Map<UUID, Integer> sneakBoarders = new java.util.HashMap<>();
     private boolean working;
     private BallastMode ballastMode = BallastMode.NARROW;
+    private @Nullable BallastMode netherBallastMode;
+    private int netherBallastRemainder;
     private int ballastRemainder;
     private final LinkedHashMap<BlockPos, UUID> recentBallast;
     private @Nullable ConstructionClearing constructionClearing;
@@ -480,10 +485,16 @@ final class TrainVehicle extends VehicleEntity {
 
     boolean handbrakeApplied() { return entityData.get(HANDBRAKE); }
 
-    private boolean heldOnTrack() { return handbrakeApplied() || rotaryStation != null; }
+    private boolean heldOnTrack() { return handbrakeApplied() || rotaryStation != null || Turntable.holds(this); }
 
     boolean stationaryForTransfer(ServerLevel level) {
         return speed == 0 && lastMoveTick < level.getGameTime() - 1;
+    }
+
+    @Nullable TenderStock tenderStock() { return tenderStock; }
+
+    Vec3 tenderFillPoint() {
+        return currentFrame(position()).world(new Vec3(0, kind.height, kind.length * .22));
     }
 
     boolean beginRotary(ServerLevel level, BlockPos station) {
@@ -519,13 +530,9 @@ final class TrainVehicle extends VehicleEntity {
 
     float dumpAngle(float partial) { return net.minecraft.util.Mth.lerp(partial, previousDumpAngle, dumpAngle); }
 
-    private void useTank(Player player, InteractionHand hand, boolean openInventory) {
-        var contents = openInventory ? null : ItemAccess.forPlayerInteraction(player, hand).getCapability(Capabilities.Fluid.ITEM);
-        if (contents == null) {
-            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new TankCarMenu(id, inv, supplies, tank),
-                inventoryTitle(getDisplayName())));
-            return;
-        }
+    private void useTank(Player player, InteractionHand hand) {
+        var contents = ItemAccess.forPlayerInteraction(player, hand).getCapability(Capabilities.Fluid.ITEM);
+        if (contents == null) return;
         if (ResourceHandlerUtil.moveFirst(contents, tank, fluid -> true, 1000, null) == null) {
             ResourceHandlerUtil.moveFirst(tank, contents, fluid -> true, 1000, null);
         }
@@ -845,13 +852,13 @@ final class TrainVehicle extends VehicleEntity {
     protected void removePassenger(Entity passenger) {
         boolean wasDriver = getControllingPassenger() == passenger;
         super.removePassenger(passenger);
+        sneakBoarders.remove(passenger.getUUID());
         if (passenger instanceof Player && level() instanceof ServerLevel level) {
             goldenRiders.remove(passenger.getUUID());
             var service = automaticTrolley(level);
             if (service != null) service.trolley.leave(passenger.getUUID());
         }
         if (!level().isClientSide() && hasDriverSeat() && (trolley == null || wasDriver)) {
-            boardingWithSneak = false;
             controlKeys = 0;
             controlRider = null;
             lastControlTick = -100;
@@ -927,18 +934,11 @@ final class TrainVehicle extends VehicleEntity {
         } else if (held.is(Trainmod.COUPLER.get())) {
             int end = clickedEnd >= 0 ? clickedEnd : local.z >= 0 ? 0 : 1;
             couple(level, player, held, end, clickedEnd >= 0, clickedEnd >= 0 || Math.abs(local.z) >= kind.length * 0.24);
+        } else if (secondary && openInventory(player, held, local.z)) {
+            return InteractionResult.SUCCESS;
         } else if (kind == Kind.BATTERY_SHUNTER) {
-            if (secondary) {
-                if (boardDriver(player, true)) message(player, "drive_controls");
-            } else {
-                player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BatteryShunterMenu(id, inv, supplies,
-                    new SimpleContainerData(1) {
-                        @Override
-                        public int get(int index) { return fuel.chargePercent(); }
-                    }), getDisplayName()));
-            }
-        } else if (kind == Kind.TENDER && (control == VehicleHitboxes.Component.TENDER_SEAT
-            || secondary && local.y >= 0.80 && Math.abs(local.z + 0.24) <= 0.68)) {
+            if (boardDriver(player, secondary)) message(player, "drive_controls");
+        } else if (kind == Kind.TENDER && control == VehicleHitboxes.Component.TENDER_SEAT) {
             boardTender(level, player, secondary);
         } else if (!secondary && clickedEnd >= 0 && links[clickedEnd] != null) {
             releaseCoupler(level, player, clickedEnd);
@@ -947,32 +947,8 @@ final class TrainVehicle extends VehicleEntity {
         } else if (crew != null && Math.abs(local.z - kind.length * VehicleModels.PASSENGER_SEAT_OFFSET) < 0.40
             && local.y > VehicleModels.COACH_SEAT_TOP / 16 + 0.45) {
             speakAsDriver(level, player, crew);
-        } else if (kind.passengerCar() && (secondary || kind.openCoach() && control == null)) {
-            var service = automaticTrolley(level);
-            if (service != null) {
-                if (!service.trolleyRunning()) {
-                    player.sendOverlayMessage(Component.literal(service.trolley.status().isBlank()
-                        ? "Service ended. Set the cab lever to manual to prepare another run." : service.trolley.status()));
-                    return InteractionResult.SUCCESS;
-                }
-                boardFront = kind != Kind.TROLLEY && local.z >= 0;
-                service.trolley.board(level, service, this, player);
-                return InteractionResult.SUCCESS;
-            }
-            if (trolley != null) {
-                boolean front = local.z >= 0;
-                if (entityData.get(front ? FRONT_SEAT : REAR_SEAT) >= 0) {
-                    message(player, "passenger_car_full");
-                    return InteractionResult.SUCCESS;
-                }
-            }
-            boardFront = local.z >= 0;
-            // Consume the boarding press so the same held key does not instantly dismount the player.
-            player.setShiftKeyDown(false);
-            if (!player.startRiding(this)) {
-                if (secondary) player.setShiftKeyDown(true);
-                if (kind == Kind.OPEN_PASSENGER_CAR) message(player, "passenger_car_full");
-            }
+        } else if (kind.openCoach() && control == null) {
+            boardPassenger(level, player, local.z, secondary);
         } else if (control == VehicleHitboxes.Component.LEFT_DOOR || control == VehicleHitboxes.Component.RIGHT_DOOR) {
             entityData.set(DOORS, entityData.get(DOORS) ^ (control == VehicleHitboxes.Component.LEFT_DOOR ? 1 : 2));
         } else if (control == VehicleHitboxes.Component.TREECUTTERS_LANTERN) {
@@ -999,25 +975,12 @@ final class TrainVehicle extends VehicleEntity {
             if (set) speed = 0;
             message(player, set ? "brake_set" : "brake_released");
         } else if (tank != null) {
-            useTank(player, hand, secondary);
+            useTank(player, hand);
         } else if (kind == Kind.BALLAST_CAR) {
-            if (secondary) {
-                toggleBallastWork(player);
-            } else {
-                player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BallastRegulatorMenu(id, inv, cargo, this),
-                    railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName)));
-            }
+            toggleBallastWork(player);
         } else if (kind == Kind.BRIDGE_CAR) {
-            if (secondary) {
-                working = !working;
-                message(player, working ? "bridge_on" : "bridge_off");
-            } else {
-                player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
-            }
-        } else if (tenderStock != null) {
-            openTenderMenu(player, tenderStock);
-        } else if (kind == Kind.LOCOMOTIVE && secondary) {
-            openStockMenu(player);
+            working = !working;
+            message(player, working ? "bridge_on" : "bridge_off");
         } else if (kind == Kind.MODEL_60) {
             if (control == VehicleHitboxes.Component.CAB_SEAT) {
                 if (boardDriver(player, secondary)) message(player, "drive_controls");
@@ -1026,16 +989,8 @@ final class TrainVehicle extends VehicleEntity {
             }
         } else if (kind.tenderDriven()) {
             message(player, "tender_board");
-        } else if (kind == Kind.TUNNEL_BORE && held.is(Items.CHEST)) {
-            player.openMenu(cargoMenu(secondary ? overflow : cargo,
-                inventoryTitle(Component.translatable(secondary ? "menu.trainmod.bore_2" : "menu.trainmod.bore_1"))));
-        } else if (kind == Kind.TUNNEL_BORE && (secondary || held.is(Items.HOPPER))) {
-            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies),
-                inventoryTitle(Component.translatable("menu.trainmod.supplies"))));
-        } else if (kind.freight() || kind == Kind.CATENARY_CAR) {
-            player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
         } else if (kind.powered) {
-            if (player.startRiding(this)) {
+            if (boardDriver(player, secondary)) {
                 message(player, switch (kind) {
                     case TUNNEL_BORE -> working ? "bore_drive_working" : "bore_drive_paused";
                     case LOCOMOTIVE, PRR_P5A -> "throttle_steps";
@@ -1044,6 +999,77 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return InteractionResult.SUCCESS;
+    }
+
+    private boolean openInventory(Player player, ItemStack held, double along) {
+        if (tank != null) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new TankCarMenu(id, inv, supplies, tank),
+                inventoryTitle(getDisplayName())));
+        } else if (tenderStock != null) {
+            openTenderMenu(player, tenderStock);
+        } else if (kind == Kind.LOCOMOTIVE) {
+            openStockMenu(player);
+        } else if (kind == Kind.BATTERY_SHUNTER) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BatteryShunterMenu(id, inv, supplies,
+                new SimpleContainerData(1) {
+                    @Override
+                    public int get(int index) { return fuel.chargePercent(); }
+                }), getDisplayName()));
+        } else if (kind == Kind.BALLAST_CAR) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new BallastRegulatorMenu(id, inv, cargo, this),
+                railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName)));
+        } else if (kind == Kind.TUNNEL_BORE && held.is(Items.CHEST)) {
+            boolean rear = along < 0;
+            player.openMenu(cargoMenu(rear ? overflow : cargo,
+                inventoryTitle(Component.translatable(rear ? "menu.trainmod.bore_2" : "menu.trainmod.bore_1"))));
+        } else if (kind == Kind.TUNNEL_BORE) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies),
+                inventoryTitle(Component.translatable("menu.trainmod.supplies"))));
+        } else if (kind.freight() || kind == Kind.CATENARY_CAR || kind == Kind.BRIDGE_CAR) {
+            player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    static void boardOnAttack(net.neoforged.neoforge.event.entity.player.AttackEntityEvent event) {
+        var player = event.getEntity();
+        if (!player.isSecondaryUseActive() || player.isSpectator() || !(event.getTarget() instanceof TrainVehicle car)
+            || !car.isAlive() || !car.kind.passengerCar() && !car.hasDriverSeat()) return;
+        event.setCanceled(true);
+        if (!(player.level() instanceof ServerLevel level) || car.rotaryStation != null) return;
+        if (car.kind == Kind.TENDER) {
+            car.boardTender(level, player, true);
+        } else if (car.kind.passengerCar()) {
+            var eye = player.getEyePosition();
+            var end = eye.add(player.getLookAngle().scale(player.entityInteractionRange()));
+            var hit = car.getBoundingBox().clip(eye, end).orElse(eye);
+            car.boardPassenger(level, player, car.currentFrame(car.position()).local(hit).z, true);
+        } else if (car.boardDriver(player, true)) {
+            car.message(player, "drive_controls");
+        }
+    }
+
+    private void boardPassenger(ServerLevel level, Player player, double along, boolean sneaking) {
+        var service = automaticTrolley(level);
+        boardFront = along >= 0;
+        if (service != null) {
+            if (!service.trolleyRunning()) {
+                player.sendOverlayMessage(Component.literal(service.trolley.status().isBlank()
+                    ? "Service ended. Set the cab lever to manual to prepare another run." : service.trolley.status()));
+                return;
+            }
+            boardFront = kind != Kind.TROLLEY && along >= 0;
+            service.trolley.board(level, service, this, player);
+            if (sneaking && player.getVehicle() == this) sneakBoarders.put(player.getUUID(), tickCount + 3);
+            return;
+        }
+        if (trolley != null && entityData.get(boardFront ? FRONT_SEAT : REAR_SEAT) >= 0) {
+            message(player, "passenger_car_full");
+            return;
+        }
+        if (!boardDriver(player, sneaking) && kind == Kind.OPEN_PASSENGER_CAR) message(player, "passenger_car_full");
     }
 
     private void boardTender(ServerLevel level, Player player, boolean sneaking) {
@@ -1059,21 +1085,24 @@ final class TrainVehicle extends VehicleEntity {
     private boolean boardDriver(Player player, boolean sneaking) {
         player.setShiftKeyDown(false);
         if (player.startRiding(this)) {
-            boardingWithSneak = sneaking;
-            boardingKeyGrace = tickCount + 3;
+            if (sneaking) sneakBoarders.put(player.getUUID(), tickCount + 3);
             return true;
         }
         player.setShiftKeyDown(sneaking);
         return false;
     }
 
-    private void keepDriverSeated() {
-        if (!boardingWithSneak || !(getFirstPassenger() instanceof ServerPlayer rider)) return;
-        if (tickCount > boardingKeyGrace && !rider.getLastClientInput().shift() && !rider.isShiftKeyDown()) {
-            boardingWithSneak = false;
-        } else {
-            // The vehicle ticks before its passenger checks the dismount key.
-            rider.setShiftKeyDown(false);
+    private void keepSneakBoardersSeated() {
+        if (sneakBoarders.isEmpty()) return;
+        for (var passenger : getPassengers()) {
+            if (!(passenger instanceof ServerPlayer rider)) continue;
+            var grace = sneakBoarders.get(rider.getUUID());
+            if (grace == null) continue;
+            if (tickCount > grace && !rider.getLastClientInput().shift() && !rider.isShiftKeyDown()) {
+                sneakBoarders.remove(rider.getUUID());
+            } else {
+                rider.setShiftKeyDown(false);
+            }
         }
     }
 
@@ -1144,7 +1173,7 @@ final class TrainVehicle extends VehicleEntity {
             if (kind == Kind.MODEL_60_TENDER && isVehicle()) ejectPassengers();
             if (tenderStock != null) tenderStock.fillFromBucket();
             if (tank != null && (tickCount & 3) == 0 && !supplies.isEmpty()) transferTankContainers();
-            keepDriverSeated();
+            keepSneakBoardersSeated();
             if ((tickCount & 7) == 0) {
                 for (int end = 0; end < links.length; end++) {
                     if (links[end] != null) syncCoupler(end, level.getEntity(links[end]));
@@ -1908,7 +1937,7 @@ final class TrainVehicle extends VehicleEntity {
         var site = issue == null ? null : issue.site();
         lead.vehicle.constructionClearing = null;
         if (site != null && issue.key().equals("construction_clear_log")) {
-            if (ConnectedLogs.supportsTrack(level, site)) return TrackWork.at("bridge_obstruction", site);
+            if (ConnectedLogs.supportsTrack(level, site)) return BridgeWork.obstructed(level, site);
             if (!level.mayInteract(operator, site) || operator.blockActionRestricted(level, site, operator.gameMode())) {
                 return TrackWork.at("bore_protected", site);
             }
@@ -2246,9 +2275,19 @@ final class TrainVehicle extends VehicleEntity {
 
     static boolean ballastSupply(ItemStack stack) { return ballastSupply(stack.getItem()); }
 
-    static boolean ballastSupply(Item item) { return item == Items.GRAVEL || item == Trainmod.BALLAST.asItem(); }
+    static boolean ballastSupply(Item item) {
+        return ordinaryBallastSupply(item) || item == Items.NETHERRACK || item == Trainmod.NETHER_BALLAST.get();
+    }
 
-    BallastMode ballastMode() { return ballastMode; }
+    static boolean ordinaryBallastSupply(Item item) { return item == Items.GRAVEL || item == Trainmod.BALLAST.asItem(); }
+
+    private boolean activeBallastSupply(ItemStack stack) {
+        return ballastMode() == BallastMode.NETHER ? stack.is(Trainmod.NETHER_BALLAST.get()) : ordinaryBallastSupply(stack.getItem());
+    }
+
+    BallastMode ballastMode() {
+        return level().dimension() == Level.NETHER && netherBallastMode != null ? netherBallastMode : ballastMode.forLevel(level());
+    }
 
     boolean ballastWorking() { return working; }
 
@@ -2257,19 +2296,23 @@ final class TrainVehicle extends VehicleEntity {
         message(player, working ? "ballast_on" : "ballast_off");
     }
 
-    int ballastRemainder() { return ballastRemainder; }
+    int ballastRemainder() { return ballastMode() == BallastMode.NETHER ? netherBallastRemainder : ballastRemainder; }
 
     void cycleBallastMode() {
-        ballastMode = ballastMode.next();
+        if (level().dimension() == Level.NETHER) {
+            netherBallastMode = ballastMode() == BallastMode.NETHER ? BallastMode.TRACK_ONLY : BallastMode.NETHER;
+        } else {
+            ballastMode = ballastMode.next();
+        }
     }
 
     private int ballastPortions() {
-        return ballastRemainder + TrackWork.BALLAST_PORTIONS * cargo.getItems().stream()
-            .filter(TrainVehicle::ballastSupply).mapToInt(ItemStack::getCount).sum();
+        return ballastRemainder() + TrackWork.BALLAST_PORTIONS * cargo.getItems().stream()
+            .filter(this::activeBallastSupply).mapToInt(ItemStack::getCount).sum();
     }
 
     private void regulatePassedTrack(ServerLevel level, ServerPlayer operator, BlockPos track) {
-        if (ballastMode != BallastMode.TRACK_ONLY) {
+        if (ballastMode() != BallastMode.TRACK_ONLY) {
             recentBallast.putLast(track.immutable(), operator instanceof FakePlayer ? null : operator.getUUID());
             if (recentBallast.size() > BALLAST_RECHECK_DISTANCE) recentBallast.pollFirstEntry();
         }
@@ -2277,7 +2320,9 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void recheckBallast(ServerLevel level) {
-        if (recentBallast.isEmpty() || ballastMode == BallastMode.TRACK_ONLY || ballastPortions() < TrackWork.BALLAST_PORTIONS) return;
+        var mode = ballastMode();
+        if (recentBallast.isEmpty() || mode == BallastMode.TRACK_ONLY
+            || mode != BallastMode.NETHER && ballastPortions() < TrackWork.BALLAST_PORTIONS) return;
         // Revisit the same slope after a tree or another obstruction has been removed.
         int checks = Math.min(BALLAST_RECHECK_BATCH, recentBallast.size());
         for (int i = 0; i < checks; i++) {
@@ -2294,14 +2339,18 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     void regulate(ServerLevel level, ServerPlayer driver, BlockPos under) {
+        var mode = ballastMode();
         int available = ballastPortions();
-        if (available == 0) return;
-        int used = TrackWork.ballast(level, driver, under, available, ballastMode, workCargo(level));
+        if (available == 0 && mode != BallastMode.NETHER) return;
+        int used = TrackWork.ballast(level, driver, under, available, mode, workCargo(level));
         if (used == 0) return;
-        int blocks = Math.ceilDiv(used - ballastRemainder, TrackWork.BALLAST_PORTIONS);
-        ballastRemainder += blocks * TrackWork.BALLAST_PORTIONS - used;
+        int remainder = ballastRemainder();
+        int blocks = Math.ceilDiv(used - remainder, TrackWork.BALLAST_PORTIONS);
+        remainder += blocks * TrackWork.BALLAST_PORTIONS - used;
+        if (mode == BallastMode.NETHER) netherBallastRemainder = remainder;
+        else ballastRemainder = remainder;
         for (int slot = 0; blocks > 0 && slot < cargo.getContainerSize(); slot++) {
-            if (ballastSupply(cargo.getItem(slot))) blocks -= cargo.removeItem(slot, blocks).getCount();
+            if (activeBallastSupply(cargo.getItem(slot))) blocks -= cargo.removeItem(slot, blocks).getCount();
         }
         TrackWork.playBallastSound(level, driver, used < TrackWork.BALLAST_PORTIONS ? under.above() : under);
     }
@@ -2901,7 +2950,10 @@ final class TrainVehicle extends VehicleEntity {
         if (kind == Kind.BALLAST_CAR) {
             int legacyMode = input.getBooleanOr("WideBallast", false) ? BallastMode.WIDE.ordinal() : BallastMode.NARROW.ordinal();
             ballastMode = BallastMode.byId(input.getIntOr("BallastMode", legacyMode));
+            netherBallastMode = input.getInt("NetherBallastMode").map(id ->
+                id == BallastMode.TRACK_ONLY.ordinal() ? BallastMode.TRACK_ONLY : BallastMode.NETHER).orElse(null);
             ballastRemainder = Math.clamp(input.getIntOr("BallastRemainder", 0), 0, TrackWork.BALLAST_PORTIONS - 1);
+            netherBallastRemainder = Math.clamp(input.getIntOr("NetherBallastRemainder", 0), 0, TrackWork.BALLAST_PORTIONS - 1);
         }
         fuel.load(input);
         entityData.set(HANDBRAKE, input.getBooleanOr("Handbrake", false));
@@ -2949,7 +3001,9 @@ final class TrainVehicle extends VehicleEntity {
         if (craneOwner != null) output.store("CraneOwner", UUIDUtil.CODEC, craneOwner);
         if (kind == Kind.BALLAST_CAR) {
             output.putInt("BallastMode", ballastMode.ordinal());
+            if (netherBallastMode != null) output.putInt("NetherBallastMode", netherBallastMode.ordinal());
             output.putInt("BallastRemainder", ballastRemainder);
+            if (netherBallastRemainder > 0) output.putInt("NetherBallastRemainder", netherBallastRemainder);
         }
         fuel.save(output);
         if (tenderStock != null) output.putInt("TenderWater", tenderStock.water());

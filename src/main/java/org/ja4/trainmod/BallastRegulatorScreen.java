@@ -49,6 +49,7 @@ final class BallastRegulatorScreen extends ContainerScreen {
             case NARROW -> "menu.trainmod.ballast_narrow";
             case WIDE -> "menu.trainmod.ballast_wide";
             case TRACK_ONLY -> "menu.trainmod.ballast_track_only";
+            case NETHER -> "menu.trainmod.ballast_nether";
         });
     }
 

@@ -131,11 +131,11 @@ final class PassengerStationGameTest {
         test.assertTrue(upper.is(Trainmod.TICKET_BOOTH) && upper.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER
             && upper.getValue(HorizontalDirectionalBlock.FACING) == level.getBlockState(booth).getValue(HorizontalDirectionalBlock.FACING),
             "The booth places the window with the same orientation as the counter");
-        first.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER, 2));
-        test.assertTrue(TicketBooth.purchase(level, first, InteractionHand.MAIN_HAND, stop.id()),
+        first.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        test.assertTrue(TicketBooth.issue(level, first, stop.id()),
             "The ticket booth accepts a valid station destination");
-        test.assertTrue(first.getMainHandItem().getCount() == 1 && first.getInventory().countItem(Trainmod.PASSENGER_TICKET.get()) == 1,
-            "The booth exchanges one paper for one passenger ticket");
+        test.assertTrue(first.getInventory().countItem(Trainmod.PASSENGER_TICKET.get()) == 1,
+            "The booth issues a passenger ticket to a player with empty hands");
 
         var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.OPEN_PASSENGER_CAR, rail);
         test.assertTrue(coach.kind.length == TrainVehicle.Kind.LONG_FLATCAR.length, "The open coach uses the long flatcar length");

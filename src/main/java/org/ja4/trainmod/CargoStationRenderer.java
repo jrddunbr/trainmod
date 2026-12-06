@@ -56,6 +56,9 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
         new VehicleModels.Box(0x282c30, -3, 11, -2, 6, 7, 4)));
     private final ModelPart signalLens = TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(0xffffff, -2, 12.5f, 2, 4, 4, 0.5f))).get(0xffffff);
+    private final ModelPart fluidLens = TrainClient.bakeColoredCubes(List.of(
+        new VehicleModels.Box(0xffffff, -1.6f, 15.4f, -1.6f, 3.2f, 1.2f, 3.2f),
+        new VehicleModels.Box(0xffffff, -1.05f, 16.6f, -1.05f, 2.1f, 0.45f, 2.1f))).get(0xffffff);
 
     private static List<VehicleModels.Box> cradleRails() {
         var boxes = new ArrayList<VehicleModels.Box>();
@@ -75,6 +78,7 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
         float yaw;
         float angle;
         int signalColor;
+        boolean fluidLamp;
     }
 
     @Override
@@ -90,6 +94,11 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
                                    ModelFeatureRenderer.@Nullable CrumblingOverlay breaking) {
         BlockEntityRenderer.super.extractRenderState(machine, state, partial, camera, breaking);
         state.pivot = null;
+        state.fluidLamp = machine.kind.fluid && machine.transferFrame();
+        if (state.fluidLamp) {
+            state.signalColor = machine.loading() ? 0x48f47a : 0xffa126;
+            return;
+        }
         if (machine.kind != CargoStation.Kind.ROTARY_UNLOADER || machine.getLevel() == null) return;
         var point = TrackGeometry.origin(machine.center());
         state.pivot = point.subtract(Vec3.atLowerCornerOf(machine.getBlockPos())).add(0, PIVOT, 0);
@@ -112,6 +121,14 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
 
     @Override
     public void submit(State state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
+        if (state.fluidLamp) {
+            pose.pushPose();
+            pose.translate(0.5, 0, 0.5);
+            collector.submitModelPart(fluidLens, pose, MATERIAL, LightCoordsUtil.FULL_BRIGHT,
+                OverlayTexture.NO_OVERLAY, null, 0xff000000 | state.signalColor, 0);
+            pose.popPose();
+            return;
+        }
         if (state.pivot == null) return;
         pose.pushPose();
         pose.translate(state.pivot.x, state.pivot.y, state.pivot.z);

@@ -98,6 +98,13 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new, p -> p.strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+    static final DeferredBlock<Turntable> TURNTABLE = BLOCKS.registerBlock("turntable", Turntable::new,
+        p -> p.strength(3, 9).sound(SoundType.STONE).noOcclusion().dynamicShape().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredItem<Turntable.Kit> TURNTABLE_KIT = ITEMS.registerItem("turntable",
+        p -> new Turntable.Kit(TURNTABLE.get(), p.useBlockDescriptionPrefix()));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Turntable.Machine>> TURNTABLE_ENTITY =
+        BLOCK_ENTITIES.register("turntable", () -> new BlockEntityType<>(Turntable.Machine::new, TURNTABLE.get()));
+    static final DeferredItem<Item> NETHER_BALLAST = ITEMS.registerSimpleItem("nether_ballast");
     static final DeferredBlock<Block> BORE_BULKHEAD = BLOCKS.registerBlock("bore_bulkhead", Block::new,
         p -> p.strength(2.0f, 6.0f).sound(SoundType.STONE).requiresCorrectToolForDrops()
             .overrideLootTable(net.minecraft.world.level.block.Blocks.COBBLESTONE.getLootTable()));
@@ -151,8 +158,20 @@ public final class Trainmod {
     static final DeferredHolder<MenuType<?>, MenuType<CargoStationMenu>> CARGO_STATION_MENU =
         MENUS.register("cargo_station", () -> new MenuType<>(CargoStationMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<CargoStationMenu>> ROTARY_UNLOADER_MENU =
-        MENUS.register("rotary_unloader", () -> new MenuType<>((id, inventory) -> new CargoStationMenu(id, inventory, true),
+        MENUS.register("rotary_unloader", () -> new MenuType<>((id, inventory) -> new CargoStationMenu(id, inventory, CargoStationMenu.Layout.ROTARY),
             FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<CargoStationMenu>> SIDE_CARGO_MENU =
+        MENUS.register("side_cargo", () -> new MenuType<>((id, inventory) -> new CargoStationMenu(id, inventory, CargoStationMenu.Layout.CRATE),
+            FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredBlock<SteamSupplyStation> WATER_TOWER = BLOCKS.registerBlock("water_tower",
+        p -> new SteamSupplyStation(SteamSupplyStation.Kind.WATER_TOWER, p),
+        p -> p.strength(2.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredBlock<SteamSupplyStation> COAL_BUNKER = BLOCKS.registerBlock("coal_bunker",
+        p -> new SteamSupplyStation(SteamSupplyStation.Kind.COAL_BUNKER, p),
+        p -> p.strength(2.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SteamSupplyStation.Machine>> STEAM_SUPPLY_ENTITY =
+        BLOCK_ENTITIES.register("steam_supply_station", () -> new BlockEntityType<>(SteamSupplyStation.Machine::new,
+            WATER_TOWER.get(), COAL_BUNKER.get()));
     static final DeferredHolder<MenuType<?>, MenuType<FuelGeneratorMenu>> FUEL_GENERATOR_MENU =
         MENUS.register("fuel_generator", () -> new MenuType<>(FuelGeneratorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<TransformerBank> TRANSFORMER_BANK = BLOCKS.registerBlock("transformer_bank", TransformerBank::new,
@@ -216,8 +235,12 @@ public final class Trainmod {
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM = BLOCKS.registerBlock("dark_wood_station_platform",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+    static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM_EDGE = BLOCKS.registerBlock("dark_wood_station_platform_edge",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
     static final DeferredBlock<StationFurniture> STONE_PLATFORM = BLOCKS.registerBlock("stone_station_platform",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<StationFurniture> STONE_PLATFORM_EDGE = BLOCKS.registerBlock("stone_station_platform_edge",
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
@@ -311,6 +334,8 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(WREATH_CRATE);
         ITEMS.registerSimpleBlockItem(RAIL_EXTRUDER);
         ITEMS.registerSimpleBlockItem(FUEL_GENERATOR);
+        ITEMS.registerItem("water_tower", p -> new SteamSupplyStation.Kit(WATER_TOWER.get(), p.useBlockDescriptionPrefix()));
+        ITEMS.registerItem("coal_bunker", p -> new SteamSupplyStation.Kit(COAL_BUNKER.get(), p.useBlockDescriptionPrefix()));
         for (var kind : CargoStation.Kind.values()) {
             var block = BLOCKS.registerBlock(kind.id(), properties -> new CargoStation(kind, properties),
                 properties -> properties.strength(3).sound(kind == CargoStation.Kind.WOOD_LOADING_DOCK ? SoundType.WOOD
@@ -335,8 +360,8 @@ public final class Trainmod {
         ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
             p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("station_lamp", p -> new StationLamp.Kit(STATION_LAMP.get(), p.useBlockDescriptionPrefix()));
-        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, DARK_WOOD_PLATFORM, STONE_PLATFORM, STATION_SIGN, INTERLOCKING_SIGN,
-            TRACK_LOCATION_SIGN, STATION_BENCH)) {
+        for (var block : java.util.List.of(STATION_PLATFORM, STATION_PLATFORM_EDGE, DARK_WOOD_PLATFORM, DARK_WOOD_PLATFORM_EDGE,
+            STONE_PLATFORM, STONE_PLATFORM_EDGE, STATION_SIGN, INTERLOCKING_SIGN, TRACK_LOCATION_SIGN, STATION_BENCH)) {
             ITEMS.registerSimpleBlockItem(block);
         }
         for (var block : java.util.List.of(STEEL_GIRDER, CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY)) {
@@ -366,7 +391,6 @@ public final class Trainmod {
             .icon(() -> new ItemStack(VEHICLE_ITEMS.get(TrainVehicle.Kind.LOCOMOTIVE).get()))
             .displayItems((parameters, output) -> ITEMS.getEntries().stream().filter(item -> item != BUILDER && item != retiredSignal
                 && item != retiredTrestle && item != retiredStoneArch
-                && !item.getId().getPath().equals("side_loader") && !item.getId().getPath().equals("side_unloader")
                 && (item != DIESEL_BUCKET || parameters.holders().lookupOrThrow(Registries.ITEM)
                     .get(VehicleFuel.EXTERNAL_DIESEL)
                     .map(net.minecraft.core.HolderSet::size).orElse(0) == 0)).forEach(item -> output.accept(item.get())))
@@ -391,9 +415,11 @@ public final class Trainmod {
         bus.addListener(RailwayConsole::register);
         NeoForge.EVENT_BUS.addListener(RailwayConsole::loggedOut);
         NeoForge.EVENT_BUS.addListener(TrainVehicle::interactWithTrolleyDriver);
+        NeoForge.EVENT_BUS.addListener(TrainVehicle::boardOnAttack);
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
         bus.addListener(CargoStation::registerCapabilities);
+        bus.addListener(SteamSupplyStation::registerCapabilities);
         bus.addListener(BatteryPack::registerCapabilities);
         bus.addListener(TransformerBank::registerCapabilities);
         bus.addListener(CatenaryOverlay::register);

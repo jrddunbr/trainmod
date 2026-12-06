@@ -17,6 +17,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -25,6 +26,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.transfer.fluid.FluidResource;
+import net.neoforged.neoforge.transfer.item.ItemResource;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 final class CargoStationGameTest {
@@ -203,16 +205,18 @@ final class CargoStationGameTest {
         var center = test.absolutePos(new BlockPos(10, 110, 10));
         var player = playerAt(test, center.west(2));
         var loader = Trainmod.CARGO_STATIONS.get(CargoStation.Kind.FLUID_LOADER).get();
-        var loaderPos = center.west().above();
+        var loaderPos = center.west();
         var target = center.south(4);
         var unloader = Trainmod.CARGO_STATIONS.get(CargoStation.Kind.FLUID_UNLOADER).get();
-        var unloaderPos = target.west().below();
+        var unloaderPos = target.west();
         for (int step = -2; step <= 6; step++) RailwayGameTests.straight(level, center.south(step), 0);
         test.assertTrue(loader.place(level, player, center, Direction.SOUTH)
             && unloader.place(level, player, target, Direction.SOUTH), "Fluid stations install on two straight sections");
-        test.assertTrue(level.getBlockState(center.west()).isAir() && level.getBlockState(center.above(2)).isAir()
-            && level.getBlockState(target.west()).isAir() && level.getBlockState(target.below(2)).isAir(),
-            "Each fluid station uses one equipment cube beside its track");
+        test.assertTrue(level.getBlockState(loaderPos).is(loader) && level.getBlockState(unloaderPos).is(unloader)
+            && level.getBlockState(loaderPos.above()).isAir() && level.getBlockState(unloaderPos.below()).isAir()
+            && level.getBlockState(center).is(Trainmod.CARGO_STATION_RAIL.get())
+            && level.getBlockState(target).is(Trainmod.CARGO_STATION_RAIL.get()),
+            "Each tank is at rail height and installs its own straight track");
         var loaderMachine = (CargoStation.Machine) level.getBlockEntity(loaderPos);
         loaderMachine.whitelist = true;
         loaderMachine.setFilter(0, new ItemStack(Items.WATER_BUCKET));
@@ -220,6 +224,12 @@ final class CargoStationGameTest {
         var lava = FluidResource.of(Fluids.LAVA);
         var input = level.getCapability(Capabilities.Fluid.BLOCK, loaderPos, Direction.WEST);
         var output = level.getCapability(Capabilities.Fluid.BLOCK, unloaderPos, Direction.WEST);
+        for (var side : Direction.values()) {
+            if (side == Direction.WEST) continue;
+            test.assertTrue(level.getCapability(Capabilities.Fluid.BLOCK, loaderPos, side) == null
+                && level.getCapability(Capabilities.Fluid.BLOCK, unloaderPos, side) == null,
+                "Only the tank's back side exposes a fluid pipe port");
+        }
         var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TANK_CAR, center);
         var tank = car.getCapability(Capabilities.Fluid.ENTITY, Direction.UP);
         try (var txn = Transaction.openRoot()) {
@@ -228,6 +238,13 @@ final class CargoStationGameTest {
                 "Fluid automation honors filter and port direction");
             txn.commit();
         }
+        var menu = new CargoStationMenu(1, player.getInventory(), loaderMachine);
+        test.assertTrue(menu.clickMenuButton(player, 1) && !loaderMachine.loading(), "The loader switches to export in its GUI");
+        try (var txn = Transaction.openRoot()) {
+            test.assertTrue(input.extract(0, water, 1000, txn) == 1000 && input.insert(0, water, 1000, txn) == 0,
+                "The same back port immediately switches to extraction");
+        }
+        test.assertTrue(menu.clickMenuButton(player, 1) && loaderMachine.loading(), "The tank switches back to import");
         test.runAfterDelay(16, () -> {
             test.assertTrue(tank.getResource(0).equals(water) && tank.getAmountAsInt(0) == 3000,
                 "A parked tank car fills from a filtered fluid loader");
@@ -243,18 +260,88 @@ final class CargoStationGameTest {
             test.assertTrue(player.getMainHandItem().is(Items.WATER_BUCKET) && output.getAmountAsInt(0) == 2000,
                 "Vanilla buckets can collect fluid from the unloader");
             player.setPos(Vec3.atBottomCenterOf(unloaderPos.west()));
+            var unloaderMachine = (CargoStation.Machine) level.getBlockEntity(unloaderPos);
+            var unloaderMenu = new CargoStationMenu(2, player.getInventory(), unloaderMachine);
+            test.assertTrue(unloaderMenu.clickMenuButton(player, 1) && unloaderMachine.loading(),
+                "An unloader can also be configured to import");
             player.gameMode.destroyBlock(unloaderPos);
             var kits = level.getEntitiesOfClass(ItemEntity.class, new AABB(unloaderPos).inflate(2), e -> e.getItem().is(unloader.asItem()));
             test.assertTrue(kits.size() == 1, "Breaking the controller returns exactly one unloader kit");
             var recovered = kits.getFirst().getItem();
             var contents = recovered.get(Trainmod.CARGO_STATION_CONTENTS.get());
-            test.assertTrue(contents.amount() == 2000 && contents.fluid().equals(water), "The kit retains buffered fluid");
+            test.assertTrue(contents.amount() == 2000 && contents.fluid().equals(water) && contents.loading(),
+                "The kit retains buffered fluid and the custom mode");
             kits.getFirst().discard();
             player.setItemInHand(InteractionHand.MAIN_HAND, recovered.copy());
             player.setYRot(0);
             test.assertTrue(unloader.asItem().useOn(useAt(player, target.below())).consumesAction(), "The recovered kit can be reinstalled on the roadbed");
             var relocated = (CargoStation.Machine) level.getBlockEntity(unloaderPos);
-            test.assertTrue(relocated != null && relocated.fluid.getAmountAsInt(0) == 2000, "The reinstalled unloader restores all buffered fluid");
+            test.assertTrue(relocated != null && relocated.fluid.getAmountAsInt(0) == 2000 && relocated.loading(),
+                "The reinstalled unloader restores its fluid and selected direction");
+            car.discard();
+            level.getServer().getPlayerList().remove(player);
+            test.succeed();
+        });
+    }
+
+    static void sideCrates(GameTestHelper test) {
+        var level = test.getLevel();
+        var track = test.absolutePos(new BlockPos(10, 110, 10));
+        var player = playerAt(test, track.west(3));
+        var firstPos = track.west(2).north();
+        var secondPos = track.west(2).south();
+        var crate = Trainmod.CARGO_STATIONS.get(CargoStation.Kind.SIDE_UNLOADER).get();
+        for (int step = -3; step <= 3; step++) RailwayGameTests.straight(level, track.south(step), 0);
+        var ordinaryTrack = level.getBlockState(track);
+        var stoneEdge = Trainmod.STONE_PLATFORM_EDGE.get().defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        var woodEdge = Trainmod.DARK_WOOD_PLATFORM_EDGE.get().defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        level.setBlockAndUpdate(track.west().north(2), woodEdge);
+        level.setBlockAndUpdate(track.west().north(), stoneEdge);
+        level.setBlockAndUpdate(track.west(), woodEdge);
+        level.setBlockAndUpdate(track.west().south(), stoneEdge);
+        for (var pos : List.of(firstPos, secondPos)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            var kit = new ItemStack(crate);
+            player.setItemInHand(InteractionHand.MAIN_HAND, kit);
+            test.assertTrue(crate.asItem().useOn(useAt(player, pos.below())).consumesAction() && kit.isEmpty()
+                && level.getBlockState(pos).is(crate) && level.getBlockState(track) == ordinaryTrack,
+                "A side unloader places one crate and leaves the existing rail untouched");
+        }
+        var first = (CargoStation.Machine) level.getBlockEntity(firstPos);
+        var second = (CargoStation.Machine) level.getBlockEntity(secondPos);
+        var menu = new CargoStationMenu(2, player.getInventory(), second);
+        test.assertTrue(menu.crate() && menu.clickMenuButton(player, 2) && second.requiresPower(),
+            "The crate's GUI enables required redstone operation");
+        test.assertTrue(menu.clickMenuButton(player, 1) && second.loading() && menu.clickMenuButton(player, 1) && !second.loading(),
+            "One side crate switches between loading and unloading independently of redstone control");
+        var sample = ItemResource.of(Items.COPPER_INGOT);
+        for (var side : Direction.values()) {
+            var port = level.getCapability(Capabilities.Item.BLOCK, secondPos, side);
+            try (var txn = Transaction.openRoot()) {
+                test.assertTrue(port.size() == 1 && port.insert(0, sample, 1, txn) == 1 && port.extract(0, sample, 1, txn) == 1,
+                    "Every crate face can insert and extract from the one buffer slot");
+            }
+        }
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LONG_FLATCAR, track);
+        car.cargo.setItem(0, new ItemStack(Items.SAND, 64));
+        car.cargo.setItem(1, new ItemStack(Items.GRAVEL, 16));
+        test.runAfterDelay(12, () -> {
+            test.assertTrue(first.buffer.isEmpty() && second.buffer.isEmpty(), "A partially aligned platform edge cannot unload the car");
+            level.setBlockAndUpdate(track.west().south(2), stoneEdge);
+        });
+        test.runAfterDelay(24, () -> {
+            test.assertTrue(first.buffer.countItem(Items.SAND) == 64 && second.buffer.isEmpty(),
+                "The first crate unloads along the continuous edge, and the unpowered second crate waits");
+            level.setBlockAndUpdate(secondPos.west(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        });
+        test.runAfterDelay(36, () -> {
+            test.assertTrue(car.cargo.isEmpty() && second.buffer.countItem(Items.GRAVEL) == 16,
+                "Multiple crates serve the same car when the complete platform edge is in range");
+            player.gameMode.destroyBlock(secondPos);
+            var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(secondPos).inflate(2), e -> e.getItem().is(crate.asItem()));
+            test.assertTrue(level.getBlockState(firstPos).is(crate) && level.getBlockState(track) == ordinaryTrack
+                && drops.size() == 1 && drops.getFirst().getItem().get(Trainmod.CARGO_STATION_CONTENTS.get()).requiresPower(),
+                "Dismantling the crate leaves the platform and track in place and retains its redstone setting");
             car.discard();
             level.getServer().getPlayerList().remove(player);
             test.succeed();
@@ -420,8 +507,10 @@ final class CargoStationGameTest {
         var player = playerAt(test, root.east());
         var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TANK_CAR, root);
         Vec3 door = new Vec3(0.4, 0.75, 0);
+        player.setShiftKeyDown(true);
         car.interact(player, InteractionHand.MAIN_HAND, door);
-        test.assertTrue(player.containerMenu instanceof TankCarMenu, "An empty-hand interaction opens the tank car inventory");
+        player.setShiftKeyDown(false);
+        test.assertTrue(player.containerMenu instanceof TankCarMenu, "A sneak interaction opens the tank car inventory");
         var menu = (TankCarMenu) player.containerMenu;
         menu.setCarried(new ItemStack(Items.WATER_BUCKET));
         menu.clicked(TankCarMenu.INTO_TANK, 0, net.minecraft.world.inventory.ContainerInput.PICKUP, player);

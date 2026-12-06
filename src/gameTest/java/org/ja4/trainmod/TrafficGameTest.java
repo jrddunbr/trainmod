@@ -1523,6 +1523,13 @@ final class TrafficGameTest {
         var textSlot = net.minecraft.world.level.block.entity.SignTextSlot.FRONT;
         var signEntity = (StationSign.Board) level.getBlockEntity(sign);
         var editor = test.makeMockServerPlayerInLevel();
+        editor.setPos(Vec3.atBottomCenterOf(stand.south()));
+        editor.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Trainmod.CTC_TERMINAL.get()));
+        var state = level.getBlockState(stand);
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(stand), Direction.SOUTH, stand, false);
+        test.assertTrue(Trainmod.STAND.get().useWithoutItem(state, level, stand, editor, hit).consumesAction()
+            && level.getBlockState(stand) == state, "The offhand CTC terminal opens the stand without throwing it");
+        editor.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
         var empty = net.minecraft.server.network.FilteredText.EMPTY;
         signEntity.setAllowedPlayerEditor(editor.getUUID());
         signEntity.updateSignText(editor, textSlot, List.of(net.minecraft.server.network.FilteredText.passThrough("Summit"), empty, empty, empty));

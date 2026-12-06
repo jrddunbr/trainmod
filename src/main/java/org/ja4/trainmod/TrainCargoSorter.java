@@ -18,10 +18,11 @@ final class TrainCargoSorter {
     private TrainCargoSorter() {}
 
     private enum Load {
-        BALLAST, TRACK, TIMBER, COBBLESTONE, DIRT, OTHER;
+        BALLAST, NETHER_BALLAST, TRACK, TIMBER, COBBLESTONE, DIRT, OTHER;
 
         static Load of(ItemStack stack) {
-            if (TrainVehicle.ballastSupply(stack)) return BALLAST;
+            if (TrainVehicle.ordinaryBallastSupply(stack.getItem())) return BALLAST;
+            if (stack.is(Items.NETHERRACK) || stack.is(Trainmod.NETHER_BALLAST.get())) return NETHER_BALLAST;
             if (FreightLoad.railItem(stack) || stack.is(Trainmod.TIE_BUNDLE.get())) return TRACK;
             if (stack.is(ItemTags.LOGS)) return TIMBER;
             if (stack.is(Items.COBBLESTONE)) return COBBLESTONE;
@@ -31,12 +32,17 @@ final class TrainCargoSorter {
 
         int priority(TrainVehicle car) {
             return switch (car.kind) {
-                case BALLAST_CAR -> this == BALLAST ? (car.ballastWorking() ? -1 : 0) : 6;
+                case BALLAST_CAR -> suitableRegulator(car) ? (car.ballastWorking() ? -1 : 0) : 6;
                 case FLATCAR, LONG_FLATCAR -> this == TRACK ? 1 : 2;
                 case GONDOLA -> this == TRACK ? 2 : 1;
                 case BOXCAR -> 3;
                 default -> 4; // The bore's excavation buffers are overflow storage.
             };
+        }
+
+        boolean suitableRegulator(TrainVehicle car) {
+            boolean nether = car.ballastMode() == TrainVehicle.BallastMode.NETHER;
+            return nether ? this == NETHER_BALLAST : this == BALLAST;
         }
     }
 
@@ -132,7 +138,7 @@ final class TrainCargoSorter {
     }
 
     private static boolean plan(List<Stock> stock, List<Bin> bins, List<Bin> regulators, boolean separate) {
-        var remaining = shareBallast(stock, regulators);
+        var remaining = shareBallast(stock, regulators.stream().filter(bin -> Load.BALLAST.suitableRegulator(bin.car())).toList());
         if (separate) remaining = separateLoads(remaining, bins, regulators);
         var destinations = new EnumMap<Load, List<Bin>>(Load.class);
         for (var item : remaining) {
@@ -160,7 +166,8 @@ final class TrainCargoSorter {
         var groups = new LinkedHashMap<Item, List<Stock>>();
         for (var item : stock) {
             // Keep ballast accessible to the work cars before dedicating any freight space.
-            var remainder = item.load() == Load.BALLAST ? store(item, regulators) : item;
+            var remainder = item.load() == Load.BALLAST || item.load() == Load.NETHER_BALLAST
+                ? store(item, regulators.stream().filter(bin -> item.load().suitableRegulator(bin.car())).toList()) : item;
             if (remainder != null) groups.computeIfAbsent(item.stack().getItem(), ignored -> new ArrayList<>()).add(remainder);
         }
         var inventory = available.getFirst().cargo();

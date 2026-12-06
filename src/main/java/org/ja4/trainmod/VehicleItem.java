@@ -67,6 +67,7 @@ final class VehicleItem extends Item {
         Vec3 forward = context.getPlayer().getViewVector(1).multiply(1, 0, 1);
         RailNetwork.Position position = RailNetwork.locate(level, cell, TrackGeometry.origin(cell), forward);
         if (TrackBlock.broken(level.getBlockState(cell)) || position == null
+            || Turntable.atTrack(level, position.rail().root()) instanceof Turntable.Machine table && table.turning()
             || position.point().distanceToSqr(TrackGeometry.origin(cell)) > 0.8) {
             context.getPlayer().sendOverlayMessage(Component.translatable("message.trainmod.place_vehicle"));
             return InteractionResult.FAIL;

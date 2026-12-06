@@ -1,0 +1,13 @@
+{
+  "type": "neoforge:add_table",
+  "condition": {
+    "type": "minecraft:any_of",
+    "terms": [
+      {"type": "neoforge:loot_table_id", "loot_table_id": "minecraft:chests/simple_dungeon"},
+      {"type": "neoforge:loot_table_id", "loot_table_id": "minecraft:chests/abandoned_mineshaft"},
+      {"type": "neoforge:loot_table_id", "loot_table_id": "minecraft:chests/village/village_toolsmith"},
+      {"type": "neoforge:loot_table_id", "loot_table_id": "minecraft:chests/village/village_weaponsmith"}
+    ]
+  },
+  "table": "trainmod:chests/railroad_components"
+}

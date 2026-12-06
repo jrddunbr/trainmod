@@ -306,7 +306,9 @@ final class CatenaryPowerGameTest {
             RailwayGameTests.straight(level, track, 0);
             var shunter = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BATTERY_SHUNTER, track);
             player.setPos(Vec3.atBottomCenterOf(track.east()));
+            player.setShiftKeyDown(true);
             shunter.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            player.setShiftKeyDown(false);
             var shunterMenu = (BatteryShunterMenu) player.containerMenu;
             test.assertTrue(shunterMenu.getSlot(0).safeInsert(portable).isEmpty(), "The charged pack can be moved into a stranded BS1");
             shunter.chargeReserve(level);
@@ -686,10 +688,12 @@ final class CatenaryPowerGameTest {
             .stream().findFirst().orElseThrow();
         test.assertTrue(driver.getMainHandItem().isEmpty(), "The battery shunter kit places the new rolling stock");
 
+        driver.setShiftKeyDown(true);
         shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        driver.setShiftKeyDown(false);
         test.assertTrue(driver.containerMenu instanceof BatteryShunterMenu menu && menu.percent() == 0
             && !menu.getSlot(0).mayPlace(new ItemStack(Items.REDSTONE)) && driver.getVehicle() == null,
-            "Normal interaction shows the empty charge and a slot restricted to FE items");
+            "Shift-right-click shows the empty charge and a slot restricted to FE items");
         shunter.updateDataBeforeSync();
         test.assertTrue(shunter.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.BATTERY, 0))),
             "An empty battery slot adds no portable pack gauge");
@@ -698,7 +702,7 @@ final class CatenaryPowerGameTest {
         Vec3 seat = shunter.currentFrame(shunter.position()).world(VehicleModels.batteryShunterSeat());
         test.assertTrue(shunter.getControllingPassenger() == driver
             && shunter.getPassengerRidingPosition(driver).distanceToSqr(seat) < 1e-8,
-            "Sneak-use mounts the player at the visible seat and gives them the controls");
+            "Right-click mounts the player at the visible seat and gives them the controls");
 
         double start = shunter.getZ();
         BlockPos charger = track.east();
@@ -719,7 +723,9 @@ final class CatenaryPowerGameTest {
             level.removeBlock(charger, false);
             driver.stopRiding();
             driver.setPos(Vec3.atBottomCenterOf(track.east(2)));
+            driver.setShiftKeyDown(true);
             shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            driver.setShiftKeyDown(false);
             var menu = (BatteryShunterMenu) driver.containerMenu;
             var batteryPack = new ItemStack(Items.AMETHYST_SHARD, 2);
             batteryPack.set(DataComponents.CUSTOM_NAME, RailwayGameTests.TEST_BATTERY);
@@ -765,7 +771,6 @@ final class CatenaryPowerGameTest {
     }
 
     private static void boardBatteryShunter(ServerPlayer driver, TrainVehicle shunter) {
-        driver.setShiftKeyDown(true);
         shunter.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
     }
 

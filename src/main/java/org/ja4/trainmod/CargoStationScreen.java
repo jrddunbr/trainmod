@@ -9,6 +9,7 @@ import net.minecraft.world.entity.player.Inventory;
 final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu> {
     private Button mode;
     private Button direction;
+    private Button power;
 
     CargoStationScreen(CargoStationMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, 176, 186 + menu.extraBufferHeight());
@@ -20,21 +21,35 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
         super.init();
         mode = addRenderableWidget(Button.builder(modeLabel(), button -> minecraft.gameMode.handleInventoryButtonClick(menu.containerId, 0))
             .bounds(leftPos + 93, topPos + 16, 75, 14).build());
-        direction = addRenderableWidget(Button.builder(directionLabel(), button -> minecraft.gameMode.handleInventoryButtonClick(menu.containerId, 1))
-            .bounds(leftPos + 8, topPos + 60, 75, 12).build());
-        direction.visible = menu.dock();
+        direction = addRenderableWidget(Button.builder(directionLabel(), button ->
+            minecraft.gameMode.handleInventoryButtonClick(menu.containerId, 1))
+            .bounds(leftPos + 8, topPos + 60, 88, 12).build());
+        power = addRenderableWidget(Button.builder(powerLabel(), button -> minecraft.gameMode.handleInventoryButtonClick(menu.containerId, 2))
+            .bounds(leftPos + 8, topPos + 76, 88, 12).build());
+        power.visible = menu.crate();
+        direction.visible = hasTransferControl();
     }
 
     @Override
     protected void containerTick() {
         super.containerTick();
         mode.setMessage(modeLabel());
-        direction.visible = menu.dock();
+        direction.visible = hasTransferControl();
         direction.setMessage(directionLabel());
+        power.visible = menu.crate();
+        power.setMessage(powerLabel());
     }
 
+    private boolean hasTransferControl() { return menu.dock() || menu.fluid() || menu.crate(); }
+
     private Component directionLabel() {
+        if (menu.fluid()) return Component.translatable(menu.loading()
+            ? "menu.trainmod.cargo_fluid_import" : "menu.trainmod.cargo_fluid_export");
         return Component.translatable(menu.loading() ? "menu.trainmod.dock_load" : "menu.trainmod.dock_unload");
+    }
+
+    private Component powerLabel() {
+        return Component.translatable(menu.requiresPower() ? "menu.trainmod.cargo_requires_power" : "menu.trainmod.cargo_always_on");
     }
 
     private Component modeLabel() {
@@ -50,9 +65,9 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
         graphics.fill(leftPos + 3, topPos + 3, leftPos + imageWidth - 3, topPos + imageHeight - 3, 0xffc6c6c6);
         for (var slot : menu.slots) if (slot.isActive()) slotBackground(graphics, slot.x - 1, slot.y - 1);
         if (menu.fluid()) {
-            graphics.fill(leftPos + 8, topPos + 75, leftPos + 168, topPos + 87, 0xff555555);
-            graphics.fill(leftPos + 9, topPos + 76, leftPos + 9 + menu.fluidAmount() * 158 / CargoStation.BUFFER_CAPACITY,
-                topPos + 86, 0xff52798e);
+            graphics.fill(leftPos + 8, topPos + 86, leftPos + 168, topPos + 91, 0xff555555);
+            graphics.fill(leftPos + 9, topPos + 87, leftPos + 9 + menu.fluidAmount() * 158 / CargoStation.BUFFER_CAPACITY,
+                topPos + 90, 0xff52798e);
         }
     }
 
@@ -70,6 +85,7 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
         Component buffer = menu.fluid()
             ? Component.translatable("menu.trainmod.cargo_fluid_buffer", menu.fluidAmount(), CargoStation.BUFFER_CAPACITY)
             : Component.translatable("menu.trainmod.cargo_item_buffer");
-        graphics.text(font, buffer, menu.dock() ? 93 : 8, 63, 0xff404040, false);
+        int x = menu.crate() ? 137 - font.width(buffer) / 2 : menu.dock() ? 104 : 8;
+        graphics.text(font, buffer, x, menu.fluid() ? 76 : 63, 0xff404040, false);
     }
 }

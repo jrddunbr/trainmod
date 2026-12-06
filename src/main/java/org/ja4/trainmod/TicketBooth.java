@@ -3,15 +3,12 @@ package org.ja4.trainmod;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
 import net.minecraft.util.Prediction;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -99,19 +96,9 @@ final class TicketBooth extends DoublePlantBlock {
         return state.getValue(StationFurniture.LOW) ? Shapes.or(LOWER.get(facing), PLINTH.get(facing)) : LOWER.get(facing);
     }
 
-    @Override
-    protected InteractionResult useItemOn(ItemStack held, BlockState state, Level level, BlockPos pos,
-                                           Player player, InteractionHand hand, BlockHitResult hit) {
-        if (!held.is(Items.PAPER)) return InteractionResult.TRY_WITH_EMPTY_HAND;
-        if (player instanceof net.minecraft.server.level.ServerPlayer server) RailwayConsole.ticket(server, pos, hand);
-        return InteractionResult.SUCCESS;
-    }
-
-    static boolean purchase(net.minecraft.server.level.ServerLevel level, Player player, InteractionHand hand, java.util.UUID id) {
+    static boolean issue(net.minecraft.server.level.ServerLevel level, Player player, java.util.UUID id) {
         var station = StationDestinations.get(level).byId(id);
-        var held = player.getItemInHand(hand);
-        if (station == null || !held.is(Items.PAPER)) return false;
-        held.consume(1, player);
+        if (station == null) return false;
         player.getInventory().placeItemBackInInventory(Timetable.ticket(level, station), Prediction.SERVER_ONLY);
         return true;
     }
@@ -119,7 +106,7 @@ final class TicketBooth extends DoublePlantBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                 BlockHitResult hit) {
-        if (!level.isClientSide()) player.sendOverlayMessage(Component.translatable("message.trainmod.ticket_booth_paper"));
+        if (player instanceof net.minecraft.server.level.ServerPlayer server) RailwayConsole.ticket(server, pos);
         return InteractionResult.SUCCESS;
     }
 }

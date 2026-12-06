@@ -39,11 +39,13 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         .weigher((GeometryKey key, Geometry value) -> Math.max(1, value.quads()))
         .build(CacheLoader.from(this::generate));
     private final Material.Baked gravel;
+    private final Material.Baked netherBallast;
+    private final BakedQuad.MaterialInfo netherBallastMaterial;
     private final Material.Baked wood;
     private final Material.Baked steel;
     private final int flags;
 
-    private enum Part { RAILS, BRIDGE_GUARDS, TIES, BALLAST, JOINED_BALLAST }
+    private enum Part { RAILS, BRIDGE_GUARDS, TIES, BALLAST, JOINED_BALLAST, NETHER_BALLAST }
 
     private record Layout(TrackGeometry.Kind kind, TrackGeometry.Shape shape) {
         // TrackGeometry supplies interned shapes. Cache lookups can skip hashing their routes and cells.
@@ -65,6 +67,8 @@ final class TrackRenderModel implements DynamicBlockStateModel {
 
     private TrackRenderModel(ModelBaker baker) {
         gravel = material(baker, Identifier.withDefaultNamespace("block/gravel"));
+        netherBallast = material(baker, Identifier.fromNamespaceAndPath(Trainmod.ID, "block/nether_ballast"));
+        netherBallastMaterial = quadMaterial(netherBallast, Direction.UP);
         wood = material(baker, Identifier.fromNamespaceAndPath(Trainmod.ID, "block/creosote"));
         steel = material(baker, Identifier.fromNamespaceAndPath(Trainmod.ID, "block/steel_head"));
         var web = material(baker, Identifier.fromNamespaceAndPath(Trainmod.ID, "block/steel_web"));
@@ -72,7 +76,8 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         materials.put(RailMesh.Surface.WEB, quadMaterial(web, null));
         materials.put(RailMesh.Surface.TIE, quadMaterial(wood, null));
         materials.put(RailMesh.Surface.BALLAST, quadMaterial(gravel, Direction.UP));
-        flags = materials.values().stream().mapToInt(BakedQuad.MaterialInfo::flags).reduce(0, (a, b) -> a | b);
+        flags = materials.values().stream().mapToInt(BakedQuad.MaterialInfo::flags)
+            .reduce(netherBallastMaterial.flags(), (a, b) -> a | b);
     }
 
     private static Material.Baked material(ModelBaker baker, Identifier sprite) {
@@ -110,9 +115,11 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         BentTrackModel.deformParts(state, parts, first, true);
         if (TrackBlock.ballasted(state)) {
             first = parts.size();
-            boolean raised = level.getBlockState(pos.below()).is(Trainmod.BALLAST.get());
-            add(parts, new GeometryKey(layout, bank, raised ? Part.JOINED_BALLAST : Part.BALLAST, BlockPos.ZERO, 0), cell);
-            BallastSurface.addRailEnds(level, pos, state, gravel, parts);
+            boolean nether = TrackBlock.netherBallasted(state);
+            boolean raised = !nether && level.getBlockState(pos.below()).is(Trainmod.BALLAST.get());
+            Part ballast = nether ? Part.NETHER_BALLAST : raised ? Part.JOINED_BALLAST : Part.BALLAST;
+            add(parts, new GeometryKey(layout, bank, ballast, BlockPos.ZERO, 0), cell);
+            BallastSurface.addRailEnds(level, pos, state, nether ? netherBallast : gravel, parts);
             if (first < parts.size()) {
                 var footing = new BallastGround(level, pos, cell, kind, shape, bank, raised);
                 if (footing.needed()) {
@@ -133,15 +140,16 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         var kind = layout.kind();
         var shape = layout.shape();
         var quadsByCell = new HashMap<BlockPos, List<BakedQuad>>();
-        var target = new MeshOutput(quadsByCell);
+        boolean nether = key.part() == Part.NETHER_BALLAST;
+        var target = new MeshOutput(quadsByCell, nether);
         switch (key.part()) {
             case RAILS -> RailMesh.fixed(kind, shape, key.bank(), ties(layout).all(), target);
             case BRIDGE_GUARDS -> RailMesh.bridgeGuardRails(shape, key.pattern(), target);
             case TIES -> RailMesh.woodTies(kind, shape, ties(layout).cells().getOrDefault(key.cell(), List.of()),
                 key.bank(), key.pattern(), target);
-            case BALLAST, JOINED_BALLAST -> RailMesh.roadbed(kind, shape, key.part() == Part.JOINED_BALLAST, key.bank(), target);
+            case BALLAST, JOINED_BALLAST, NETHER_BALLAST -> RailMesh.roadbed(kind, shape, key.part() == Part.JOINED_BALLAST, key.bank(), target);
         }
-        var particle = kind.hasBallast() ? gravel : wood;
+        var particle = nether ? netherBallast : kind.hasBallast() ? gravel : wood;
         var result = new HashMap<BlockPos, MeshPart>();
         int count = 0;
         for (var entry : quadsByCell.entrySet()) {
@@ -163,11 +171,15 @@ final class TrackRenderModel implements DynamicBlockStateModel {
 
     private final class MeshOutput implements RailMesh.QuadSink {
         private final Map<BlockPos, List<BakedQuad>> quads;
+        private final boolean nether;
         private BlockPos cell;
         private Vec3 origin;
         private List<BakedQuad> current;
 
-        MeshOutput(Map<BlockPos, List<BakedQuad>> quads) { this.quads = quads; }
+        MeshOutput(Map<BlockPos, List<BakedQuad>> quads, boolean nether) {
+            this.quads = quads;
+            this.nether = nether;
+        }
 
         @Override
         public void add(BlockPos cell, RailMesh.Surface surface, SurfaceUv.Vertex a, SurfaceUv.Vertex b, SurfaceUv.Vertex c,
@@ -177,7 +189,8 @@ final class TrackRenderModel implements DynamicBlockStateModel {
                 origin = Vec3.atLowerCornerOf(cell).add(-0.5, 0, -0.5);
                 current = quads.computeIfAbsent(cell, ignored -> new ArrayList<>());
             }
-            current.add(BakedSurface.quad(a, b, c, d, origin, materials.get(surface), null));
+            var material = nether && surface == RailMesh.Surface.BALLAST ? netherBallastMaterial : materials.get(surface);
+            current.add(BakedSurface.quad(a, b, c, d, origin, material, null));
         }
     }
 
@@ -187,6 +200,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
     @Override
     public Material.Baked particleMaterial(BlockAndTintGetter level, BlockPos pos, BlockState state) {
         if (CargoStation.Track.rotating(state)) return steel;
+        if (TrackBlock.netherBallasted(state)) return netherBallast;
         return state.getBlock() instanceof TrackBlock track && !track.kind.hasBallast() ? wood : gravel;
     }
 

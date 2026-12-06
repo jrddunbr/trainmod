@@ -126,6 +126,7 @@ public final class TrainClient {
         }
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
+            || TrackBlock.netherBallasted(oldState) != TrackBlock.netherBallasted(newState)
             || CargoStation.Track.ballastFree(oldState) != CargoStation.Track.ballastFree(newState)
             || TrackBlock.broken(oldState) != TrackBlock.broken(newState);
         var bridgeRail = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get();
@@ -150,6 +151,7 @@ public final class TrainClient {
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
         event.register(Trainmod.CARGO_STATION_MENU.get(), CargoStationScreen::new);
         event.register(Trainmod.ROTARY_UNLOADER_MENU.get(), CargoStationScreen::new);
+        event.register(Trainmod.SIDE_CARGO_MENU.get(), CargoStationScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
         event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
         event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
@@ -195,6 +197,8 @@ public final class TrainClient {
         event.registerEntityRenderer(Trainmod.STATION_SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.CARGO_STATION_ENTITY.get(), context -> new CargoStationRenderer());
+        event.registerBlockEntityRenderer(Trainmod.STEAM_SUPPLY_ENTITY.get(), context -> new WaterSpoutRenderer());
+        event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
         event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());

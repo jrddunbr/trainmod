@@ -347,10 +347,11 @@ final class ClientAdditionsSmokeTest {
                 var server = client.getSingleplayerServer();
                 UUID id = player.getUUID();
                 server.execute(() -> server.getPlayerList().getPlayer(id).setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY));
+                client.options.keyShift.setDown(true);
                 boarding = Boarding.SUPPLIES;
             }
             case SUPPLIES -> {
-                if (player.getMainHandItem().isEmpty() && click(client, tender, new Vec3(0.32, 0.71, 0))) {
+                if (player.isShiftKeyDown() && player.getMainHandItem().isEmpty() && click(client, tender, new Vec3(0.32, 0.71, 0))) {
                     boarding = Boarding.WAIT_FOR_MENU;
                 }
             }
@@ -362,8 +363,13 @@ final class ClientAdditionsSmokeTest {
                 boarding = Boarding.BOARD;
             }
             case BOARD -> {
-                if (player.isShiftKeyDown() == MODE.equals("existingTender")
-                    && click(client, tender, new Vec3(0.05, 1.04, -0.24))) boarding = Boarding.HOLD;
+                if (MODE.equals("existingTender")) {
+                    if (!player.isShiftKeyDown()) break;
+                    client.gameMode.attack(player, tender);
+                    boarding = Boarding.HOLD;
+                } else if (!player.isShiftKeyDown() && click(client, tender, new Vec3(0.05, 1.04, -0.24))) {
+                    boarding = Boarding.HOLD;
+                }
             }
             case HOLD -> {
                 if (player.getVehicle() != tender || ++heldSneak < 8) break;

@@ -422,7 +422,9 @@ final class RailwayAdditionsGameTest {
                     tender.readAdditionalSaveData(input(level, legacy));
 
                     player.setPos(tender.position().add(1, 0, 0));
+                    player.setShiftKeyDown(true);
                     tender.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.35, 0.55, 0));
+                    player.setShiftKeyDown(false);
                     var menu = (TenderMenu) player.containerMenu;
                     int capacity = large ? 24 : 16;
                     test.assertTrue(menu.capacity() == capacity && menu.supplySlots() == (large ? 5 : 4),
@@ -494,7 +496,9 @@ final class RailwayAdditionsGameTest {
         var stand = cabDriven ? engine : tender;
         if (cabDriven) {
             driver.setPos(tender.position().add(1, 0, 0));
+            driver.setShiftKeyDown(true);
             tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, tenderKind.height, 0.3));
+            driver.setShiftKeyDown(false);
             test.assertTrue(driver.getVehicle() == null && driver.containerMenu instanceof TenderMenu,
                 "The Model 60 tender's former seat opens the supplies menu");
             driver.closeContainer();
@@ -507,8 +511,8 @@ final class RailwayAdditionsGameTest {
         } else {
             driver.setPos(tender.position().add(0, 1, 0));
             driver.setShiftKeyDown(true);
-            tender.interact(driver, InteractionHand.MAIN_HAND, new Vec3(0, tenderKind.height, 0.24));
-            test.assertTrue(tender.getControllingPassenger() == driver, "Sneak-using the reversed 70P66 seat boards the driver");
+            driver.attack(tender);
+            test.assertTrue(tender.getControllingPassenger() == driver, "Shift-left-clicking the reversed 70P66 boards the driver");
         }
 
         double original = engine.getZ();
@@ -1198,7 +1202,9 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(regulator.cargo.getItem(0).getCount() == 1 && level.getBlockState(ready.below(2)).isAir(),
             "Track Only skips finished track and leaves supported spaces below it empty");
         test.assertTrue(menu.clickMenuButton(driver, BallastRegulatorMenu.CYCLE_MODE)
-            && menu.mode() == TrainVehicle.BallastMode.NARROW, "Track Only cycles to Narrow");
+            && menu.mode() == TrainVehicle.BallastMode.NETHER
+            && menu.clickMenuButton(driver, BallastRegulatorMenu.CYCLE_MODE)
+            && menu.mode() == TrainVehicle.BallastMode.NARROW, "Track Only cycles through Nether and returns to Narrow");
         menu.removed(driver);
         RailwayGameTests.straight(level, start.north(), 0);
         var gondola = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, start.north());
@@ -1397,9 +1403,7 @@ final class RailwayAdditionsGameTest {
         regulator.cycleBallastMode();
         couple(protectedDriver, guarded, -1, regulator, 1);
         protectedDriver.setPos(regulator.position());
-        protectedDriver.setShiftKeyDown(true);
         regulator.interact(protectedDriver, InteractionHand.MAIN_HAND, Vec3.ZERO);
-        protectedDriver.setShiftKeyDown(false);
         for (var locomotive : List.of(engine, guarded)) {
             locomotive.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         }
@@ -1502,9 +1506,7 @@ final class RailwayAdditionsGameTest {
         couple(driver, engine, -1, regulator, 1);
         test.assertTrue(engine.coupledId(1) == regulator.getId(), "The locomotive and regulator are coupled");
         driver.setPos(regulator.position());
-        driver.setShiftKeyDown(true);
         regulator.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
-        driver.setShiftKeyDown(false);
         driver.setPos(engine.position());
         driver.startRiding(engine);
         RailwayGameTests.raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
@@ -2187,9 +2189,7 @@ final class RailwayAdditionsGameTest {
             couple(driver, bridge, -1, crew, 1);
             test.assertTrue(bore.loadedTrain(level).containsAll(List.of(bridge, crew)), "Couple the bore, bridge car, and treecutters");
             driver.setPos(bridge.position());
-            driver.setShiftKeyDown(true);
             bridge.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
-            driver.setShiftKeyDown(false);
             useTreecuttersControl(test, driver, crew, VehicleHitboxes.Component.TREECUTTERS_LANTERN);
             driver.setPos(bore.position());
             test.assertTrue(driver.startRiding(bore), "Board the bore to drive the work train");
@@ -2430,9 +2430,7 @@ final class RailwayAdditionsGameTest {
         couple(driver, engine, -1, bridgeCar, 1);
         test.assertTrue(engine.coupledId(1) == bridgeCar.getId(), "Couple the bridge car to the locomotive");
         driver.setPos(bridgeCar.position());
-        driver.setShiftKeyDown(true);
         bridgeCar.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
-        driver.setShiftKeyDown(false);
         driver.setPos(engine.position());
         driver.startRiding(engine);
         RailwayGameTests.raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
@@ -2482,9 +2480,7 @@ final class RailwayAdditionsGameTest {
         var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BRIDGE_CAR, second.east(1).above());
         try {
             builder.setPos(car.position());
-            builder.setShiftKeyDown(true);
             car.interact(builder, InteractionHand.MAIN_HAND, Vec3.ZERO);
-            builder.setShiftKeyDown(false);
             builder.setPos(car.position().add(-car.kind.length / 2 - 0.2, 0, 0));
             builder.setKnownMovement(new Vec3(0.1, 0, 0));
             car.tick();
@@ -2515,9 +2511,7 @@ final class RailwayAdditionsGameTest {
             try {
                 builder.setGameMode(GameType.SURVIVAL);
                 builder.setPos(retrofitCar.position());
-                builder.setShiftKeyDown(true);
                 retrofitCar.interact(builder, InteractionHand.MAIN_HAND, Vec3.ZERO);
-                builder.setShiftKeyDown(false);
                 builder.setPos(retrofitCar.position().add(-retrofitCar.kind.length / 2 - 0.2, 0, 0));
                 builder.setKnownMovement(new Vec3(0.1, 0, 0));
                 retrofitCar.tick();

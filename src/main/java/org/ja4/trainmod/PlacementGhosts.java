@@ -30,9 +30,11 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class PlacementGhosts {
@@ -79,6 +81,19 @@ final class PlacementGhosts {
     @SubscribeEvent
     static void registerPlans(RegisterClientPayloadHandlersEvent event) {
         event.register(CurvedTrackPlans.Sync.TYPE, (payload, context) -> CurvedTrackPlans.receive(context.player().level(), payload));
+    }
+
+    @SubscribeEvent
+    static void removePlan(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isAttack()) return;
+        var client = Minecraft.getInstance();
+        if (client.player == null || client.level == null || client.player.isSpectator()
+            || client.hitResult != null && client.hitResult.getType() == HitResult.Type.ENTITY) return;
+        var plan = CurvedTrackPlans.aimedPlan(client.level, client.player,
+            CurvedTrackPlans.visible(client.level).stream().limit(MAX_VISIBLE_PLANS).toList());
+        if (plan == null) return;
+        ClientPacketDistributor.sendToServer(new CurvedTrackPlans.RemoveGhost(plan.root()));
+        event.setCanceled(true);
     }
 
     @SubscribeEvent

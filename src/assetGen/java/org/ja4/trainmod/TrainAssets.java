@@ -34,6 +34,7 @@ public final class TrainAssets {
         assets.infrastructure();
         assets.vehicles();
         assets.station();
+        assets.steamSupply();
         assets.trafficEquipment();
         assets.tracksideBoards();
         assets.festive();
@@ -122,6 +123,10 @@ public final class TrainAssets {
             List.of(ballastItemBox(0, 0, 16, 5), ballastItemBox(2, 5, 14, 10), ballastItemBox(4, 10, 12, 15)));
         item("ballast", "block/ballast_item");
         loot("ballast", "trainmod:ballast");
+        texture("block/nether_ballast", 0x773f3d, 16);
+        model("nether_ballast_item", Map.of("rock", "trainmod:block/nether_ballast", "particle", "trainmod:block/nether_ballast"),
+            List.of(ballastItemBox(0, 0, 16, 5), ballastItemBox(2, 5, 14, 10), ballastItemBox(4, 10, 12, 15)));
+        item("nether_ballast", "block/nether_ballast_item");
         generatedItem("ballast_bag", toolPixels(List.of(
             "................", "................", ".....ossso......", "......oho.......",
             "......oto.......", ".....othto......", "....ohhtsso.....", "...oahhtsaso....",
@@ -146,6 +151,7 @@ public final class TrainAssets {
         switchStands();
         bufferStops();
         railExtruder();
+        turntable();
         railPower();
         cargoStations();
         item("switch_stand", "block/switch_stand_straight");
@@ -174,7 +180,21 @@ public final class TrainAssets {
         loot("rail_extruder", "trainmod:rail_extruder");
         write("data/minecraft/tags/block/mineable/pickaxe.json", Map.of("values", List.of("trainmod:rail_extruder",
             "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension", "trainmod:bore_bulkhead",
-            "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:station_lamp")));
+            "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:stone_station_platform",
+            "trainmod:stone_station_platform_edge", "trainmod:station_lamp", "trainmod:turntable")));
+    }
+
+    private void turntable() throws IOException {
+        var textures = Map.of("floor", "minecraft:block/stone_bricks", "steel", "trainmod:block/cast_iron",
+            "wood", "minecraft:block/dark_oak_planks", "particle", "minecraft:block/stone_bricks");
+        model("turntable_floor", textures, List.of(cube(0, 0, 0, 16, 3, 16, "floor")));
+        model("turntable_kit", textures, List.of(cube(1, 0, 1, 15, 2, 15, "floor"),
+            cube(0, 2, 4, 1.5, 5, 12, "floor"), cube(14.5, 2, 4, 16, 5, 12, "floor"),
+            cube(4, 2, 0, 12, 5, 1.5, "floor"), cube(4, 2, 14.5, 12, 5, 16, "floor"),
+            cube(5.5, 3, 0, 10.5, 5.5, 16, "wood"), cube(6, 5.5, 0, 7, 6, 16, "steel"),
+            cube(9, 5.5, 0, 10, 6, 16, "steel")));
+        write("assets/trainmod/blockstates/turntable.json", Map.of("variants", Map.of("", ref("turntable_floor"))));
+        item("turntable", "block/turntable_kit");
     }
 
     private void cargoStations() throws IOException {
@@ -214,8 +234,8 @@ public final class TrainAssets {
                 body.add(cube(6, -8, 6, 10, -4, 10, "frame"));
             }
             if (kind.dock()) {
-                String material = kind == CargoStation.Kind.WOOD_LOADING_DOCK ? "dark_oak_planks" : "stone_bricks";
-                var finish = "minecraft:block/" + material;
+                var finish = kind == CargoStation.Kind.WOOD_LOADING_DOCK
+                    ? "trainmod:block/station_stained_wood" : "trainmod:block/station_cut_stone";
                 cubeAll(kind.id(), finish);
                 model(kind.id() + "_mounted", Map.of("face", finish, "particle", finish),
                     List.of(cube(0, StationGeometry.SLAB_HEIGHT - 16, 0, 16, 0, 16, "face"),
@@ -225,17 +245,23 @@ public final class TrainAssets {
             } else {
                 model(kind.id(), metal, body);
             }
+            if (kind.side()) cargoCrate(kind.id() + "_crate", kind.loading ? 0x3a6172 : 0x884236);
+            if (kind.fluid) cargoFluidTank(kind.id() + "_tank", kind.loading ? "exposed_copper" : "weathered_copper");
             var states = new HashMap<String, Object>();
             for (boolean modern : new boolean[]{false, true}) {
-                for (int part : CargoStation.PART.getPossibleValues()) {
-                    String model = cargoModel(kind, modern, part);
-                    for (int i = 0; i < facings.length; i++) {
-                        states.put("facing=" + facings[i] + ",modern=" + modern + ",part=" + part, directionRef(model, i * 90));
+                for (boolean transfer : new boolean[]{false, true}) {
+                    for (int part : CargoStation.PART.getPossibleValues()) {
+                        String model = cargoModel(kind, modern, transfer, part);
+                        for (int i = 0; i < facings.length; i++) {
+                            states.put("facing=" + facings[i] + ",modern=" + modern + ",part=" + part + ",transfer=" + transfer,
+                                directionRef(model, i * 90));
+                        }
                     }
                 }
             }
             write("assets/trainmod/blockstates/" + kind.id() + ".json", Map.of("variants", states));
-            item(kind.id(), "block/" + (kind == CargoStation.Kind.GONDOLA_LOADER ? "cargo_gantry_hopper" : kind.id()));
+            String itemModel = kind == CargoStation.Kind.GONDOLA_LOADER ? "cargo_gantry_hopper" : cargoModel(kind, false, true, 0);
+            item(kind.id(), "block/" + itemModel);
         }
         crewSkin("worker", 0xcd661e, 0x343f51, 0xe8b541, 0xbc8964);
         crewSkin("conductor", 0x334663, 0x26364f, 0x273343, 0xe0ad89);
@@ -267,7 +293,9 @@ public final class TrainAssets {
             Map.of("parent", "minecraft:block/cube_all", "textures", Map.of("all", texture)));
     }
 
-    private static String cargoModel(CargoStation.Kind kind, boolean modern, int part) {
+    private static String cargoModel(CargoStation.Kind kind, boolean modern, boolean transfer, int part) {
+        if (transfer && part == 0 && kind.side()) return kind.id() + "_crate";
+        if (transfer && part == 0 && kind.fluid) return kind.id() + "_tank";
         if (kind.dock()) return kind.id() + (modern ? "_mounted" : "");
         if (part >= kind.baseStart(modern)) return "cargo_support";
         if (kind == CargoStation.Kind.GONDOLA_LOADER && modern) {
@@ -282,6 +310,67 @@ public final class TrainAssets {
         if (part == 0) return kind.id();
         if (kind == CargoStation.Kind.ROTARY_UNLOADER) return "cargo_rotary_roller";
         return kind.fluid ? "cargo_hose" : "cargo_column";
+    }
+
+    private void cargoCrate(String id, int color) throws IOException {
+        for (String face : List.of("side", "door", "roof")) {
+            var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+            var pen = image.createGraphics();
+            paint(pen, 0xff22292b, 0, 0, 32, 32);
+            paint(pen, 0xff000000 | color, 2, 2, 28, 28);
+            for (int x = 3; x < 30; x += 4) {
+                paint(pen, shade(color, 18), x, 2, 1, 28);
+                paint(pen, shade(color, -17), x + 2, 2, 1, 28);
+            }
+            paint(pen, shade(color, -25), 0, 0, 32, 2);
+            paint(pen, shade(color, -30), 0, 30, 32, 2);
+            if (face.equals("door")) {
+                paint(pen, shade(color, -32), 15, 2, 2, 28);
+                for (int x : new int[]{11, 20}) {
+                    paint(pen, 0xffa3a7a2, x, 4, 1, 24);
+                    paint(pen, 0xffbbbcae, x - 1, 18, 3, 2);
+                }
+                paint(pen, 0xffe3dcc5, 4, 6, 6, 2);
+                paint(pen, 0xffe3dcc5, 4, 9, 4, 1);
+            }
+            for (int x : new int[]{0, 29}) for (int y : new int[]{0, 29}) {
+                paint(pen, 0xff6c6d63, x, y, 3, 3);
+                paint(pen, 0xff292d2e, x + 1, y + 1, 1, 1);
+            }
+            pen.dispose();
+            saveImage("block/" + id + "_" + face, image);
+        }
+        String base = "trainmod:block/" + id;
+        write("assets/trainmod/models/block/" + id + ".json", Map.of("parent", "minecraft:block/cube", "textures", Map.of(
+            "particle", base + "_side", "north", base + "_door", "south", base + "_side", "west", base + "_side",
+            "east", base + "_side", "up", base + "_roof", "down", base + "_roof")));
+    }
+
+    private static int shade(int color, int delta) {
+        return 0xff000000 | Math.clamp((color >> 16 & 255) + delta, 0, 255) << 16
+            | Math.clamp((color >> 8 & 255) + delta, 0, 255) << 8 | Math.clamp((color & 255) + delta, 0, 255);
+    }
+
+    private void cargoFluidTank(String id, String metal) throws IOException {
+        var textures = Map.of("tank", "minecraft:block/" + metal, "frame", "trainmod:block/cast_iron",
+            "collar", "minecraft:block/iron_block", "hose", "minecraft:block/black_concrete", "particle", "minecraft:block/" + metal);
+        var parts = new ArrayList<Map<String, Object>>();
+        parts.add(cube(1.5, 0, 1, 14.5, 2, 15, "frame"));
+        for (int band = -6; band < 6; band++) {
+            double width = Math.sqrt(36 - (band + 0.5) * (band + 0.5));
+            double y = 8.5 + band;
+            parts.add(cube(8 - width, y, 2.5, 8 + width, y + 1, 13.5, "tank"));
+            parts.add(cube(8 - width * 0.84, y + 0.15, 1.5, 8 + width * 0.84, y + 0.85, 14.5, "tank"));
+        }
+        parts.add(cube(6, 14, 6, 10, 15.5, 10, "frame"));
+        parts.add(cube(13, 4, 6.3, 16, 8, 9.7, "collar"));
+        parts.add(cube(15.6, 4.5, 6.8, 16.25, 7.5, 9.2, "frame"));
+        parts.add(cube(1.3, 8, 6.5, 3, 10.8, 9.5, "collar"));
+        parts.add(cube(-2, 8.6, 7.2, 1.6, 10.2, 8.8, "hose"));
+        parts.add(cube(-3.4, 5.5, 7.2, -1.8, 9.6, 8.8, "hose"));
+        parts.add(cube(-7, 4.8, 7.2, -2.4, 6.4, 8.8, "hose"));
+        parts.add(cube(-8.6, 4.6, 6.9, -6.8, 6.6, 9.1, "collar"));
+        model(id, textures, parts);
     }
 
     private void cargoGantry() throws IOException {
@@ -1165,6 +1254,99 @@ public final class TrainAssets {
         return result;
     }
 
+    private void steamSupply() throws IOException {
+        saveImage("block/water_tower_low", staveTexture(1));
+        saveImage("block/water_tower_mid", staveTexture(8));
+        saveImage("block/water_tower_high", staveTexture(13));
+        saveImage("block/steam_treated_wood", staveTexture(-1));
+        cubeAll("water_tower_lower", "trainmod:block/water_tower_low");
+        cubeAll("water_tower_middle", "trainmod:block/water_tower_mid");
+        model("water_tower_upper", Map.of("wood", "trainmod:block/water_tower_high",
+                "lid", "trainmod:block/steam_treated_wood", "particle", "trainmod:block/water_tower_high"),
+            List.of(steamCrate("wood", "lid")));
+        var timber = Map.of("wood", "trainmod:block/steam_treated_wood", "coal", "minecraft:block/coal_block",
+            "iron", "trainmod:block/cast_iron", "particle", "trainmod:block/steam_treated_wood");
+        model("water_tower_post", timber, List.of(cube(4, 0, 4, 12, 16, 12, "wood")));
+        model("coal_bunker_back", timber, List.of(cube(0, 0, 0, 16, 16, 16, "wood")));
+        model("coal_bunker_front", timber, List.of(steamCrate("wood", "coal")));
+        var slope = new ArrayList<Map<String, Object>>();
+        for (int step = 0; step < 4; step++) {
+            double height = new int[]{2, 5, 8, 12}[step];
+            slope.add(cube(0, 0, step * 4, 16, height, step * 4 + 4, "coal"));
+        }
+        slope.add(cube(0, 0, 15, 16, 16, 16, "wood"));
+        model("coal_bunker_slope", timber, slope);
+        var models = Map.of(
+            SteamSupplyStation.Surface.TANK_BOTTOM, "water_tower_lower", SteamSupplyStation.Surface.TANK_MIDDLE, "water_tower_middle",
+            SteamSupplyStation.Surface.TANK_TOP, "water_tower_upper", SteamSupplyStation.Surface.POST, "water_tower_post",
+            SteamSupplyStation.Surface.BUNKER_BACK, "coal_bunker_back", SteamSupplyStation.Surface.BUNKER_FRONT, "coal_bunker_front",
+            SteamSupplyStation.Surface.BUNKER_UPPER, "coal_bunker_slope");
+        var directions = List.of("north", "east", "south", "west");
+        for (var kind : SteamSupplyStation.Kind.values()) {
+            var variants = new LinkedHashMap<String, Object>();
+            for (int part = 0; part < SteamSupplyStation.Kind.WATER_TOWER.parts.size(); part++) {
+                var model = models.get(kind.parts.get(Math.min(part, kind.parts.size() - 1)).surface());
+                for (int i = 0; i < directions.size(); i++) {
+                    variants.put("facing=" + directions.get(i) + ",part=" + part, directionRef(model, i * 90));
+                }
+            }
+            write("assets/trainmod/blockstates/" + kind.id + ".json", Map.of("variants", variants));
+            write("data/trainmod/loot_table/blocks/" + kind.id + ".json", Map.of("type", "minecraft:block", "pools", List.of(Map.of(
+                "rolls", 1, "condition", Map.of("type", "minecraft:all_of", "terms", List.of(Map.of("type", "minecraft:survives_explosion"),
+                    Map.of("type", "minecraft:match_block", "blocks", "trainmod:" + kind.id, "state", Map.of("part", "0")))),
+                "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:" + kind.id))))));
+            steamSupplyItem(kind);
+        }
+    }
+
+    private static Map<String, Object> steamCrate(String sides, String top) {
+        var element = cube(0, 0, 0, 16, 16, 16, sides);
+        var faces = new HashMap<String, Object>();
+        for (var face : FACES) faces.put(face, Map.of("texture", "#" + (face.equals("up") ? top : sides)));
+        element.put("faces", faces);
+        return element;
+    }
+
+    private static BufferedImage staveTexture(int band) {
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var grain = new java.util.Random(114);
+        for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) {
+            int variation = grain.nextInt(11) - 5 + new int[]{-5, 7, 0, -4}[x / 4];
+            if (x % 4 == 0) variation -= 16;
+            if (x % 4 == 1) variation += 7;
+            int color = (111 + variation) << 16 | (67 + variation) << 8 | (44 + variation);
+            if (band >= 0 && y >= band && y < band + 3) {
+                color = y == band + 2 ? 0x30363a : y == band && x % 4 == 2 ? 0x969794 : 0x575c5d;
+            }
+            image.setRGB(x, y, 0xff000000 | color);
+        }
+        return image;
+    }
+
+    private void steamSupplyItem(SteamSupplyStation.Kind kind) throws IOException {
+        var icon = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var pixels = icon.createGraphics();
+        if (kind == SteamSupplyStation.Kind.WATER_TOWER) {
+            paint(pixels, 0xff75422e, 3, 2, 10, 8);
+            paint(pixels, 0xffb47953, 4, 2, 8, 2);
+            paint(pixels, 0xff6b7479, 3, 4, 10, 1);
+            paint(pixels, 0xff4b5257, 3, 8, 10, 1);
+            paint(pixels, 0xff965b39, 4, 10, 2, 5);
+            paint(pixels, 0xff75422e, 10, 10, 2, 5);
+            paint(pixels, 0xff889195, 12, 8, 3, 1);
+            paint(pixels, 0xff889195, 14, 9, 1, 2);
+        } else {
+            paint(pixels, 0xff75422e, 2, 4, 12, 10);
+            paint(pixels, 0xffa66643, 2, 4, 12, 2);
+            paint(pixels, 0xff29282a, 4, 6, 8, 5);
+            paint(pixels, 0xff48464a, 5, 6, 2, 3);
+            paint(pixels, 0xff57545a, 9, 8, 2, 2);
+            paint(pixels, 0xffa76944, 2, 11, 12, 1);
+        }
+        pixels.dispose();
+        generatedItem(kind.id, icon);
+    }
+
     private void station() throws IOException {
         texture("block/station_cream", 0xe8d5a5, 16);
         texture("block/station_maroon", 0x713739, 16);
@@ -1176,20 +1358,19 @@ public final class TrainAssets {
             "particle", "trainmod:block/station_concrete");
         int slab = StationGeometry.SLAB_HEIGHT;
         model("station_platform", pavement, List.of(cube(0, 0, 0, 16, slab, 16, "concrete")));
-        model("station_platform_edge", pavement, List.of(
-            cube(0, StationGeometry.EDGE_UNDERSIDE, 0, 16, slab - 1.25, 16, "concrete"),
-            cube(0, slab - 1.25, 2.25, 16, slab, 16, "concrete"),
-            cube(0, slab - 1.25, 0, 16, slab, 2.25, "stripe")));
+        platformEdge("station_platform_edge", "trainmod:block/station_concrete");
         var woodwork = Map.of("wood", "minecraft:block/spruce_planks", "iron", "trainmod:block/station_iron",
             "maroon", "trainmod:block/station_maroon", "cream", "trainmod:block/station_cream",
             "glass", "trainmod:block/station_lantern_glass", "particle", "minecraft:block/spruce_planks");
         stationBlock("station_platform", Map.of("", ref("station_platform")));
-        for (var finish : Map.of("dark_wood_station_platform", "dark_oak_planks", "stone_station_platform", "stone_bricks").entrySet()) {
-            var texture = "minecraft:block/" + finish.getValue();
+        saveImage("block/station_stained_wood", platformFinish(true));
+        saveImage("block/station_cut_stone", platformFinish(false));
+        for (var finish : Map.of("dark_wood_station_platform", "station_stained_wood", "stone_station_platform", "station_cut_stone").entrySet()) {
+            var texture = "trainmod:block/" + finish.getValue();
             model(finish.getKey(), Map.of("surface", texture, "particle", texture), List.of(cube(0, 0, 0, 16, slab, 16, "surface")));
             stationBlock(finish.getKey(), Map.of("", ref(finish.getKey())));
+            platformEdge(finish.getKey() + "_edge", texture);
         }
-        stationBlock("station_platform_edge", stationFacing("station_platform_edge", ""));
         stationBench(woodwork);
         stationLamp(woodwork);
         stationSign(woodwork);
@@ -1199,7 +1380,36 @@ public final class TrainAssets {
         stationTicket("golden_ticket", 0x99510e, 0xffff61, 0x9e4b12);
         write("data/minecraft/tags/block/mineable/axe.json",
             Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:track_location_sign",
-                "trainmod:station_bench", "trainmod:ticket_booth")));
+                "trainmod:station_bench", "trainmod:ticket_booth", "trainmod:dark_wood_station_platform",
+                "trainmod:dark_wood_station_platform_edge")));
+    }
+
+    private void platformEdge(String id, String finish) throws IOException {
+        int slab = StationGeometry.SLAB_HEIGHT;
+        model(id, Map.of("surface", finish, "stripe", "trainmod:block/station_orange", "particle", finish), List.of(
+            cube(0, StationGeometry.EDGE_UNDERSIDE, 0, 16, slab - 1.25, 16, "surface"),
+            cube(0, slab - 1.25, 2.25, 16, slab, 16, "surface"),
+            cube(0, slab - 1.25, 0, 16, slab, 2.25, "stripe")));
+        stationBlock(id, stationFacing(id, ""));
+    }
+
+    private static BufferedImage platformFinish(boolean wood) {
+        var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        var grain = new java.util.Random(wood ? 280 : 913);
+        for (int y = 0; y < 32; y++) {
+            for (int x = 0; x < 32; x++) {
+                int amount = grain.nextInt(7) - 3;
+                if (wood) {
+                    double wave = y * Math.PI / 4 + 0.5 * Math.sin(x * Math.PI / 16);
+                    amount += (int) Math.round(4 * Math.cos(wave) + 3 * Math.sin(3 * wave));
+                } else {
+                    amount += (int) Math.round(2 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 16));
+                    if (x == 0 || y == 0) amount -= 4;
+                }
+                image.setRGB(x, y, shade(wood ? 0x734733 : 0xa5a39b, amount));
+            }
+        }
+        return image;
     }
 
     private static BufferedImage concreteTexture() {
@@ -1507,6 +1717,9 @@ public final class TrainAssets {
         shapeless("timetable", 1, "minecraft:book", "minecraft:paper", "minecraft:ink_sac");
         shapeless("interlocking_sign", 1, "trainmod:station_sign", "minecraft:iron_nugget");
         shapeless("track_location_sign", 1, "minecraft:birch_sign", "minecraft:iron_nugget");
+        recipe("water_tower", 1, List.of("IPI", "PBP", "F F"), Map.of("I", "iron_ingot", "P", "spruce_planks",
+            "B", "bucket", "F", "spruce_fence"));
+        recipe("coal_bunker", 1, List.of("P P", "PCP", "PPP"), Map.of("P", "spruce_planks", "C", "chest"));
         shapeless("blue_sign", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:blue_dye");
         shapeless("whistle_board", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:white_dye");
         shapeless("ctc_board", 1, "minecraft:iron_block", "minecraft:redstone", "minecraft:glass_pane", "minecraft:lever");
@@ -1525,6 +1738,7 @@ public final class TrainAssets {
             "minecraft:spruce_planks");
         shapeless("unpack_wreath_crate", "wreath", 4, "trainmod:wreath_crate");
         stonecutting("ballast", 2, "minecraft:gravel");
+        stonecutting("nether_ballast", 2, "minecraft:netherrack");
         write("data/trainmod/tags/item/diesel_buckets.json", Map.of("values",
             List.of(Map.of("id", "#" + VehicleFuel.EXTERNAL_DIESEL.location(), "required", false), "trainmod:diesel_bucket")));
         write("data/trainmod/recipe/diesel_bucket.json", Map.of("type", "trainmod:diesel",
@@ -1581,8 +1795,10 @@ public final class TrainAssets {
             "S", "spruce_slab", "F", "spruce_fence", "P", "spruce_stairs", "L", "trainmod:long_flatcar"));
         recipe("station_platform", 4, List.of("SWS", "DDD"),
             Map.of("S", "sand", "W", "water_bucket", "D", "dirt"));
-        recipe("dark_wood_station_platform", 6, List.of("DDD"), Map.of("D", "dark_oak_planks"));
-        stonecutting("stone_station_platform", 2, "minecraft:stone_bricks");
+        recipe("dark_wood_station_platform", 6, List.of("DDD", " R "), Map.of("D", "dark_oak_planks", "R", "red_dye"));
+        stonecutting("stone_station_platform", 2, "minecraft:smooth_stone");
+        shapeless("dark_wood_station_platform_edge", 1, "trainmod:dark_wood_station_platform", "orange_dye");
+        shapeless("stone_station_platform_edge", 1, "trainmod:stone_station_platform", "orange_dye");
         shapeless("wood_loading_dock", 1, "trainmod:dark_wood_station_platform", "dark_oak_planks", "hopper");
         shapeless("stone_loading_dock", 1, "trainmod:stone_station_platform", "stone_bricks", "hopper");
         shapeless(HelixBlueprint.UP, 1, "paper", "lapis_lazuli", "feather");
@@ -1598,8 +1814,15 @@ public final class TrainAssets {
         recipe("gondola", 1, List.of("P P", "PFP"), Map.of("P", "spruce_planks", "F", "trainmod:flatcar"));
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
         recipe("tank_car", 1, List.of(" I ", "IBI", "M M"), Map.of("I", "iron_ingot", "B", "bucket", "M", "minecart"));
+        recipe("turntable", 1, List.of("RSR", "BIB", "BBB"), Map.of("R", "trainmod:straight_rail",
+            "S", "trainmod:steel_girder", "I", "iron_block", "B", "stone_bricks"));
         for (var kind : CargoStation.Kind.values()) {
-            if (kind.dock() || kind == CargoStation.Kind.SIDE_LOADER || kind == CargoStation.Kind.SIDE_UNLOADER) continue;
+            if (kind.dock()) continue;
+            if (kind.side()) {
+                recipe(kind.id(), 1, List.of("III", "RHE", "III"), Map.of("I", "iron_nugget", "R", "redstone",
+                    "H", "hopper", "E", kind.loading ? "piston" : "dropper"));
+                continue;
+            }
             String equipment = switch (kind) {
                 case ROTARY_UNLOADER -> "sticky_piston";
                 case GONDOLA_LOADER -> "hopper";

@@ -94,7 +94,7 @@ final class TrackItem extends Item {
         BlockPos clicked = context.getClickedPos();
         Vec3 look = Vec3.directionFromRotation(0, player.getYRot());
         List<Placement> candidates = new ArrayList<>();
-        if (RailNetwork.isRail(level.getBlockState(clicked))) {
+        if (RailNetwork.isRail(level.getBlockState(clicked)) || level.getBlockState(clicked).getBlock() instanceof Turntable) {
             if ((mode == PlacementMode.PLACE || mode == PlacementMode.PREVIEW) && kind.turnout()
                 && level.getBlockState(clicked).getBlock() instanceof TrackBlock) {
                 var upgrades = new TrackUpgrade.Survey(level);
@@ -211,7 +211,8 @@ final class TrackItem extends Item {
         List<BlockPos> supports = new ArrayList<>();
         for (BlockPos offset : shape.cells()) {
             BlockPos pos = root.offset(offset);
-            if (!level.isLoaded(pos) || !level.isInWorldBounds(pos) || !level.mayInteract(player, pos)) return;
+            if (!level.isLoaded(pos) || !level.isInWorldBounds(pos) || !level.mayInteract(player, pos)
+                || Turntable.occupiesTrackCell(level, pos)) return;
             if (mode != PlacementMode.PLAN && (!level.getBlockState(pos).canBeReplaced() || !level.getFluidState(pos).isEmpty())) return;
             if (!TrackBlock.supported(level, pos, kind.grade() && offset.getY() == 1)) {
                 if (mode != PlacementMode.PREVIEW && mode != PlacementMode.PLAN) return;

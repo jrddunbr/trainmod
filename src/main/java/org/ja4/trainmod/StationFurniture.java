@@ -50,6 +50,11 @@ final class StationFurniture extends HorizontalDirectionalBlock {
         return state.getBlock() instanceof StationFurniture furniture && furniture.kind != Kind.BENCH;
     }
 
+    static boolean isPlatformEdge(BlockState state, Direction towardTrack) {
+        return state.getBlock() instanceof StationFurniture furniture && furniture.kind == Kind.PLATFORM_EDGE
+            && state.getValue(FACING) == towardTrack;
+    }
+
     static boolean hasPlatformBelow(BlockGetter level, BlockPos pos) {
         return isPlatformSlab(level.getBlockState(pos.below()));
     }

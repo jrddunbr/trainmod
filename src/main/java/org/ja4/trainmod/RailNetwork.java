@@ -145,6 +145,10 @@ final class RailNetwork {
         if (state.getBlock() instanceof BaseRailBlock vanilla && BaseRailBlock.isRail(state)) {
             return List.of(new Rail(pos, vanilla(vanilla.getRailDirection(state, level, pos, null)), List.of(pos), 0, true));
         }
+        if (Turntable.atTrack(level, pos) instanceof Turntable.Machine table) {
+            var rail = table.rail(level);
+            if (rail.cells().contains(pos)) return List.of(rail);
+        }
         return List.of();
     }
 
@@ -184,6 +188,7 @@ final class RailNetwork {
     record Port(Vec3 point, Vec3 outward, BlockPos landing) {}
 
     static List<Port> exposedPorts(Level level, BlockPos pos) {
+        if (Turntable.atFloor(level, pos) instanceof Turntable.Machine table) return table.openPorts(level);
         List<Port> ports = new ArrayList<>();
         for (Rail rail : physicalRailsAt(level, pos)) {
             for (boolean end : new boolean[]{false, true}) {

@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "condition": {"type": "minecraft:random_chance", "chance": 0.08},
+      "entries": [
+        {"type": "minecraft:item", "name": "trainmod:railroad_watch", "weight": 1},
+        {"type": "minecraft:item", "name": "trainmod:coupler", "weight": 1},
+        {"type": "minecraft:item", "name": "trainmod:rail", "weight": 3}
+      ]
+    }
+  ]
+}

@@ -16,9 +16,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 final class RailwayConsole {
     record Choice(String label, int action) {}
@@ -128,7 +128,7 @@ final class RailwayConsole {
     }
 
     private static void open(ServerPlayer player, BooleanSupplier valid, Supplier<Builder> page) {
-        if (player.connection == null || !valid.getAsBoolean()) return;
+        if (player.connection == null || !NetworkRegistry.hasChannel(player.connection, View.TYPE.id()) || !valid.getAsBoolean()) return;
         var session = new Session(valid, page);
         SESSIONS.put(player.getUUID(), session);
         send(player, session, false);
@@ -232,14 +232,13 @@ final class RailwayConsole {
         }
     }
 
-    static void ticket(ServerPlayer player, BlockPos pos, InteractionHand hand) {
+    static void ticket(ServerPlayer player, BlockPos pos) {
         var level = player.level();
-        open(player, () -> player.level() == level && near(player, pos) && level.getBlockState(pos).is(Trainmod.TICKET_BOOTH.get())
-            && player.getItemInHand(hand).is(Items.PAPER), () -> {
+        open(player, () -> player.level() == level && near(player, pos) && level.getBlockState(pos).is(Trainmod.TICKET_BOOTH.get()), () -> {
                 var page = new Builder("Ticket booth");
-                page.note = "Choose a destination. One ride costs one paper.";
+                page.note = "Choose a destination.";
                 for (var station : StationDestinations.get(level).all()) {
-                    page.choice(station.name(), ignored -> TicketBooth.purchase(level, player, hand, station.id()));
+                    page.choice(station.name(), ignored -> TicketBooth.issue(level, player, station.id()));
                 }
                 return page;
             });

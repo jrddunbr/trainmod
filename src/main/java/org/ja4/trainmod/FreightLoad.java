@@ -107,7 +107,7 @@ record FreightLoad(int presents, boolean tree, boolean sleigh, int wreathCrates,
                 wreathCrates = capped(wreathCrates, stack.getCount(), MAX_CRATES);
             } else if (stack.is(Trainmod.WREATH.get().asItem())) {
                 wreaths = capped(wreaths, stack.getCount(), MAX_CRATES * 4);
-            } else if (gondola && TrainVehicle.ballastSupply(stack)) {
+            } else if (gondola && TrainVehicle.ordinaryBallastSupply(stack.getItem())) {
                 gravel += units;
             } else {
                 loose += units;

@@ -27,6 +27,12 @@ final class TenderStock {
 
     int waterTenths() { return water / (VehicleFuel.STEAM_WATER_TICKS / 10); }
 
+    private static final int TICKS_PER_MILLIBUCKET = VehicleFuel.STEAM_WATER_TICKS / 1000;
+
+    int waterRoom() { return (waterCapacity - water) / TICKS_PER_MILLIBUCKET; }
+
+    void fillWater(int millibuckets) { loadWater(water + millibuckets * TICKS_PER_MILLIBUCKET); }
+
     void loadWater(int ticks) { water = Math.clamp(ticks, 0, waterCapacity); }
 
     void drawWater(int ticks) { water = Math.max(0, water - ticks); }
@@ -44,6 +50,19 @@ final class TenderStock {
     void useCoal() { items.removeItem(coalSlot(), 1); }
 
     int fuelSlots() { return items.getContainerSize() - FIRST_FUEL_SLOT; }
+
+    int fillCoal(int amount) {
+        int remaining = amount;
+        for (int slot = FIRST_FUEL_SLOT; slot < items.getContainerSize() && remaining > 0; slot++) {
+            var old = items.getItem(slot);
+            if (!old.isEmpty() && !old.is(Items.COAL)) continue;
+            int moved = Math.min(Items.COAL.getDefaultMaxStackSize() - old.getCount(), remaining);
+            if (moved <= 0) continue;
+            items.setItem(slot, new ItemStack(Items.COAL, old.getCount() + moved));
+            remaining -= moved;
+        }
+        return amount - remaining;
+    }
 
     int coalCount() {
         int coal = 0;

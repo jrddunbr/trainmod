@@ -70,6 +70,7 @@ final class RailwayGameTests {
         new Case("buffer_stop", RailwayGameTests::bufferStop),
         new Case("wheel_end_of_track", RailwayGameTests::wheelEndOfTrack),
         new Case("track_items", RailwayGameTests::trackItems),
+        new Case("turntable", TurntableGameTest::run),
         new Case("bore_curved_track_ghost", RailwayGameTests::boreCurvedTrackGhost),
         new Case("bore_lining_existing_curve", RailwayGameTests::boreLiningExistingCurve),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
@@ -83,6 +84,7 @@ final class RailwayGameTests {
         new Case("long_scissor_stands", test -> scissorStands(test, TrackGeometry.Kind.SCISSORS_LONG)),
         new Case("visible_freight_and_doors", RailwayGameTests::visibleFreightAndDoors),
         new Case("cargo_station_items", CargoStationGameTest::items),
+        new Case("cargo_station_side_crates", CargoStationGameTest::sideCrates),
         new Case("cargo_station_loading_dock", CargoStationGameTest::loadingDock),
         new Case("helix_blueprints", HelixBlueprintGameTest::buildsBothDirections),
         new Case("cargo_station_replace_track", CargoStationGameTest::replaceLongStraight),
@@ -100,6 +102,8 @@ final class RailwayGameTests {
         new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
         new Case("submerged_bore", TerrainWorkGameTest::submergedBore),
         new Case("ballast_and_deep_bridge_footings", TerrainWorkGameTest::footings),
+        new Case("nether_railway_work", TerrainWorkGameTest::netherRailwayWork),
+        new Case("bore_lava_cup", TerrainWorkGameTest::lavaCup),
         new Case("bore_work_train", RailwayAdditionsGameTest::boreWorkTrain),
         new Case("treecutters_crew", RailwayAdditionsGameTest::treecuttersCrew),
         new Case("treecutters_swimming_and_overhead", RailwayAdditionsGameTest::treecuttersSwimmingAndOverhead),
@@ -119,6 +123,8 @@ final class RailwayGameTests {
         new Case("steam_tender_controls", RailwayAdditionsGameTest::steamTenderControls),
         new Case("model_60_cab_controls", RailwayAdditionsGameTest::model60CabControls),
         new Case("tender_reservoirs", RailwayAdditionsGameTest::tenderReservoirs),
+        new Case("steam_supply_stations", SteamSupplyGameTest::serviceTender),
+        new Case("railroad_chest_loot", SteamSupplyGameTest::chestTrinkets),
         new Case("coupling_length_limit", RailwayAdditionsGameTest::couplingLengthLimit),
         new Case("touching_tender", RailwayAdditionsGameTest::touchingTender),
         new Case("pushed_steam_tender", RailwayAdditionsGameTest::pushedSteamTender),
@@ -524,8 +530,15 @@ final class RailwayGameTests {
             var plan = CurvedTrackPlans.connected(level, approach, true);
             test.assertTrue(plan != null && plan.root().equals(root) && level.getBlockState(root).is(Blocks.STONE)
                 && driver.getMainHandItem().getCount() == 1, "A ghost connects at the approach without placing blocks or spending the kit");
-            test.assertTrue(curve.useOn(click).consumesAction() && !CurvedTrackPlans.reserved(level, root),
-                "The same ghost can be removed without changing the terrain");
+            driver.setShiftKeyDown(false);
+            var eye = Vec3.atLowerCornerOf(root).add(.5, .3, -1.1);
+            driver.setPos(eye.subtract(0, driver.getEyeHeight(), 0));
+            driver.setXRot(0);
+            driver.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            test.assertTrue(CurvedTrackPlans.removeAimed(driver, root) && !CurvedTrackPlans.reserved(level, root)
+                && level.getBlockState(root).is(Blocks.STONE), "The aimed ghost can be removed with empty hands while leaving the terrain alone");
+            driver.setShiftKeyDown(true);
+            driver.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(curve));
             test.assertTrue(curve.useOn(click).consumesAction(), "The approach can be planned again");
             driver.setShiftKeyDown(false);
             var issue = TrackWork.extendIfNeeded(level, driver, bore, at(level, root.north(2)), 0.1, List.of());
@@ -1397,6 +1410,7 @@ final class RailwayGameTests {
         try {
             player.setPos(longFlatcar.position().add(1, 0, 0));
             longFlatcar.cargo.setItem(35, new ItemStack(Items.IRON_INGOT, 5));
+            player.setShiftKeyDown(true);
             longFlatcar.interact(player, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.4, 0));
             test.assertTrue(player.containerMenu.getType() == net.minecraft.world.inventory.MenuType.GENERIC_9x4
                 && player.containerMenu.getSlot(35).getItem().getCount() == 5 && longFlatcar.freightLoad().crateCount() == 1,
@@ -1487,12 +1501,15 @@ final class RailwayGameTests {
                 front.setPos(car.position().add(0, 0, 1));
                 rear.setPos(car.position().add(0, 0, -1));
                 car.interact(front, InteractionHand.MAIN_HAND, Vec3.ZERO);
-                test.assertTrue(front.containerMenu != front.inventoryMenu, "Ordinary right-click opens freight cargo");
+                test.assertTrue(front.containerMenu == front.inventoryMenu, "Ordinary right-click leaves freight cargo closed");
+                front.setShiftKeyDown(true);
+                car.interact(front, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                test.assertTrue(front.containerMenu != front.inventoryMenu, "Shift-right-click opens freight cargo");
                 front.closeContainer();
                 front.setShiftKeyDown(true);
                 rear.setShiftKeyDown(true);
-                car.interact(front, InteractionHand.MAIN_HAND, new Vec3(0, 0.55, 1));
-                car.interact(rear, InteractionHand.MAIN_HAND, new Vec3(0, 0.55, -1));
+                front.attack(car);
+                rear.attack(car);
                 front.rideTick();
                 rear.rideTick();
                 test.assertTrue(front.getVehicle() == car && rear.getVehicle() == car && car.getControllingPassenger() == null,
