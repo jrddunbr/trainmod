@@ -74,6 +74,8 @@ final class RailwayGameTests {
         new Case("wheel_end_of_track", RailwayGameTests::wheelEndOfTrack),
         new Case("track_items", RailwayGameTests::trackItems),
         new Case("turntable", TurntableGameTest::run),
+        new Case("intermodal_yard", IntermodalGameTest::run),
+        new Case("defect_detector", DefectDetectorGameTest::run),
         new Case("bore_curved_track_ghost", RailwayGameTests::boreCurvedTrackGhost),
         new Case("bore_lining_existing_curve", RailwayGameTests::boreLiningExistingCurve),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
@@ -558,6 +560,7 @@ final class RailwayGameTests {
             RailwayAdditionsGameTest.couple(driver, bore, -1, regulator, 1);
             test.assertTrue(bore.coupledId(1) == regulator.getId(), "The regulator protects the bare rail as the work train advances");
             driver.setPos(bore.position().add(0, 1, 0));
+            bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
             test.assertTrue(driver.startRiding(bore), "The driver boards the bore for the planned curve");
             for (int tick = 0; tick < 160 && bore.getX() < root.getX() + 4.15; tick++) {
                 bore.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.WORK));
@@ -1587,6 +1590,11 @@ final class RailwayGameTests {
                 bore.supplies.setItem(TrainVehicle.TIE_SUPPLY, new ItemStack(Trainmod.TIE_BUNDLE.get(), 12));
                 driver.setPos(bore.position().add(0, 1, 0));
                 test.assertTrue(driver.startRiding(bore), "Board the bore to drive it along the new test track");
+                var beforeFuel = bore.position();
+                bore.receiveControls(driver, TrainControls.FORWARD);
+                bore.tick();
+                test.assertTrue(bore.position().equals(beforeFuel), "The bore cannot drive on empty");
+                bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
                 var firstRail = root.offset(dx * 6, 0, 6);
                 boolean cutAhead = false, laidAtCenter = false, tiresUsed = false, cutterOpened = false;
                 for (int tick = 0; tick < 95; tick++) {
@@ -1658,6 +1666,7 @@ final class RailwayGameTests {
             test.assertTrue(bore.getZ() > starter.getZ() + 1 && BoreDrive.onRearRails(level, bore.cursor())
                 && BoreDrive.tireExtension(level, bore.cursor()) > 0, "The rear truck starts on the rail and the front tires deploy");
             driver.setPos(bore.position());
+            bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
             test.assertTrue(driver.startRiding(bore), "The driver boards the bore on its short starter");
             for (int tick = 0; tick < 35; tick++) {
                 bore.receiveControls(driver, TrainControls.FORWARD);
@@ -1691,6 +1700,7 @@ final class RailwayGameTests {
         var bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, root);
         var driver = test.makeMockServerPlayerInLevel();
         driver.setPos(bore.position());
+        bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         test.assertTrue(driver.startRiding(bore), "Board the bore with excavation off");
         BlockPos side = root.east();
         dropBlock(level, side.above(6), Blocks.SAND);
@@ -1756,6 +1766,7 @@ final class RailwayGameTests {
                 && menu.getContainer() == bore.supplies, "Sneak-using the bore opens its supplies directly");
             driver.closeContainer();
             driver.setShiftKeyDown(false);
+            bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
             test.assertTrue(driver.startRiding(bore), "The driver boards the bore");
             bore.receiveControls(driver, TrainControls.WORK);
             bore.tick();
@@ -1770,8 +1781,9 @@ final class RailwayGameTests {
                 && level.getBlockState(firstNewRail.below()).is(Blocks.GRASS_BLOCK)
                 && level.getBlockState(firstNewRail.below(2)).is(Blocks.DIRT),
                 "The creative driver can lay rail on a westbound, grass-covered flatland with empty supply slots");
-            test.assertTrue(bore.supplies.isEmpty() && bore.cargo.getItem(0).is(rail) && bore.cargo.getItem(0).getCount() == 64,
-                "Creative track laying leaves the rail in cargo");
+            test.assertTrue(bore.supplies.getItem(TrainVehicle.BORE_FUEL_SLOT).is(Items.BUCKET)
+                && bore.cargo.getItem(0).is(rail) && bore.cargo.getItem(0).getCount() == 64,
+                "Creative track laying burns diesel and leaves the rail in cargo");
         } finally {
             driver.stopRiding();
             bore.discard();

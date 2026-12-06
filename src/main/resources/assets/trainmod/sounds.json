@@ -88,5 +88,14 @@
     "sounds": [
       { "name": "trainmod:station_chime", "attenuation_distance": 28 }
     ]
+  },
+  "detector.announcement": {
+    "sounds": [
+      {
+        "name": "trainmod:detector/entrance_tone",
+        "stream": true,
+        "attenuation_distance": 64
+      }
+    ]
   }
 }

@@ -475,6 +475,12 @@ final class RailwayConsole {
                 page.field = tower.name();
                 page.note = tower.allStop() ? "All Stop" : tower.manual() ? "Manual dispatch" : "Automatic dispatch";
                 if (tower.allStop()) page.choice("Resume dispatch", ignored -> ctc.allStop(tower, false));
+                var detectorStatuses = ctc.detectorStatuses();
+                if (!detectorStatuses.isEmpty()) {
+                    long alarms = detectorStatuses.stream().filter(TrafficControl.DetectorStatus::alarm).count();
+                    page.note += " · Detectors " + detectorStatuses.size() + (alarms > 0 ? " (" + alarms + " in alarm)" : "");
+                    page.choice("Defect detectors…", ignored -> detectors(player, pos));
+                }
                 if (!snapshot.surveyed() && survey.refresh(devices, snapshot.missingChunks()))
                     page.note += " · " + TrafficBoardSurvey.STATUS;
                 page.refresh = true;
@@ -515,6 +521,22 @@ final class RailwayConsole {
                 }
                 return page;
             });
+    }
+
+    private static void detectors(ServerPlayer player, BlockPos pos) {
+        var level = player.level();
+        var ctc = TrafficControl.get(level);
+        open(player, () -> player.level() == level && near(player, pos) && level.getBlockState(pos).is(Trainmod.CTC_BOARD.get()), () -> {
+            var page = new Builder("Defect detectors");
+            page.refresh = true;
+            page.choice("Back", ignored -> board(player, pos));
+            for (var detector : ctc.detectorStatuses()) {
+                var status = detector.alarm() ? "Alarm" : "Normal";
+                page.choice(detector.name() + " · " + status + " · " + detector.pos().toShortString()
+                    + (detector.axles() > 0 ? " · " + detector.axles() + " axles" : ""), ignored -> {});
+            }
+            return page;
+        });
     }
 
     private static void restoreTower(ServerPlayer player, BlockPos pos) {

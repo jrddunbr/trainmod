@@ -517,6 +517,7 @@ final class TrafficGameTest {
                 "Both the destination and an intermediate chunk unload"))
             .thenExecute(() -> {
                 driver.setPos(bore.position());
+                bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
                 test.assertTrue(driver.startRiding(bore), "The engineer boards the tunnel bore");
                 bore.setDestination(location);
             })

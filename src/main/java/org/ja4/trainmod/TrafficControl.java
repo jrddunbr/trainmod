@@ -77,6 +77,18 @@ final class TrafficControl extends SavedData {
         ).apply(i, EquipmentName::new));
     }
 
+    record DetectorStatus(BlockPos pos, int milepost, int axles, boolean alarm, List<BlockPos> signals) {
+        static final Codec<DetectorStatus> CODEC = RecordCodecBuilder.create(i -> i.group(
+            BlockPos.CODEC.fieldOf("pos").forGetter(DetectorStatus::pos),
+            Codec.INT.fieldOf("milepost").forGetter(DetectorStatus::milepost),
+            Codec.INT.fieldOf("axles").forGetter(DetectorStatus::axles),
+            Codec.BOOL.fieldOf("alarm").forGetter(DetectorStatus::alarm),
+            BlockPos.CODEC.listOf().fieldOf("signals").forGetter(DetectorStatus::signals)
+        ).apply(i, DetectorStatus::new));
+
+        String name() { return "Milepost " + DetectorAnnouncement.formatMilepost(milepost); }
+    }
+
     record Snapshot(long revision, Tower tower, List<DeviceView> devices, List<Integer> anchors, List<TrafficDiagram.Edge> edges,
                     List<Vec3> travel, Set<ChunkPos> missingChunks, boolean surveyed) {}
     record DeviceView(Device device, Aspect aspect, boolean reversed, String status, boolean local) {}
@@ -174,7 +186,8 @@ final class TrafficControl extends SavedData {
             Alignment.MAP_CODEC.optionalFieldOf("pendingPoints", Map.of()).forGetter(data -> Map.copyOf(data.pendingPoints)),
             SavedTrafficDiagram.CODEC.listOf().optionalFieldOf("diagrams", List.of()).forGetter(data -> List.copyOf(data.diagrams.values())),
             ManualInterlock.CODEC.listOf().optionalFieldOf("manualInterlocks", List.of()).forGetter(data -> List.copyOf(data.manualInterlocks.values())),
-            BlockPos.CODEC.listOf().optionalFieldOf("cancelledEntries", List.of()).forGetter(data -> List.copyOf(data.cancelledEntries))
+            BlockPos.CODEC.listOf().optionalFieldOf("cancelledEntries", List.of()).forGetter(data -> List.copyOf(data.cancelledEntries)),
+            DetectorStatus.CODEC.listOf().optionalFieldOf("detectors", List.of()).forGetter(data -> List.copyOf(data.detectors.values()))
         ).apply(i, TrafficControl::new)));
 
     private final Map<UUID, Tower> towers = new HashMap<>();
@@ -192,6 +205,8 @@ final class TrafficControl extends SavedData {
     private final Map<UUID, SavedTrafficDiagram> diagrams = new HashMap<>();
     private final Map<UUID, ManualInterlock> manualInterlocks = new LinkedHashMap<>();
     private final Set<BlockPos> cancelledEntries = new HashSet<>();
+    private final Map<BlockPos, DetectorStatus> detectors = new HashMap<>();
+    private final Map<BlockPos, Set<BlockPos>> detectorHolds = new HashMap<>();
     private long revision;
 
     private TrafficControl() {}
@@ -199,7 +214,8 @@ final class TrafficControl extends SavedData {
     private TrafficControl(List<Tower> savedTowers, List<Device> savedDevices, List<SavedLock> savedLocks,
                            List<EquipmentName> savedNames, List<Reserve> released, List<BlockPos> requestedSignals,
                            Map<BlockPos, Boolean> commandedPoints, Map<BlockPos, Boolean> queuedPoints,
-                           List<SavedTrafficDiagram> savedDiagrams, List<ManualInterlock> savedInterlocks, List<BlockPos> cancelled) {
+                           List<SavedTrafficDiagram> savedDiagrams, List<ManualInterlock> savedInterlocks, List<BlockPos> cancelled,
+                           List<DetectorStatus> savedDetectors) {
         savedTowers.forEach(tower -> towers.put(tower.id, tower));
         savedNames.forEach(name -> equipmentNames.put(name.pos, name.name));
         savedDevices.forEach(device -> devices.put(device.pos, device));
@@ -216,6 +232,7 @@ final class TrafficControl extends SavedData {
         savedDiagrams.forEach(diagram -> diagrams.put(diagram.tower(), diagram));
         savedInterlocks.forEach(interlock -> manualInterlocks.put(interlock.id, interlock));
         cancelledEntries.addAll(cancelled);
+        savedDetectors.forEach(this::updateDetectorIndex);
     }
 
     private List<SavedLock> savedLocks() {
@@ -631,9 +648,88 @@ final class TrafficControl extends SavedData {
         setDirty();
     }
 
-    Aspect aspect(BlockPos pos) { return manualClear.contains(pos) ? Aspect.CLEAR : aspects.getOrDefault(pos, Aspect.STOP); }
+    List<DetectorStatus> detectorStatuses() {
+        return detectors.values().stream().sorted(Comparator.comparingInt(DetectorStatus::milepost)
+            .thenComparing(DetectorStatus::pos)).toList();
+    }
+
+    private void updateDetectorIndex(DetectorStatus observed) {
+        var previous = detectors.put(observed.pos, observed);
+        if (previous != null) releaseDetectorHolds(previous);
+        for (var signal : observed.signals) {
+            detectorHolds.computeIfAbsent(signal, pos -> new HashSet<>()).add(observed.pos);
+        }
+    }
+
+    private void releaseDetectorHolds(DetectorStatus detector) {
+        for (var signal : detector.signals) {
+            var holds = detectorHolds.get(signal);
+            if (holds == null) continue;
+            holds.remove(detector.pos);
+            if (holds.isEmpty()) detectorHolds.remove(signal);
+        }
+    }
+
+    void syncDetector(BlockPos pos, int milepost, int axles) {
+        var old = detectors.get(pos);
+        var updated = new DetectorStatus(pos, milepost, axles >= 0 ? axles : old == null ? 0 : old.axles,
+            old != null && old.alarm, old == null ? List.of() : old.signals);
+        if (updated.equals(old)) return;
+        updateDetectorIndex(updated);
+        changed();
+    }
+
+    void detectorAlarm(ServerLevel level, BlockPos pos, int milepost, RailNetwork.Position start) {
+        var old = detectors.get(pos);
+        var signals = new LinkedHashSet<BlockPos>();
+        if (old != null) signals.addAll(old.signals);
+        for (var span : RailRouting.lined(level, start, MAX_AUTHORITY).spans()) {
+            var hit = nextSignal(level, span, null);
+            if (hit == null) continue;
+            signals.add(hit.device.pos);
+            stopSignal(hit.device.pos, "");
+            break;
+        }
+        var updated = new DetectorStatus(pos, milepost, old == null ? 0 : old.axles, true, List.copyOf(signals));
+        updateDetectorIndex(updated);
+        changed();
+    }
+
+    boolean detectorAlarmed(BlockPos detector) {
+        var status = detectors.get(detector);
+        return status != null && status.alarm;
+    }
+
+    void resetDetector(BlockPos pos) {
+        var old = detectors.get(pos);
+        if (old == null || !old.alarm) return;
+        updateDetectorIndex(new DetectorStatus(pos, old.milepost, old.axles, false, List.of()));
+        changed();
+    }
+
+    void removeDetector(BlockPos pos) {
+        var old = detectors.remove(pos);
+        if (old == null) return;
+        releaseDetectorHolds(old);
+        changed();
+    }
+
+    boolean detectorHolding(BlockPos signal) { return detectorHolds.containsKey(signal); }
+
+    private String detectorHoldMessage(BlockPos signal) {
+        var sources = detectorHolds.get(signal);
+        return sources == null ? "" : "Defect detector alarm · " + sources.stream().map(detectors::get)
+            .sorted(Comparator.comparingInt(DetectorStatus::milepost)).map(DetectorStatus::name)
+            .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    Aspect aspect(BlockPos pos) {
+        if (detectorHolding(pos)) return Aspect.STOP;
+        return manualClear.contains(pos) ? Aspect.CLEAR : aspects.getOrDefault(pos, Aspect.STOP);
+    }
 
     String signalHold(ServerLevel level, TrainVehicle train, Device signal) {
+        if (detectorHolding(signal.pos)) return "Waiting at signal " + equipmentName(signal.pos) + " · " + detectorHoldMessage(signal.pos);
         String reason = status.getOrDefault(signal.pos, "");
         var tower = tower(signal.tower);
         if (tower != null && tower.allStop) return "Waiting at signal " + equipmentName(signal.pos) + " · Tower at All Stop";
@@ -861,7 +957,7 @@ final class TrafficControl extends SavedData {
 
     Snapshot snapshot(ServerLevel level, Tower tower) {
         var views = devices(tower.id).stream().map(device -> {
-            String message = status.getOrDefault(device.pos, "");
+            String message = detectorHolding(device.pos) ? detectorHoldMessage(device.pos) : status.getOrDefault(device.pos, "");
             if (!device.signal() && pendingPoints.containsKey(device.rail) && message.isEmpty()) message = "Turnout command queued";
             return new DeviceView(device, aspect(device.pos), !device.signal() && pointReversed(level, device), message, false);
         }).toList();
@@ -1065,7 +1161,7 @@ final class TrafficControl extends SavedData {
                               List<RailOccupancy.Range> work, double requiredLead, int signalsLeft) {
         Tower tower = tower(signal.tower);
         if (tower == null || level.isLoaded(signal.pos) && !(level.getBlockState(signal.pos).getBlock() instanceof TrafficSignal)) return false;
-        if (tower.allStop || cancelledEntries.contains(signal.pos)) return false;
+        if (tower.allStop || cancelledEntries.contains(signal.pos) || detectorHolding(signal.pos)) return false;
         if (tower.manual || manualInterlockAt(signal.pos) != null) return signalAllows(train, signal, level);
         UUID id = train.getUUID();
         Reserve existing = reservations.get(signal.pos);

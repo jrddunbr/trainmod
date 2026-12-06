@@ -296,7 +296,10 @@ final class CargoStation extends BaseEntityBlock {
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        if (kind.fluid && state.getValue(TRANSFER) && state.getValue(PART) == 0) return FLUID_TANK;
+        if (kind.fluid) {
+            if (state.getValue(PART) == 0) return FLUID_TANK;
+            if (state.getValue(PART) == 2) return Shapes.empty();
+        }
         if (!state.getValue(MODERN)) return Shapes.block();
         if (kind.dock()) return DOCK_SUPPORT;
         if (kind != Kind.GONDOLA_LOADER) return Shapes.block();

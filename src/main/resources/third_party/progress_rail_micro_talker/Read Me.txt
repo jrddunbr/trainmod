@@ -1,0 +1,11 @@
+Thank you for downloading the Progress Rail MicroHBD audio kit. This kit contains a collection of .wav audio files to make your own custom defect detector messages for a model railroad or a train simulator.
+
+Most of the audio from this kit comes from an anonymous source. Additional words provided by recordings from Josh Osmialowski.
+
+Sample recordings from real detectors have been provided to help arrange & time the vocabulary accurately. These sample recordings were provided by CSX Erie to Buffalo (Broadcastify), Hunter Levi, Nick O'Dell, Nick Wilson, and Spencer Harman.
+
+If you intend to make custom defect detector messages for distribution, we do ask that you please note that the audio was created from this audio kit and is not representative of an actual recorded radio transmission.
+
+The contents of this .zip archive may be used in accordance with Creative Commons CC BY-NC 4.0 license (https://creativecommons.org/licenses/by-nc/4.0/). For non-commercial uses, all we ask is that proper credit is given to DefectDetector.net. If you wish to use this content for commercial purposes, please contact us to discuss first.
+
+©2024 DefectDetector.net or its affiliates. All rights reserved.

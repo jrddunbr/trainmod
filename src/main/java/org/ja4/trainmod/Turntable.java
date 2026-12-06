@@ -43,12 +43,14 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import org.jspecify.annotations.Nullable;
 
 @EventBusSubscriber(modid = Trainmod.ID)
 final class Turntable extends BaseEntityBlock {
     static final int TICKS_PER_TURN = 24;
-    private static final int DIAMETER = 7;
+    static final int DIAMETER = 7;
+    static final int RIM_GRID = 8;
     private static final int HALF = DIAMETER / 2;
     private static final int CENTER = HALF * (DIAMETER + 1);
     private static final int CLEARANCE = 3;
@@ -60,6 +62,7 @@ final class Turntable extends BaseEntityBlock {
     private static final VoxelShape FLOOR = Block.box(0, 0, 0, 16, 3, 16);
     private static final VoxelShape[] DECK_SHAPES = new VoxelShape[PORTS * 2 * DIAMETER * DIAMETER];
     private static final List<BlockPos> FOOTPRINT = footprint();
+    private static final VoxelShape[] PIT = new VoxelShape[DIAMETER * DIAMETER];
 
     Turntable(Properties properties) {
         super(properties);
@@ -86,7 +89,8 @@ final class Turntable extends BaseEntityBlock {
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
         var machine = world.getBlockEntity(controller(pos, state)) instanceof Machine found ? found : null;
-        if (machine == null) return FLOOR;
+        VoxelShape pit = pit(state.getValue(PART));
+        if (machine == null) return pit;
         int detent = Math.floorMod(Math.round(machine.angle(0) / 22.5f), PORTS * 2);
         int part = state.getValue(PART);
         int key = detent * DIAMETER * DIAMETER + part;
@@ -94,7 +98,7 @@ final class Turntable extends BaseEntityBlock {
         if (shape == null) {
             Vec3 heading = Vec3.directionFromRotation(0, detent * 22.5f);
             var offset = offset(part);
-            var deck = FLOOR;
+            var deck = pit;
             for (int x = 0; x < 8; x++) {
                 for (int z = 0; z < 8; z++) {
                     double across = (offset.getX() + (x + 0.5) / 8 - 0.5) * heading.z
@@ -116,17 +120,62 @@ final class Turntable extends BaseEntityBlock {
         return getShape(state, world, pos, context);
     }
 
-    private static BlockPos offset(int part) {
+    static BlockPos offset(int part) {
         return new BlockPos(part % DIAMETER - HALF, 0, part / DIAMETER - HALF);
     }
 
     private static List<BlockPos> footprint() {
         var result = new ArrayList<BlockPos>();
         for (int part = 0; part < DIAMETER * DIAMETER; part++) {
-            var pos = offset(part);
-            if (pos.getX() * pos.getX() + pos.getZ() * pos.getZ() <= 12) result.add(pos);
+            result.add(offset(part));
         }
         return List.copyOf(result);
+    }
+
+    static boolean gravel(int part, int x, int z) {
+        var offset = offset(part);
+        double dx = offset.getX() + (x + 0.5) / RIM_GRID - 0.5;
+        double dz = offset.getZ() + (z + 0.5) / RIM_GRID - 0.5;
+        return dx * dx + dz * dz >= 3.36 * 3.36;
+    }
+
+    private static VoxelShape pit(int part) {
+        if (PIT[part] != null) return PIT[part];
+        VoxelShape result = FLOOR;
+        for (int z = 0; z < RIM_GRID; z++) {
+            for (int x = 0; x < RIM_GRID; x++) {
+                if (gravel(part, x, z)) result = Shapes.or(result, Block.box(2 * x, 3, 2 * z, 2 * x + 2, 16, 2 * z + 2));
+            }
+        }
+        return PIT[part] = result.optimize();
+    }
+
+    static boolean insidePit(BlockState state) {
+        if (!(state.getBlock() instanceof Turntable)) return false;
+        int part = state.getValue(PART);
+        var offset = offset(part);
+        return !gravel(part, closestSample(offset.getX()), closestSample(offset.getZ()));
+    }
+
+    private static int closestSample(int offset) {
+        return offset > 0 ? 0 : offset < 0 ? RIM_GRID - 1 : RIM_GRID / 2;
+    }
+
+    @SubscribeEvent
+    static void guardPlacement(BlockEvent.EntityPlaceEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        var snapshots = event instanceof BlockEvent.EntityMultiPlaceEvent multi
+            ? multi.getReplacedBlockSnapshots() : List.of(event.getBlockSnapshot());
+        for (var snapshot : snapshots) {
+            var cell = snapshot.getPos();
+            if (level.getBlockState(cell).isAir()) continue;
+            for (int height = 1; height <= CLEARANCE; height++) {
+                if (insidePit(level.getBlockState(cell.below(height)))) {
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+        }
     }
 
     private static BlockPos controller(BlockPos floor, BlockState state) { return floor.subtract(offset(state.getValue(PART))); }
@@ -134,10 +183,16 @@ final class Turntable extends BaseEntityBlock {
     private static int part(BlockPos offset) { return (offset.getZ() + HALF) * DIAMETER + offset.getX() + HALF; }
 
     static boolean occupiesTrackCell(Level level, BlockPos pos) {
-        return level.getBlockState(pos.below()).getBlock() instanceof Turntable;
+        var floor = level.getBlockState(pos.below());
+        if (!(floor.getBlock() instanceof Turntable)) return false;
+        var offset = offset(floor.getValue(PART));
+        // Diagonal approach tracks land on gravel in the corners of the square.
+        return offset.getX() * offset.getX() + offset.getZ() * offset.getZ() <= 12;
     }
 
-    static @Nullable Machine atTrack(Level level, BlockPos pos) { return atFloor(level, pos.below()); }
+    static @Nullable Machine atTrack(Level level, BlockPos pos) {
+        return occupiesTrackCell(level, pos) ? atFloor(level, pos.below()) : null;
+    }
 
     static @Nullable Machine atFloor(Level level, BlockPos floor) {
         var state = level.getBlockState(floor);
@@ -212,7 +267,12 @@ final class Turntable extends BaseEntityBlock {
             var old = level.getBlockState(floor);
             if (!open(old) && (!diggable(old) || !TrackWork.mayBreak(level, player, floor, old))) return false;
             for (int height = 1; height <= CLEARANCE; height++) {
-                if (!open(level.getBlockState(floor.above(height)))) return false;
+                var cell = floor.above(height);
+                var obstruction = level.getBlockState(cell);
+                if (obstruction.isAir()) continue;
+                if (!TrackWork.mayBreak(level, player, cell, obstruction)
+                    || !open(obstruction) && (!diggable(obstruction) || !obstruction.getFluidState().isEmpty())) return false;
+                changes.put(cell, Blocks.AIR.defaultBlockState());
             }
             changes.put(floor, defaultBlockState().setValue(PART, part(offset)));
         }
@@ -326,6 +386,17 @@ final class Turntable extends BaseEntityBlock {
             return FOOTPRINT.stream().allMatch(offset -> world.areEntitiesLoaded(ChunkPos.containing(worldPosition.offset(offset)).pack()));
         }
 
+        private boolean clearPit(ServerLevel world) {
+            for (var offset : FOOTPRINT) {
+                var floor = worldPosition.offset(offset);
+                if (!insidePit(world.getBlockState(floor))) continue;
+                for (int height = 1; height <= CLEARANCE; height++) {
+                    if (!world.getBlockState(floor.above(height)).isAir()) return false;
+                }
+            }
+            return true;
+        }
+
         int push(Vec3 position, Vec3 movement) {
             Vec3 offset = position.subtract(center());
             Vec3 axis = heading(bearing);
@@ -337,7 +408,7 @@ final class Turntable extends BaseEntityBlock {
         }
 
         boolean start(ServerLevel world, ServerPlayer player, int turn) {
-            if (turning() || turn == 0 || !loaded(world) || !world.mayInteract(player, worldPosition)
+            if (turning() || turn == 0 || !loaded(world) || !clearPit(world) || !world.mayInteract(player, worldPosition)
                 || player.blockActionRestricted(world, worldPosition, player.gameMode())) return false;
             var stock = stock(world);
             if (!world.getEntitiesOfClass(AbstractMinecart.class, new AABB(worldPosition).inflate(4, 1, 4),

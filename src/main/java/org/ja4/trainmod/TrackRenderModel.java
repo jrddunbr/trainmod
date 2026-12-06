@@ -125,6 +125,8 @@ final class TrackRenderModel implements DynamicBlockStateModel {
                 if (footing.needed()) {
                     for (int i = first; i < parts.size(); i++) parts.set(i, footing.conform(parts.get(i)));
                 }
+                var pit = new TurntableBallast(level, pos);
+                for (int i = first; i < parts.size(); i++) parts.set(i, pit.trim(parts.get(i)));
             }
         }
         RailEndModel.addEnds(level, pos, state, steel, parts);

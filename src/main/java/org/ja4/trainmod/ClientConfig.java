@@ -15,6 +15,7 @@ final class ClientConfig {
     private static final ModConfigSpec.ConfigValue<List<? extends String>> RAILROADS;
     private static final ModConfigSpec.BooleanValue SERVER_RAILROAD;
     private static final ModConfigSpec.BooleanValue VARIED_RAIL_TIES;
+    private static final ModConfigSpec.BooleanValue MUTE_DEFECT_DETECTORS;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -27,6 +28,9 @@ final class ClientConfig {
         VARIED_RAIL_TIES = builder.comment("Vary the length and angle of wooden track ties.")
             .translation("trainmod.configuration.variedRailTies")
             .define("variedRailTies", true);
+        MUTE_DEFECT_DETECTORS = builder.comment("Mute trackside defect detector announcements for this player.")
+            .translation("trainmod.configuration.muteDefectDetectors")
+            .define("muteDefectDetectors", false);
         SPEC = builder.build();
     }
 
@@ -34,6 +38,10 @@ final class ClientConfig {
 
     static boolean variedRailTies() {
         return !SPEC.isLoaded() || VARIED_RAIL_TIES.getAsBoolean();
+    }
+
+    static boolean muteDefectDetectors() {
+        return SPEC.isLoaded() && MUTE_DEFECT_DETECTORS.getAsBoolean();
     }
 
     static RailroadPreferences railroadPreferences() {

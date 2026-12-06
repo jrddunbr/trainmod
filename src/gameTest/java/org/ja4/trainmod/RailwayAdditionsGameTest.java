@@ -1728,6 +1728,7 @@ final class RailwayAdditionsGameTest {
             flatcar.cargo.setItem(1, new ItemStack(Trainmod.TIE_BUNDLE.get(), 2));
             flatcar.cargo.setItem(2, new ItemStack(Items.COBBLESTONE));
             driver.setPos(bore.position());
+            bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
             test.assertTrue(driver.startRiding(bore), "The driver boards the bore");
             for (int tick = 0; tick < 75; tick++) {
                 bore.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.WORK));
@@ -1742,7 +1743,11 @@ final class RailwayAdditionsGameTest {
                 && level.getBlockState(gap.below()).is(Blocks.COBBLESTONE)
                 && level.getBlockState(grass.below()).is(Blocks.GRASS_BLOCK),
                 "The bore fills an unsupported center and retains a sturdy grass foundation");
-            test.assertTrue(bore.supplies.isEmpty() && gondola.cargo.countItem(Trainmod.RAIL.get()) == 0
+            test.assertTrue(bore.supplies.getItem(TrainVehicle.RAIL_SUPPLY).isEmpty()
+                && bore.supplies.getItem(TrainVehicle.TIE_SUPPLY).isEmpty()
+                && bore.supplies.getItem(TrainVehicle.STONE_SUPPLY).isEmpty()
+                && bore.supplies.getItem(TrainVehicle.BORE_FUEL_SLOT).is(Items.BUCKET)
+                && gondola.cargo.countItem(Trainmod.RAIL.get()) == 0
                 && gondola.cargo.countItem(Trainmod.TIE_BUNDLE.get()) == 0
                 && gondola.cargo.countItem(Items.COBBLESTONE) == 0 && flatcar.cargo.isEmpty(),
                 "Four sections spend twelve rails, four tie bundles, and one cobblestone across the three cars");
@@ -2192,6 +2197,7 @@ final class RailwayAdditionsGameTest {
             bridge.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
             useTreecuttersControl(test, driver, crew, VehicleHitboxes.Component.TREECUTTERS_LANTERN);
             driver.setPos(bore.position());
+            bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
             test.assertTrue(driver.startRiding(bore), "Board the bore to drive the work train");
         });
         test.onEachTick(() -> {

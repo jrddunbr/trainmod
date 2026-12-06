@@ -40,8 +40,8 @@ final class RailPowerRenderer {
 
     static final class BankRenderer implements BlockEntityRenderer<TransformerBank.Bank, BankState> {
         private final ModelPart dial = part(-0.12f, -2.9f, -3.4f, 0.35f, 5.8f, 6.8f);
-        private final ModelPart tick = part(-0.2f, 1.55f, -0.14f, 0.35f, 0.72f, 0.28f);
-        private final ModelPart needle = part(-0.24f, -0.35f, -0.16f, 0.45f, 2.56f, 0.32f);
+        private final ModelPart tick = part(-0.30f, 1.55f, -0.14f, 0.35f, 0.72f, 0.28f);
+        private final ModelPart needle = part(-0.48f, -0.35f, -0.16f, 0.45f, 2.56f, 0.32f);
         private final ModelPart lamp = part(-0.20f, -0.62f, -0.62f, 0.4f, 1.24f, 1.24f);
         private final MetricEntityModel feeder = cable(0.57f);
 

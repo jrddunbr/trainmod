@@ -1,10 +1,11 @@
 modLoader="javafml"
 loaderVersion="[4,)"
-license="MIT"
+license="MIT; detector audio CC BY-NC 4.0"
 [[mods]]
 modId="trainmod"
 version="${modVersion}"
 displayName="jrddunbr's train mod"
+credits="Detector audio from the DefectDetector.net Progress Rail MicroHBD kit (CC BY-NC 4.0). Additional vocabulary by Josh Osmialowski. Samples by CSX Erie to Buffalo (Broadcastify), Hunter Levi, Nick O'Dell, Nick Wilson, and Spencer Harman. Announcements are assembled in-game from the kit."
 description="Coupled trains, railway engineering and maintenance equipment."
 iconFile="trainmod:textures/gui/mod_icon.png"
 logoFile="trainmod:textures/gui/mod_icon.png"

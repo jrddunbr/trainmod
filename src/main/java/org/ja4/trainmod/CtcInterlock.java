@@ -82,6 +82,8 @@ final class CtcInterlock {
             for (var hit : ctc.encounters(level, opposite)) if (hit.device().tower().equals(tower.id())) stop.add(hit.device());
         }
         if (points.isEmpty() && clear.isEmpty()) return rejected("There are no switches or signals in this tower to line along that route.");
+        if (clear.stream().anyMatch(device -> ctc.detectorHolding(device.pos())))
+            return rejected("A defect detector alarm is holding a signal on this route at Stop.");
         if (clear.stream().anyMatch(stop::contains)) return rejected("The route would clear a signal in both directions.");
         Set<BlockPos> signalPositions = new LinkedHashSet<>();
         clear.forEach(signal -> signalPositions.add(signal.pos()));

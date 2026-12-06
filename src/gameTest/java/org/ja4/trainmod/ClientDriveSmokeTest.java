@@ -1,14 +1,29 @@
 package org.ja4.trainmod;
 
 import com.mojang.logging.LogUtils;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.sounds.SoundEventListener;
+import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -18,18 +33,22 @@ import org.ja4.refrigerationcar.RefrigerationCar;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class ClientDriveSmokeTest {
-    private enum Stage { WAIT_FOR_WORLD, WAIT_FOR_VEHICLE, THROTTLE, FORWARD, BACKWARD, DONE }
+    private enum Stage { WAIT_FOR_WORLD, WAIT_FOR_VEHICLE, WAIT_FOR_DETECTOR, THROTTLE, FORWARD, BACKWARD, DONE }
 
     private static Stage stage = Stage.WAIT_FOR_WORLD;
     private static volatile int engineId = -1;
     private static volatile int customCarId = -1;
     private static volatile int refrigerationCarId = -1;
+    private static volatile int wellCarId = -1;
     private static volatile double originZ;
     private static volatile BlockPos trackStart;
     private static double turnaround;
     private static int drivingTicks;
     private static int throttleTicks;
     private static boolean loweringThrottle;
+    private static boolean heardDetector;
+    private static SoundEventListener detectorSound;
+    private static int detectorWait;
 
     @SubscribeEvent
     static void tick(ClientTickEvent.Pre event) {
@@ -51,6 +70,10 @@ final class ClientDriveSmokeTest {
                 if (client.player.getVehicle() instanceof TrainVehicle engine && engine.getId() == engineId
                     && client.level.getEntity(customCarId) instanceof TrainVehicle customCar
                     && client.level.getEntity(refrigerationCarId) instanceof TrainVehicle refrigerationCar
+                    && client.level.getEntity(wellCarId) instanceof TrainVehicle wellCar
+                    && client.level.getBlockState(yardPit(trackStart).offset(3, 0, 3)).is(Trainmod.TURNTABLE.get())
+                    && TrackBlock.ballasted(client.level.getBlockState(yardPit(trackStart).north(4).above()))
+                    && TrackBlock.ballasted(client.level.getBlockState(yardPit(trackStart).west(4).above()))
                     && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())
                     && client.level.getBlockState(risingCurve(trackStart).offset(4, 0, 9)).is(Trainmod.BALLAST.get())) {
                     if (!checkBallast(client)) {
@@ -75,13 +98,76 @@ final class ClientDriveSmokeTest {
                         return;
                     }
                     LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: refrigeration car boxcar model");
+                    if (!(client.getEntityRenderDispatcher().extractEntity(wellCar, 0) instanceof TrainClient.VehicleState stacked)
+                        || WellCargo.loads(stacked.containerLayout).size() != 2 || wellCar.stockHeight() < 2.2
+                        || stacked.containerLabels.isEmpty() || !stacked.containerLabels.getFirst().equals("West Yard")
+                        || !(client.level.getBlockEntity(yardContainer(trackStart)) instanceof ShippingContainer.Hold hold)
+                        || !ShippingContainer.label(hold.getCustomName()).equals("East Yard")
+                        || !checkTurntableGravel(client, yardPit(trackStart))) {
+                        finish(client, "intermodal double stack or turntable gravel corners");
+                        return;
+                    }
+                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: intermodal double stack and turntable gravel corners");
                     LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout and rising curve joins");
+                    var rail = trackStart.south(9);
+                    var hit = new BlockHitResult(Vec3.atCenterOf(rail), Direction.UP, rail, false);
+                    var preview = Trainmod.DEFECT_DETECTOR_KIT.get().preview(new UseOnContext(client.player, InteractionHand.MAIN_HAND, hit));
+                    if (preview == null || PlacementGhosts.detectorPreview(preview).size() != 66) {
+                        finish(client, "defect detector placement ghost");
+                        return;
+                    }
+                    var cabinet = preview.site();
+                    var report = new DetectorAnnouncement(cabinet, "PRR", 15_200, DetectorAnnouncement.TrackName.of(1, 3),
+                        40, List.of(new DetectorAnnouncement.AxleRange(21, 24)), false, DetectorAnnouncement.Ending.DETECTOR_OUT);
+                    if (!checkDetectorAudio(client, report)) {
+                        finish(client, "complete detector audio clips");
+                        return;
+                    }
+                    detectorSound = (sound, eventData, range) -> {
+                        if (sound.getIdentifier().getPath().equals("detector.announcement")) {
+                            heardDetector = sound.getVolume() == 0.5f && sound.getSound().getAttenuationDistance() == 64
+                                && sound.getX() == cabinet.getX() + 0.5;
+                        }
+                    };
+                    client.getSoundManager().addListener(detectorSound);
+                    stage = Stage.WAIT_FOR_DETECTOR;
+                    var dimension = client.player.level().dimension();
+                    server.execute(() -> report.broadcast(server.getLevel(dimension)));
+                }
+            }
+            case WAIT_FOR_DETECTOR -> {
+                if (heardDetector || ++detectorWait > 100) {
+                    client.getSoundManager().removeListener(detectorSound);
+                    if (!heardDetector) {
+                        finish(client, "defect detector positional audio");
+                        return;
+                    }
+                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: detector ghost and positional audio");
                     stage = Stage.THROTTLE;
                 }
             }
             case THROTTLE -> testThrottle(client);
             case FORWARD, BACKWARD -> drive(client);
             case DONE -> {}
+        }
+    }
+
+    private static boolean checkDetectorAudio(Minecraft client, DetectorAnnouncement report) {
+        var resources = client.getResourceManager();
+        try (var announcement = DetectorAudio.assemble(resources, report.clips())) {
+            int gap = Math.round(announcement.getFormat().getFrameRate() * 0.055f) * announcement.getFormat().getFrameSize();
+            for (String clip : report.clips()) {
+                var path = Identifier.fromNamespaceAndPath(Trainmod.ID, "sounds/detector/" + clip + ".ogg");
+                try (var input = resources.open(path); var source = new JOrbisAudioStream(input)) {
+                    var expected = source.readAll();
+                    if (!expected.equals(announcement.read(expected.remaining()))
+                        || !ByteBuffer.allocate(gap).equals(announcement.read(gap))) return false;
+                }
+            }
+            return announcement.read(4096) == null;
+        } catch (IOException exception) {
+            LogUtils.getLogger().error("Unable to read detector clips", exception);
+            return false;
         }
     }
 
@@ -127,12 +213,16 @@ final class ClientDriveSmokeTest {
             RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
             level.setBlockAndUpdate(turnout.below(), Trainmod.BALLAST.get().defaultBlockState());
         }
+        for (Direction side : new Direction[]{Direction.EAST, Direction.WEST}) {
+            level.setBlockAndUpdate(start.south(9).relative(side).below(), Blocks.STONE.defaultBlockState());
+        }
         BlockPos customTrack = start.offset(3, 0, 4);
         RailwayGameTests.straight(level, customTrack, 0);
         customCarId = CustomRailcarGameTest.spawnClientFixture(level, customTrack);
         BlockPos refrigerationTrack = start.offset(-3, 0, 4);
         RailwayGameTests.straight(level, refrigerationTrack, 0);
         refrigerationCarId = CustomRailcarGameTest.spawnClientFixture(level, refrigerationTrack, RefrigerationCar.CAR);
+        prepareYard(driver, start);
         trackStart = start;
         TrainVehicle engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, start.south(4));
         engine.supplies.setItem(0, new net.minecraft.world.item.ItemStack(Trainmod.DIESEL_BUCKET.get()));
@@ -143,6 +233,62 @@ final class ClientDriveSmokeTest {
         if (!driver.startRiding(engine)) {
             throw new IllegalStateException("Client smoke test could not board the locomotive");
         }
+    }
+
+    private static BlockPos yardPit(BlockPos start) { return start.offset(-16, -1, 13); }
+    private static BlockPos yardContainer(BlockPos start) { return start.offset(-10, 0, 5); }
+
+    private static void prepareYard(ServerPlayer driver, BlockPos start) {
+        var level = driver.level();
+        var pit = yardPit(start);
+        for (var floor : BlockPos.betweenClosed(pit.offset(-3, 0, -3), pit.offset(3, 0, 3))) {
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        }
+        if (!Trainmod.TURNTABLE.get().place(level, driver, pit)) throw new IllegalStateException("Could not place smoke turntable");
+        for (var rail : new BlockPos[]{pit.north(4).above(), pit.west(4).above()}) {
+            RailwayGameTests.straight(level, rail, 0);
+            level.setBlockAndUpdate(rail.below(), Trainmod.BALLAST.get().defaultBlockState());
+        }
+        var track = start.offset(-8, 0, 5);
+        for (int z = -3; z <= 4; z++) RailwayGameTests.straight(level, track.south(z), 0);
+        var well = RailwayGameTests.vehicle(level, TrainVehicle.Kind.WELL_CAR, track);
+        var named = new ItemStack(Trainmod.CONTAINER_40_ITEM.get());
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("West Yard"));
+        well.loadContainer(0, named);
+        well.loadContainer(2, new ItemStack(Trainmod.CONTAINER_40_ITEM.get()));
+        wellCarId = well.getId();
+        var ground = yardContainer(start);
+        level.setBlockAndUpdate(ground.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(ground.south().below(), Blocks.STONE.defaultBlockState());
+        var groundItem = new ItemStack(Trainmod.CONTAINER_20_ITEM.get());
+        groundItem.set(DataComponents.CUSTOM_NAME, Component.literal("East Yard"));
+        if (!Trainmod.CONTAINER_20.get().place(level, driver, ground, Direction.SOUTH, groundItem)) {
+            throw new IllegalStateException("Could not place the named smoke container");
+        }
+        level.setBlockAndUpdate(track.south(3).east(), Trainmod.DEFECT_DETECTOR.get().defaultBlockState()
+            .setValue(DefectDetector.FACING, Direction.WEST).setValue(DefectDetector.HEIGHT, 4));
+    }
+
+    private static boolean checkTurntableGravel(Minecraft client, BlockPos pit) {
+        double minV = 1;
+        double maxV = 0;
+        for (var face : gravelQuads(client, pit.offset(3, 0, 3))) {
+            if (face.direction() != Direction.UP) continue;
+            var sprite = face.materialInfo().sprite();
+            for (long uv : new long[]{face.packedUV0(), face.packedUV1(), face.packedUV2(), face.packedUV3()}) {
+                double v = (UVPair.unpackV(uv) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
+                minV = Math.min(minV, v);
+                maxV = Math.max(maxV, v);
+            }
+        }
+        var approach = pit.north(4).above();
+        var parallel = pit.west(4).above();
+        return maxV - minV > 0.95
+            && !gravelQuads(client, approach).isEmpty() && !gravelQuads(client, parallel).isEmpty()
+            && !hasBallastVertex(client, approach, point -> point.z() > 1.0001)
+            && !hasBallastVertex(client, approach.below(), point -> point.z() > 1.0001)
+            && !hasBallastVertex(client, parallel, point -> point.x() > 1.0001)
+            && !hasBallastVertex(client, parallel.below(), point -> point.x() > 1.0001);
     }
 
     private static BlockPos bareBallast(BlockPos start) { return start.offset(-12, -1, 8); }

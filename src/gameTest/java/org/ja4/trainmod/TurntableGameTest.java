@@ -21,6 +21,7 @@ final class TurntableGameTest {
         for (var cell : BlockPos.betweenClosed(floor.offset(-5, 0, -5), floor.offset(5, 0, 5))) {
             level.setBlockAndUpdate(cell, Blocks.STONE.defaultBlockState());
         }
+        level.setBlockAndUpdate(floor.east().above(), Blocks.DIRT.defaultBlockState());
         var player = test.makeMockServerPlayerInLevel();
         player.setYRot(0);
         player.setPos(Vec3.atCenterOf(floor).add(0, 2, 0));
@@ -28,6 +29,9 @@ final class TurntableGameTest {
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(kit));
         test.assertTrue(kit.useOn(click(player, floor, 0.5, 0.5)).consumesAction(), "The kit installs its shallow pit as one structure");
         var table = Turntable.atFloor(level, floor);
+        test.assertTrue(level.getBlockState(floor.offset(3, 0, 3)).is(Trainmod.TURNTABLE.get())
+            && level.getBlockState(floor.east().above()).isAir(),
+            "The square pit includes its gravel corners and excavates natural blocks above its floor");
         test.assertTrue(table != null && table.connections(level) == 0 && table.openPorts(level).size() == 8,
             "All eight turntable ports start as hidden connection points");
 

@@ -188,6 +188,21 @@ function renderPanel() {
   $('tower-location').textContent = tower ? `${tower.dimension} · ${formatPosition(tower.position)}` : '';
   $('tower-actions').hidden = !tower;
   $('controls').hidden = !tower;
+  const detectors = panel?.detectors || [];
+  $('defect-detectors').hidden = !detectors.length;
+  const detectorList = $('defect-detector-list');
+  const reports = detectors.map(detector => {
+    const row = element('li');
+    const location = formatPosition(detector.position);
+    const count = detector.axles ? ` · ${detector.axles} axles` : '';
+    const status = detector.alarm ? 'Alarm' : 'Normal';
+    const holds = detector.signals.length ? ` · Holding ${detector.signals.join(', ')} at Stop` : '';
+    row.textContent = `${detector.name} · ${location} · ${status}${count}${holds}`;
+    return row;
+  });
+  if (reports.map(row => row.textContent).join('\n') !== Array.from(detectorList.children, row => row.textContent).join('\n')) {
+    detectorList.replaceChildren(...reports);
+  }
   $('active-interlocks').hidden = !tower;
   $('reservations').hidden = !tower;
   $('mode-hint').textContent = tower?.allStop ? 'All Stop is active.' : tower?.manual ? '' : 'Select Manual to operate the levers.';

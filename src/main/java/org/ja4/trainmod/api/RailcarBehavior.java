@@ -41,6 +41,9 @@ public abstract class RailcarBehavior {
      */
     public double additionalMass(ServerLevel level, CompoundTag state) { return 0; }
 
+    /** Returns the number of axles that a wayside detector counts for this car. */
+    public int axleCount() { return 4; }
+
     /** Runs on the server for a body click after Trainmod processes standard controls and tools. */
     public void interact(RailcarType.Interaction interaction) {}
 

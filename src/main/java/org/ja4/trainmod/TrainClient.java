@@ -129,6 +129,7 @@ public final class TrainClient {
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
             || TrackBlock.netherBallasted(oldState) != TrackBlock.netherBallasted(newState)
+            || (oldState.getBlock() instanceof Turntable) != (newState.getBlock() instanceof Turntable)
             || CargoStation.Track.ballastFree(oldState) != CargoStation.Track.ballastFree(newState)
             || TrackBlock.broken(oldState) != TrackBlock.broken(newState);
         var bridgeRail = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get();
@@ -149,6 +150,7 @@ public final class TrainClient {
 
     @SubscribeEvent
     static void registerScreens(net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) {
+        event.register(Trainmod.DEFECT_DETECTOR_MENU.get(), DefectDetectorScreen::new);
         event.register(Trainmod.RAIL_EXTRUDER_MENU.get(), RailExtruderScreen::new);
         event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
         event.register(Trainmod.CARGO_STATION_MENU.get(), CargoStationScreen::new);
@@ -180,6 +182,12 @@ public final class TrainClient {
 
     @SubscribeEvent
     static void registerRosterPackets(RegisterClientPayloadHandlersEvent event) {
+        event.register(DefectDetectorMenu.Railroads.TYPE, (page, context) -> {
+            if (Minecraft.getInstance().gui.screen() instanceof DefectDetectorScreen screen && screen.getMenu().containerId == page.menu()) {
+                screen.receiveRailroads(page);
+            }
+        });
+        event.register(DetectorAnnouncement.TYPE, (report, context) -> DetectorAudio.receive(Minecraft.getInstance(), report));
         event.register(RailwayConsole.View.TYPE, (view, context) -> RailwayConsoleScreen.receive(view));
         event.register(RosterMenu.Page.TYPE, (page, context) -> {
             if (Minecraft.getInstance().gui.screen() instanceof RosterScreen screen && screen.getMenu().containerId == page.menuId()) {
@@ -206,6 +214,9 @@ public final class TrainClient {
         event.registerBlockEntityRenderer(Trainmod.CARGO_STATION_ENTITY.get(), context -> new CargoStationRenderer());
         event.registerBlockEntityRenderer(Trainmod.STEAM_SUPPLY_ENTITY.get(), context -> new WaterSpoutRenderer());
         event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
+        event.registerBlockEntityRenderer(Trainmod.CONTAINER_CRANE_ENTITY.get(), IntermodalRenderer.Crane::new);
+        event.registerBlockEntityRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY.get(), IntermodalRenderer.GroundContainer::new);
+        event.registerBlockEntityRenderer(Trainmod.DEFECT_DETECTOR_ENTITY.get(), context -> new IntermodalRenderer.Detector());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
         event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());
@@ -300,6 +311,7 @@ public final class TrainClient {
     static void sendControls(ClientTickEvent.Post event) {
         Minecraft client = Minecraft.getInstance();
         TrainAudio.update(client);
+        DetectorAudio.tick(client);
         boolean bellPressed = false;
         while (BELL.consumeClick()) bellPressed = true;
         boolean destinationPressed = false;
@@ -353,6 +365,8 @@ public final class TrainClient {
         boolean craneEnabled;
         boolean catenaryLive;
         int craneKits;
+        int containerLayout;
+        List<String> containerLabels = List.of();
         float craneSwing;
         final Vec3[] couplerTips = new Vec3[2];
         final Vec3[] couplerVectors = new Vec3[2];
@@ -582,6 +596,8 @@ public final class TrainClient {
                 state.boreCutterExtension = train.boreCutterExtension(partial);
                 state.boreTurn = train.boreTurn(partial);
                 state.headlight = train.headlight();
+                state.containerLayout = train.containerLayout();
+                state.containerLabels = train.containerLabels();
                 state.treecuttersActive = train.treecuttersActive();
                 if (!craneBoom.isEmpty()) {
                     state.craneEnabled = train.craneEnabled();
@@ -640,6 +656,18 @@ public final class TrainClient {
                 pose.translate(0, -CargoStationRenderer.PIVOT, 0);
             }
             submitParts(groups, state, pose, collector);
+            if (state.containerLayout != 0) {
+                for (var load : WellCargo.loads(state.containerLayout)) {
+                    pose.pushPose();
+                    pose.translate(0, load.bottom(), load.center());
+                    IntermodalRenderer.cargo(load.length(), pose, collector, state.lightCoords, state.outlineColor);
+                    if (load.slot() < state.containerLabels.size()) {
+                        IntermodalRenderer.label(state.containerLabels.get(load.slot()), load.length(), getFont(), pose, collector,
+                            state.lightCoords);
+                    }
+                    pose.popPose();
+                }
+            }
             if (state.customModel != null) {
                 state.customModel.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
             }

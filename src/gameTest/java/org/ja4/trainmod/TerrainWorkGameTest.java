@@ -49,6 +49,7 @@ final class TerrainWorkGameTest {
         RailwayAdditionsGameTest.couple(driver, bore, -1, regulator, 1);
         test.assertTrue(bore.coupledId(1) == regulator.getId(), "The work train couples a stocked regulator behind the bore");
         driver.setPos(bore.position());
+        bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         test.assertTrue(driver.startRiding(bore), "Board the bore at the submerged approach");
         try {
             for (int tick = 0; tick < 128; tick++) {

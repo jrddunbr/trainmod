@@ -27,6 +27,7 @@ final class VehicleFuel {
     static final TagKey<Item> DIESEL = TagKey.create(Registries.ITEM,
         Identifier.fromNamespaceAndPath(Trainmod.ID, "diesel_buckets"));
 
+    private final int firstDieselSlot;
     private int diesel;
     private int coal;
     private int water;
@@ -34,9 +35,18 @@ final class VehicleFuel {
     private final int batteryDraw;
     private int batteryEnergy;
 
-    VehicleFuel() { this(BATTERY_TICKS * BATTERY_FE_PER_TICK, BATTERY_FE_PER_TICK); }
+    VehicleFuel() { this(0); }
+
+    VehicleFuel(int firstDieselSlot) {
+        this(BATTERY_TICKS * BATTERY_FE_PER_TICK, BATTERY_FE_PER_TICK, firstDieselSlot);
+    }
 
     VehicleFuel(int batteryCapacity, int batteryDraw) {
+        this(batteryCapacity, batteryDraw, 0);
+    }
+
+    private VehicleFuel(int batteryCapacity, int batteryDraw, int firstDieselSlot) {
+        this.firstDieselSlot = firstDieselSlot;
         this.batteryCapacity = batteryCapacity;
         this.batteryDraw = batteryDraw;
     }
@@ -58,12 +68,12 @@ final class VehicleFuel {
     }
 
     boolean hasDiesel(SimpleContainer supplies) {
-        return diesel > 0 || bucketSlot(supplies, 0, stack -> stack.is(DIESEL)) >= 0;
+        return diesel > 0 || bucketSlot(supplies, firstDieselSlot, stack -> stack.is(DIESEL)) >= 0;
     }
 
     void burnDiesel(SimpleContainer supplies) {
         if (diesel == 0) {
-            returnBucket(supplies, bucketSlot(supplies, 0, stack -> stack.is(DIESEL)));
+            returnBucket(supplies, bucketSlot(supplies, firstDieselSlot, stack -> stack.is(DIESEL)));
             diesel = DIESEL_TICKS;
         }
         diesel--;
@@ -78,8 +88,8 @@ final class VehicleFuel {
     int chargePercent() { return percent(batteryEnergy, batteryCapacity); }
 
     int dieselPercent(SimpleContainer supplies) {
-        int buckets = countBuckets(supplies, 0, stack -> stack.is(DIESEL));
-        return percent(diesel + buckets * DIESEL_TICKS, SUPPLY_SLOTS * DIESEL_TICKS);
+        int buckets = countBuckets(supplies, firstDieselSlot, stack -> stack.is(DIESEL));
+        return percent(diesel + buckets * DIESEL_TICKS, (supplies.getContainerSize() - firstDieselSlot) * DIESEL_TICKS);
     }
 
     int waterPercent(@Nullable TenderStock tender) {

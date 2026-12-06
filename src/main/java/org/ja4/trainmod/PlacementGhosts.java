@@ -125,6 +125,11 @@ final class PlacementGhosts {
                 }
                 return;
             }
+            if (stack.getItem() instanceof DefectDetector.Kit detector) {
+                var placement = detector.preview(new UseOnContext(client.player, hand, hit));
+                if (placement != null) pending = new Preview(client.level, detectorPreview(placement));
+                return;
+            }
             if (stack.getItem() instanceof TransformerBank.Kit transformer) {
                 var context = new BlockPlaceContext(client.player, hand, stack, hit);
                 var faces = transformerPreview(transformer, context);
@@ -150,6 +155,19 @@ final class PlacementGhosts {
                 return;
             }
         }
+    }
+
+    static List<Quad> detectorPreview(DefectDetector.Placement placement) {
+        var faces = new ArrayList<Quad>();
+        var cabinet = Vec3.atLowerCornerOf(placement.site());
+        box(faces, cabinet.add(2 / 16.0, 0, 2 / 16.0), cabinet.add(14 / 16.0, 10 / 16.0, 14 / 16.0),
+            Function.identity(), STAND_CONNECTED);
+        var center = placement.railCenter().subtract(0, TrackGeometry.RAIL_HEIGHT, 0);
+        var axis = placement.tangent();
+        double yaw = Math.atan2(axis.x, axis.z);
+        for (var part : IntermodalRenderer.Detector.bearings()) cuboid(faces, part, center, yaw, 0x88000000 | part.color());
+        for (var part : IntermodalRenderer.Detector.paddles()) cuboid(faces, part, center, yaw, 0x88000000 | part.color());
+        return faces;
     }
 
     static List<Quad> transformerPreview(TransformerBank.Kit kit, BlockPlaceContext context) {

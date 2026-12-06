@@ -93,6 +93,7 @@ final class TrainVehicle extends VehicleEntity {
         PRR_P5A(P5a.HEIGHT, P5a.LENGTH, P5a.WIDTH, true),
         BRIDGE_CAR(1.24f, 3.25f, 0.90f, false),
         TANK_CAR(1.125f, 3.35f, 0.90f, false),
+        WELL_CAR(0.64f, 4.8f, 1.12f, false),
         CUSTOM(1.0f, 2.5f, 0.90f, false);
 
         static final List<Kind> BUILT_INS = java.util.Arrays.stream(values()).filter(kind -> kind != CUSTOM).toList();
@@ -119,7 +120,7 @@ final class TrainVehicle extends VehicleEntity {
 
         float brakeWheelHeight() {
             return switch (this) {
-                case FLATCAR, LONG_FLATCAR, CATENARY_CAR, OPEN_PASSENGER_CAR -> 7.5f;
+                case FLATCAR, LONG_FLATCAR, CATENARY_CAR, OPEN_PASSENGER_CAR, WELL_CAR -> 7.5f;
                 case GONDOLA -> 11.5f;
                 default -> 12;
             };
@@ -202,6 +203,7 @@ final class TrainVehicle extends VehicleEntity {
     static final int RAIL_SUPPLY = 0;
     static final int TIE_SUPPLY = 1;
     static final int STONE_SUPPLY = 2;
+    static final int BORE_FUEL_SLOT = STONE_SUPPLY + 1;
 
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> BANK =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
@@ -229,6 +231,10 @@ final class TrainVehicle extends VehicleEntity {
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> DOORS =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> WELL_LAYOUT =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final EntityDataAccessor<List<String>> WELL_LABELS =
+        SynchedEntityData.defineId(TrainVehicle.class, Trainmod.CONTAINER_LABELS_DATA.get());
     private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> HANDBRAKE =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
@@ -318,6 +324,8 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(BALLAST_FILL, 0);
         builder.define(FREIGHT, FreightLoad.EMPTY);
         builder.define(DOORS, 0);
+        builder.define(WELL_LAYOUT, 0);
+        builder.define(WELL_LABELS, List.of());
         builder.define(HANDBRAKE, false);
         builder.define(TREECUTTERS_LANTERN, false);
         builder.define(WHEEL_PHASE, 0f);
@@ -409,6 +417,7 @@ final class TrainVehicle extends VehicleEntity {
     private final @Nullable RailcarBehavior customBehavior;
     private final Supplier<Item> dropItem;
     private @Nullable CompoundTag customState;
+    private final @Nullable WellCargo wellCargo;
     private boolean behaviorInLevel;
 
     TrainVehicle(EntityType<?> type, Level level, Kind kind) {
@@ -429,6 +438,7 @@ final class TrainVehicle extends VehicleEntity {
         this.customDefinition = definition;
         this.customShape = shape;
         this.dropItem = dropItem;
+        wellCargo = kind == Kind.WELL_CAR ? new WellCargo() : null;
         tank = kind == Kind.TANK_CAR ? new FluidStacksResourceHandler(1, CargoStation.CAR_TANK_CAPACITY) : null;
         if (kind.overhead()) {
             for (int head = 0; head < 2; head++) {
@@ -438,14 +448,17 @@ final class TrainVehicle extends VehicleEntity {
                 entityData.set(pantographData(head), folded);
             }
         }
-        fuel = kind == Kind.BATTERY_SHUNTER
-            ? new VehicleFuel(VehicleFuel.SHUNTER_BATTERY_CAPACITY, VehicleFuel.SHUNTER_FE_PER_TICK) : new VehicleFuel();
+        fuel = switch (kind) {
+            case BATTERY_SHUNTER -> new VehicleFuel(VehicleFuel.SHUNTER_BATTERY_CAPACITY, VehicleFuel.SHUNTER_FE_PER_TICK);
+            case TUNNEL_BORE -> new VehicleFuel(BORE_FUEL_SLOT);
+            default -> new VehicleFuel();
+        };
         coachDeck = kind.openCoach() ? new CoachDeck(kind) : null;
         trolley = kind == Kind.TROLLEY ? new TrolleyOperation() : null;
         cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
         supplies = inventory(switch (kind) {
-            case TUNNEL_BORE -> 9;
+            case TUNNEL_BORE -> VehicleFuel.SUPPLY_SLOTS;
             case TENDER, MODEL_60_TENDER -> TenderStock.slots(kind == Kind.MODEL_60_TENDER);
             case TANK_CAR -> TankCarMenu.PORT_SLOTS;
             case LOCOMOTIVE -> VehicleFuel.SUPPLY_SLOTS;
@@ -465,17 +478,51 @@ final class TrainVehicle extends VehicleEntity {
 
     float stockLength() { return customDefinition == null ? kind.length : customDefinition.length(); }
     float stockWidth() { return customDefinition == null ? kind.width : customDefinition.width(); }
-    float stockHeight() { return customDefinition == null ? kind.height : customDefinition.height(); }
+    float stockHeight() {
+        return kind == Kind.WELL_CAR ? (float) WellCargo.height(containerLayout(), kind.height) : emptyStockHeight();
+    }
+
+    private float emptyStockHeight() { return customDefinition == null ? kind.height : customDefinition.height(); }
+
+    int containerLayout() { return entityData.get(WELL_LAYOUT); }
+    List<String> containerLabels() { return entityData.get(WELL_LABELS); }
+
+    WellCargo.@Nullable Load containerAt(int slot) {
+        for (var load : WellCargo.loads(containerLayout())) {
+            if (slot >= load.slot() && slot < load.slot() + load.length() / 2) return load;
+        }
+        return null;
+    }
+
+    boolean loadContainer(int slot, ItemStack stack) {
+        if (wellCargo == null || !wellCargo.insert(slot, stack)) return false;
+        syncContainers(wellCargo);
+        return true;
+    }
+
+    ItemStack unloadContainer(int slot) {
+        if (wellCargo == null) return ItemStack.EMPTY;
+        var stack = wellCargo.remove(slot);
+        if (!stack.isEmpty()) syncContainers(wellCargo);
+        return stack;
+    }
+
+    private void syncContainers(WellCargo cargo) {
+        int layout = cargo.layout();
+        entityData.set(WELL_LAYOUT, layout);
+        entityData.set(WELL_LABELS, layout == 0 ? List.of() : cargo.stacks().stream().map(ShippingContainer::label).toList());
+    }
 
     private double emptyStockMass() {
         var boxcar = Kind.BOXCAR;
-        double volume = (double) stockWidth() * stockHeight() * stockLength();
+        double volume = (double) stockWidth() * emptyStockHeight() * stockLength();
         return 0.5 + 0.5 * volume / ((double) boxcar.width * boxcar.height * boxcar.length);
     }
 
     private double cargoMass(ServerLevel level) {
         double mass = (itemLoad(cargo) + itemLoad(overflow) + itemLoad(supplies)) / 27;
         if (tank != null) mass += tank.getAmountAsInt(0) / (double) CargoStation.CAR_TANK_CAPACITY;
+        if (wellCargo != null) mass += wellCargo.mass();
         if (customBehavior != null && customState != null) {
             double extra = customBehavior.additionalMass(level, customState);
             if (Double.isFinite(extra) && extra > 0) mass += Math.min(extra, 64);
@@ -509,7 +556,13 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     VehicleHitboxes.Shape hitboxes() {
-        if (customShape == null) return VehicleHitboxes.of(kind);
+        if (customShape == null) {
+            var shape = VehicleHitboxes.of(kind);
+            if (kind != Kind.WELL_CAR || containerLayout() == 0) return shape;
+            var body = new ArrayList<>(shape.body());
+            for (var load : WellCargo.loads(containerLayout())) body.add(load.bounds());
+            return new VehicleHitboxes.Shape(body, shape.envelope().minmax(loadingGauge()), shape.controls());
+        }
         if (customBehavior == null) return customShape;
         var body = customBehavior.bodyHitboxes(customShape.body());
         return body == customShape.body() ? customShape
@@ -671,7 +724,8 @@ final class TrainVehicle extends VehicleEntity {
     boolean boreCutting() { return entityData.get(BORE_CUTTING); }
 
     boolean clearsFallingBlocks() {
-        return kind == Kind.TUNNEL_BORE && isAlive() && working && getControllingPassenger() instanceof ServerPlayer;
+        return kind == Kind.TUNNEL_BORE && isAlive() && working && fuel.hasDiesel(supplies)
+            && getControllingPassenger() instanceof ServerPlayer;
     }
 
     void markBoreCut() { boreCutThisTick = true; }
@@ -687,7 +741,9 @@ final class TrainVehicle extends VehicleEntity {
     @Override
     public void onSyncedDataUpdated(net.minecraft.network.syncher.EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
-        if (key.equals(DOORS)) {
+        if (key.equals(WELL_LAYOUT)) {
+            setBoundingBox(makeBoundingBox(position()));
+        } else if (key.equals(DOORS)) {
             leftDoorMotion = movePart(leftDoorMotion, doorOpen(true) ? 1 : 0);
             rightDoorMotion = movePart(rightDoorMotion, doorOpen(false) ? 1 : 0);
         } else if (key.equals(HANDBRAKE)) {
@@ -849,6 +905,7 @@ final class TrainVehicle extends VehicleEntity {
     private int fuelLevels(ServerLevel level) {
         return switch (kind) {
             case LOCOMOTIVE -> FuelGauges.pair(fuel.dieselPercent(supplies), speedStep);
+            case TUNNEL_BORE -> fuel.dieselPercent(supplies);
             case STEAM_LOCOMOTIVE, MODEL_60 -> {
                 var tender = kind.tenderDriven() ? tender(level, true) : null;
                 if (tender == null) tender = tender(level, false);
@@ -1036,6 +1093,10 @@ final class TrainVehicle extends VehicleEntity {
         var frame = currentFrame(position());
         Vec3 local = frame.local(position().add(hit));
         var control = secondary && kind.passengerCar() ? null : clickedControl(player, frame, local);
+        if (kind == Kind.WELL_CAR && held.is(Trainmod.CRANE_CONTROL.get()) && player instanceof ServerPlayer server) {
+            ContainerCrane.Control.car(level, server, held, this, local);
+            return InteractionResult.SUCCESS;
+        }
         int clickedEnd = control == null ? -1 : control.couplerEnd();
         var crew = trolley != null && control == null ? trolleyDriver() : null;
         if ((kind.powered || kind == Kind.TENDER) && held.is(Items.COMPASS) && player instanceof ServerPlayer server) {
@@ -2017,7 +2078,10 @@ final class TrainVehicle extends VehicleEntity {
         }
         if (Math.abs(speed) < 1e-5) {
             speed = 0;
-            if (batteryShunter && throttle != 0 && power == 0) stop(driver, "battery_empty");
+            if (throttle != 0 && power == 0) {
+                if (batteryShunter) stop(driver, "battery_empty");
+                else if (kind == Kind.TUNNEL_BORE) stop(driver, "bore_need_diesel");
+            }
             return;
         }
         RailNetwork.Position start = cursor();
@@ -2036,7 +2100,7 @@ final class TrainVehicle extends VehicleEntity {
                 return;
             }
         }
-        if (kind == Kind.TUNNEL_BORE && working && speed > 0) {
+        if (kind == Kind.TUNNEL_BORE && working && speed > 0 && fuel.hasDiesel(supplies)) {
             var issue = TrackWork.extendIfNeeded(level, driver, this, start, speed,
                 trailingConsist(level).stream().filter(car -> car.kind == Kind.GONDOLA).toList());
             if (issue != null) {
@@ -2128,14 +2192,13 @@ final class TrainVehicle extends VehicleEntity {
                 var output = fuel.steam(throttle, tender.tenderStock);
                 yield output.power() == 0 ? null : new Traction(this, tender, output, false, output.power());
             }
-            case LOCOMOTIVE -> fuel.hasDiesel(supplies) ? new Traction(this, null, null, false, throttle) : null;
+            case LOCOMOTIVE, TUNNEL_BORE -> fuel.hasDiesel(supplies) ? new Traction(this, null, null, false, throttle) : null;
             case ELECTRIC_SHUNTER, TROLLEY, PRR_P5A -> {
                 lastElectricTractionRequest = level.getGameTime();
                 boolean wired = drawFromWire(level, energy);
                 yield wired || kind == Kind.ELECTRIC_SHUNTER && fuel.hasCharge() ? new Traction(this, null, null, wired, throttle) : null;
             }
             case BATTERY_SHUNTER -> fuel.hasCharge() ? new Traction(this, null, null, false, throttle) : null;
-            case TUNNEL_BORE -> new Traction(this, null, null, false, throttle);
             default -> null;
         };
     }
@@ -2143,7 +2206,7 @@ final class TrainVehicle extends VehicleEntity {
     private void consumeTraction(ServerLevel level, Traction draw) {
         switch (kind) {
             case STEAM_LOCOMOTIVE, MODEL_60 -> fuel.burnSteam(draw.tender.tenderStock, draw.steam);
-            case LOCOMOTIVE -> {
+            case LOCOMOTIVE, TUNNEL_BORE -> {
                 fuel.burnDiesel(supplies);
                 if ((tickCount & 3) == 0) exhaust(level, net.minecraft.core.particles.ParticleTypes.SMOKE,
                     new Vec3(0, 1.18, 0.65));
@@ -2576,6 +2639,11 @@ final class TrainVehicle extends VehicleEntity {
         if (railRoot == null) return null;
         var rail = RailNetwork.locate(level(), railRoot, position(), facing(), railRoute);
         return kind == Kind.TUNNEL_BORE && rail != null ? BoreDrive.restoreCenter(level(), rail, position()) : rail;
+    }
+
+    int detectorAxles() {
+        if (customBehavior != null) return Math.clamp(customBehavior.axleCount(), 1, 32);
+        return kind == Kind.TUNNEL_BORE ? 4 : VehicleModels.runningAxles(kind).length;
     }
 
     Vec3 facing() {
@@ -3101,6 +3169,11 @@ final class TrainVehicle extends VehicleEntity {
             unlink(level, 0);
             unlink(level, 1);
             if (level.getGameRules().get(GameRules.ENTITY_DROPS)) {
+                if (wellCargo != null) {
+                    for (var container : wellCargo.stacks()) {
+                        if (!container.isEmpty()) spawnAtLocation(level, container.copy());
+                    }
+                }
                 for (SimpleContainer inventory : List.of(cargo, overflow, supplies)) {
                     for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
                         ItemStack stack = inventory.removeItemNoUpdate(slot);
@@ -3119,6 +3192,15 @@ final class TrainVehicle extends VehicleEntity {
         if (customState != null) customState = input.read(RAILCAR_STATE, CompoundTag.CODEC).orElseGet(CompoundTag::new);
         rotaryStation = input.read("RotaryStation", BlockPos.CODEC).orElse(null);
         if (tank != null) input.child("Tank").ifPresent(tank::deserialize);
+        if (wellCargo != null) {
+            var containers = new ArrayList<ItemStack>(WellCargo.SLOTS);
+            for (var stack : input.listOrEmpty("Containers", ItemStack.OPTIONAL_CODEC)) {
+                if (containers.size() == WellCargo.SLOTS) break;
+                containers.add(stack);
+            }
+            wellCargo.load(containers);
+            syncContainers(wellCargo);
+        }
         destination = input.read("DispatchDestination", UUIDUtil.CODEC).orElse(null);
         trackDestination = input.read("TrackDestination", RailRouting.TrackDestination.CODEC).orElse(null);
         goldenRiders.clear();
@@ -3201,6 +3283,10 @@ final class TrainVehicle extends VehicleEntity {
         saveInventory(output, "Cargo", cargo);
         saveInventory(output, "Overflow", overflow);
         saveInventory(output, "Supplies", supplies);
+        if (wellCargo != null && containerLayout() != 0) {
+            var list = output.list("Containers", ItemStack.OPTIONAL_CODEC);
+            wellCargo.stacks().forEach(list::add);
+        }
     }
 
     private static void loadInventory(ValueInput input, String key, SimpleContainer inventory) {
@@ -3256,7 +3342,10 @@ final class TrainVehicle extends VehicleEntity {
             ItemStack stack = slot.getItem();
             if (stack.isEmpty()) return ItemStack.EMPTY;
             ItemStack moved = stack.copy();
-            if (!moveItemStackTo(stack, RAIL_SUPPLY, STONE_SUPPLY + 1, false)) return ItemStack.EMPTY;
+            boolean fuel = stack.is(VehicleFuel.DIESEL);
+            if (!moveItemStackTo(stack, fuel ? BORE_FUEL_SLOT : RAIL_SUPPLY, fuel ? 9 : BORE_FUEL_SLOT, false)) {
+                return ItemStack.EMPTY;
+            }
             if (stack.isEmpty()) slot.setByPlayer(ItemStack.EMPTY);
             else slot.setChanged();
             return moved;
@@ -3275,9 +3364,12 @@ final class TrainVehicle extends VehicleEntity {
                         case RAIL_SUPPLY -> stack.is(Trainmod.RAIL.get());
                         case TIE_SUPPLY -> stack.is(Trainmod.TIE_BUNDLE.get());
                         case STONE_SUPPLY -> stack.is(Items.COBBLESTONE);
-                        default -> false;
+                        default -> stack.is(VehicleFuel.DIESEL);
                     };
                 }
+
+                @Override
+                public int getMaxStackSize() { return index >= BORE_FUEL_SLOT ? 1 : super.getMaxStackSize(); }
             });
         }
     }

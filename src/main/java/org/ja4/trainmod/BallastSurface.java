@@ -48,7 +48,8 @@ final class BallastSurface {
         for (var port : TrackEnds.at(shape, cell, root)) {
             var connection = TrackEnds.connection(level, root, port);
             if (connection == TrackEnds.Connection.RAIL) continue;
-            BlockPos ahead = raised && connection == TrackEnds.Connection.OPEN
+            boolean turntable = level.getBlockState(port.landing().below()).getBlock() instanceof Turntable;
+            BlockPos ahead = raised && connection == TrackEnds.Connection.OPEN && !turntable
                 ? foundationAhead(level, pos.below(), port) : null;
             if (ahead != null && covered(level.getBlockState(ahead.above()))) continue;
             if (surface == null) surface = new BallastSurface(pos, gravel);
@@ -57,7 +58,7 @@ final class BallastSurface {
             if (ahead != null) {
                 surface.joinBareBallast(port, ground, ahead);
             } else {
-                double run = connection == TrackEnds.Connection.BALLAST_FREE ? 0 : BallastProfile.END_LENGTH;
+                double run = connection == TrackEnds.Connection.BALLAST_FREE || turntable ? 0 : BallastProfile.END_LENGTH;
                 surface.squareEnd(port, BallastProfile.bed(raised), ground, run);
             }
         }
@@ -170,7 +171,11 @@ final class BallastSurface {
         var surface = new BallastSurface(pos, gravel);
         for (int dz = -2; dz <= 2; dz++) {
             for (int dx = -2; dx <= 2; dx++) {
-                if ((dx != 0 || dz != 0) && CargoStation.Track.overRotaryPit(level, pos.offset(dx, 1, dz))) continue;
+                if (dx != 0 || dz != 0) {
+                    var destination = pos.offset(dx, 0, dz);
+                    if (level.getBlockState(destination).getBlock() instanceof Turntable
+                        || CargoStation.Track.overRotaryPit(level, destination.above())) continue;
+                }
                 Vec3 center = origin.add(dx, 0, dz);
                 if (ownsTile(origin, sources, center)) surface.foundationTile(center, sources);
             }

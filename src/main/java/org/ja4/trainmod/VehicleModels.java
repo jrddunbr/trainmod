@@ -288,12 +288,13 @@ final class VehicleModels {
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
             kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1,
-            kind != TrainVehicle.Kind.TANK_CAR);
+            kind != TrainVehicle.Kind.TANK_CAR && kind != TrainVehicle.Kind.WELL_CAR);
         switch (kind) {
             case LOCOMOTIVE -> model.locomotive();
             case FLATCAR, LONG_FLATCAR -> model.flatDeck(FREIGHT_RED);
             case GONDOLA -> model.gondola(FREIGHT_RED);
             case BOXCAR -> model.boxcar();
+            case WELL_CAR -> model.wellCar();
             case TANK_CAR -> model.tankCar();
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
@@ -308,6 +309,20 @@ final class VehicleModels {
             case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
         }
         return model;
+    }
+
+    private void wellCar() {
+        box(WHEEL, -14.3f, 3.6f, -17, 28.6f, 1.15f, 34);
+        for (int side : new int[]{-1, 1}) {
+            float x = side < 0 ? -15.5f : 13.3f;
+            box(0xa95b30, x, 3.6f, -17, 2.2f, 4.4f, 34);
+        }
+        carLettering(new Box(0xa95b30, -15.5f, 3.6f, -17, 31, 4.4f, 34), -14, 14, Legend.IDENTITY, false);
+        for (int end : new int[]{-1, 1}) {
+            float z = end < 0 ? -19 : 16.5f;
+            box(0xa95b30, -15.5f, 3.6f, z, 31, 5.5f, 2.5f);
+            box(FLOOR, -14.5f, 9.1f, z, 29, 0.7f, 2.5f);
+        }
     }
 
     private void tankCar() {

@@ -395,6 +395,7 @@ final class CtcWebServer implements AutoCloseable {
             boolean clear = "clear".equals(request.position());
             if (!clear && !"stop".equals(request.position())) return error(400, "Choose Clear or Stop.");
             if (clear && tower.allStop()) return error(409, "Resume the tower before clearing a signal.");
+            if (clear && control.detectorHolding(target.pos())) return error(409, "Reset the trackside defect detector before clearing this signal.");
             if (clear && control.signalInterlocked(target.pos())) return error(409, "Cancel the active interlock before clearing this signal.");
             if (clear && !CtcWebPanel.operable(site.level(), target)) return error(409, "That signal or its track is unavailable.");
             UUID opposite = panel(site, false).signalLevers().stream().map(lever -> lever.opposite(target.id()))

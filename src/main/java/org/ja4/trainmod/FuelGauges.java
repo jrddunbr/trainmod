@@ -37,6 +37,7 @@ final class FuelGauges {
         int primary = levels & 0xff;
         int secondary = (levels >>> 8) - 1;
         return switch (kind) {
+            case TUNNEL_BORE -> List.of(new Gauge(Supply.DIESEL, primary));
             case LOCOMOTIVE -> List.of(new Gauge(Supply.DIESEL, primary), new Gauge(Supply.SPEED, Math.max(0, secondary)));
             case STEAM_LOCOMOTIVE, MODEL_60, TENDER, MODEL_60_TENDER ->
                 List.of(new Gauge(Supply.WATER, primary), new Gauge(Supply.COAL, Math.max(0, secondary)));

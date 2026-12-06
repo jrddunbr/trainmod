@@ -152,6 +152,7 @@ public final class TrainAssets {
         bufferStops();
         railExtruder();
         turntable();
+        intermodal();
         railPower();
         cargoStations();
         item("switch_stand", "block/switch_stand_straight");
@@ -169,7 +170,7 @@ public final class TrainAssets {
     }
 
     private void railExtruder() throws IOException {
-        model("rail_extruder", Map.of("frame", "trainmod:block/cast_iron", "casing", "minecraft:block/iron_block",
+        solidModel("rail_extruder", Map.of("frame", "trainmod:block/cast_iron", "casing", "minecraft:block/iron_block",
                 "roller", "minecraft:block/copper_block", "rail", "trainmod:block/steel_head", "particle", "trainmod:block/cast_iron"),
             List.of(cube(0, 0, 0, 16, 12, 16, "frame"), cube(1, 4, 0, 15, 10, 1, "casing"),
                 cube(0, 12, 0, 3, 16, 16, "casing"), cube(13, 12, 0, 16, 16, 16, "casing"),
@@ -186,15 +187,111 @@ public final class TrainAssets {
 
     private void turntable() throws IOException {
         var textures = Map.of("floor", "minecraft:block/stone_bricks", "steel", "trainmod:block/cast_iron",
-            "wood", "minecraft:block/dark_oak_planks", "particle", "minecraft:block/stone_bricks");
-        model("turntable_floor", textures, List.of(cube(0, 0, 0, 16, 3, 16, "floor")));
+            "wood", "minecraft:block/dark_oak_planks", "gravel", "minecraft:block/gravel", "particle", "minecraft:block/stone_bricks");
+        Map<String, Object> states = new LinkedHashMap<>();
+        for (int part : Turntable.PART.getPossibleValues()) {
+            var floor = new ArrayList<Map<String, Object>>();
+            floor.add(cube(0, 0, 0, 16, 3, 16, "floor"));
+            addTurntableGravel(part, floor);
+            // Vanilla's implicit UVs project from block coordinates so every cut shares the same tile.
+            write("assets/trainmod/models/block/turntable_floor_" + part + ".json",
+                Map.of("parent", "minecraft:block/block", "ambientocclusion", false, "textures", textures, "elements", floor));
+            states.put("part=" + part, ref("turntable_floor_" + part));
+        }
         model("turntable_kit", textures, List.of(cube(1, 0, 1, 15, 2, 15, "floor"),
             cube(0, 2, 4, 1.5, 5, 12, "floor"), cube(14.5, 2, 4, 16, 5, 12, "floor"),
             cube(4, 2, 0, 12, 5, 1.5, "floor"), cube(4, 2, 14.5, 12, 5, 16, "floor"),
             cube(5.5, 3, 0, 10.5, 5.5, 16, "wood"), cube(6, 5.5, 0, 7, 6, 16, "steel"),
             cube(9, 5.5, 0, 10, 6, 16, "steel")));
-        write("assets/trainmod/blockstates/turntable.json", Map.of("variants", Map.of("", ref("turntable_floor"))));
+        write("assets/trainmod/blockstates/turntable.json", Map.of("variants", states));
         item("turntable", "block/turntable_kit");
+    }
+
+    private static void addTurntableGravel(int part, List<Map<String, Object>> floor) {
+        int grid = Turntable.RIM_GRID;
+        var remaining = new boolean[grid][grid];
+        for (int z = 0; z < grid; z++) {
+            for (int x = 0; x < grid; x++) remaining[z][x] = Turntable.gravel(part, x, z);
+        }
+        for (int z = 0; z < grid; z++) {
+            for (int x = 0; x < grid; x++) {
+                if (!remaining[z][x]) continue;
+                int endX = x + 1;
+                while (endX < grid && remaining[z][endX]) endX++;
+                int endZ = z + 1;
+                while (endZ < grid && gravelSpan(remaining[endZ], x, endX)) endZ++;
+                for (int row = z; row < endZ; row++) java.util.Arrays.fill(remaining[row], x, endX, false);
+                double step = 16.0 / grid;
+                floor.add(cube(x * step, 3, z * step, endX * step, 16, endZ * step, "gravel"));
+            }
+        }
+    }
+
+    private static boolean gravelSpan(boolean[] row, int start, int end) {
+        for (int x = start; x < end; x++) if (!row[x]) return false;
+        return true;
+    }
+
+    private void intermodal() throws IOException {
+        var directions = List.of("north", "east", "south", "west");
+        for (int length : new int[]{2, 4}) {
+            String id = length == 2 ? "container_20" : "container_40";
+            Map<String, Object> variants = new LinkedHashMap<>();
+            for (int part = 0; part <= 3; part++) {
+                var boxes = new ArrayList<Map<String, Object>>();
+                Map<String, String> textures = new LinkedHashMap<>();
+                for (var face : VehicleModels.visibleFaces(ContainerGeometry.cubes(length, Math.min(part, length - 1)))) {
+                    var box = face.bounds();
+                    String key = Integer.toHexString(face.tint());
+                    if (paint.add(face.tint())) texture("block/paint/" + key, face.tint(), 16);
+                    textures.put(key, "trainmod:block/paint/" + key);
+                    boxes.add(Map.of("from", List.of(box.x(), box.y(), box.z()),
+                        "to", List.of(box.x() + box.width(), box.y() + box.height(), box.z() + box.length()),
+                        "faces", Map.of(face.direction().getName(), Map.of("texture", "#" + key))));
+                }
+                textures.put("particle", textures.values().iterator().next());
+                model(id + "_" + part, textures, boxes);
+                for (int dir = 0; dir < directions.size(); dir++) {
+                    variants.put("facing=" + directions.get(dir) + ",part=" + part,
+                        Map.of("model", "trainmod:block/" + id + "_" + part, "y", (dir * 90 + 180) % 360));
+                }
+            }
+            write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
+            item(id, "block/" + id + "_0");
+        }
+
+        var materials = Map.of("steel", "trainmod:block/cast_iron", "yellow", "minecraft:block/yellow_concrete",
+            "red", "trainmod:block/red_enamel", "particle", "trainmod:block/cast_iron");
+        var post = List.of(cube(3, 0, 3, 13, 2, 13, "steel"), cube(4, 2, 4, 12, 15, 12, "yellow"),
+            cube(3, 15, 3, 13, 16, 13, "steel"));
+        var beam = List.of(cube(0, 0, 4, 16, 2, 12, "steel"), cube(0, 2, 6, 16, 9, 10, "yellow"),
+            cube(0, 9, 4, 16, 12, 12, "steel"));
+        var joint = new ArrayList<>(post);
+        joint.addAll(beam);
+        model("container_crane_post", materials, post);
+        model("container_crane_beam", materials, beam);
+        solidModel("container_crane_joint", materials, joint);
+        Map<String, Object> craneStates = new LinkedHashMap<>();
+        for (int part = 0; part < ContainerCrane.PARTS.size(); part++) {
+            var geometry = ContainerCrane.PARTS.get(part);
+            String model = geometry.beam() ? geometry.end() ? "joint" : "beam" : "post";
+            for (int dir = 0; dir < directions.size(); dir++) {
+                craneStates.put("facing=" + directions.get(dir) + ",part=" + part,
+                    Map.of("model", "trainmod:block/container_crane_" + model, "y", dir * 90));
+            }
+        }
+        write("assets/trainmod/blockstates/container_crane.json", Map.of("variants", craneStates));
+        item("container_crane", "block/container_crane_joint");
+        model("crane_control", materials, List.of(cube(4, 0, 5, 12, 2, 11, "steel"),
+            cube(5, 2, 6, 11, 13, 10, "yellow"), cube(7, 12, 7, 9, 15, 9, "steel"),
+            cube(6, 8, 4.9, 8, 10, 6, "red"), cube(9, 8, 4.9, 10, 10, 6, "steel")));
+        item("crane_control", "block/crane_control");
+        model("defect_detector", materials, List.of(cube(2, 0, 2, 14, 2, 14, "steel"),
+            cube(3, 2, 3, 13, 9, 13, "yellow"), cube(2, 9, 2, 14, 10, 14, "steel"),
+            cube(5, 4, 2.7, 7, 6, 3.1, "red"), cube(8, 4, 2.7, 11, 6, 3.1, "steel")));
+        write("assets/trainmod/blockstates/defect_detector.json", Map.of("variants", Map.of("", ref("defect_detector"))));
+        item("defect_detector", "block/defect_detector");
+        loot("defect_detector", "trainmod:defect_detector");
     }
 
     private void cargoStations() throws IOException {
@@ -206,15 +303,14 @@ public final class TrainAssets {
         var metal = Map.of("frame", "trainmod:block/cast_iron", "steel", "minecraft:block/iron_block",
             "trim", "trainmod:block/cargo_safety_yellow", "hose", "minecraft:block/weathered_copper",
             "vent", "minecraft:block/blast_furnace_front", "particle", "trainmod:block/cast_iron");
-        model("cargo_support", metal, List.of(cube(0, 0, 0, 16, 16, 16, "frame"),
+        solidModel("cargo_support", metal, List.of(cube(0, 0, 0, 16, 16, 16, "frame"),
             cube(0, 12, 0, 16, 16, 16, "steel")));
         model("cargo_column", metal, List.of(cube(2, 0, 2, 14, 2, 14, "frame"),
             cube(4, 2, 4, 12, 14, 12, "trim"), cube(2, 14, 2, 14, 16, 14, "frame")));
-        model("cargo_rotary_roller", metal, List.of(cube(1, 0, 1, 15, 5, 15, "frame"),
+        solidModel("cargo_rotary_roller", metal, List.of(cube(1, 0, 1, 15, 5, 15, "frame"),
             cube(2, 5, 3, 14, 11, 13, "trim"), cube(3, 10, 5, 13, 14, 11, "steel"),
             cube(5, 11, 2, 11, 13, 14, "frame")));
-        model("cargo_hose", metal, List.of(cube(3, 0, 3, 13, 3, 13, "frame"),
-            cube(5, 3, 5, 11, 14, 11, "hose"), cube(4, 13, 4, 12, 16, 12, "steel")));
+        model("cargo_hidden_frame", metal, List.of());
         cargoGantry();
         String[] facings = {"north", "east", "south", "west"};
         for (var kind : CargoStation.Kind.values()) {
@@ -242,6 +338,8 @@ public final class TrainAssets {
                         cube(0, 0, 0, 16, 16, 16, "face")));
             } else if (kind.fluid) {
                 cubeAll(kind.id(), kind.loading ? "minecraft:block/exposed_copper" : "minecraft:block/weathered_copper");
+            } else if (kind == CargoStation.Kind.ROTARY_UNLOADER) {
+                solidModel(kind.id(), metal, body);
             } else {
                 model(kind.id(), metal, body);
             }
@@ -295,7 +393,7 @@ public final class TrainAssets {
 
     private static String cargoModel(CargoStation.Kind kind, boolean modern, boolean transfer, int part) {
         if (transfer && part == 0 && kind.side()) return kind.id() + "_crate";
-        if (transfer && part == 0 && kind.fluid) return kind.id() + "_tank";
+        if (part == 0 && kind.fluid) return kind.id() + "_tank";
         if (kind.dock()) return kind.id() + (modern ? "_mounted" : "");
         if (part >= kind.baseStart(modern)) return "cargo_support";
         if (kind == CargoStation.Kind.GONDOLA_LOADER && modern) {
@@ -309,7 +407,7 @@ public final class TrainAssets {
         }
         if (part == 0) return kind.id();
         if (kind == CargoStation.Kind.ROTARY_UNLOADER) return "cargo_rotary_roller";
-        return kind.fluid ? "cargo_hose" : "cargo_column";
+        return kind.fluid ? part == 1 ? "cargo_column" : "cargo_hidden_frame" : "cargo_column";
     }
 
     private void cargoCrate(String id, int color) throws IOException {
@@ -365,12 +463,18 @@ public final class TrainAssets {
         parts.add(cube(6, 14, 6, 10, 15.5, 10, "frame"));
         parts.add(cube(13, 4, 6.3, 16, 8, 9.7, "collar"));
         parts.add(cube(15.6, 4.5, 6.8, 16.25, 7.5, 9.2, "frame"));
-        parts.add(cube(1.3, 8, 6.5, 3, 10.8, 9.5, "collar"));
-        parts.add(cube(-2, 8.6, 7.2, 1.6, 10.2, 8.8, "hose"));
-        parts.add(cube(-3.4, 5.5, 7.2, -1.8, 9.6, 8.8, "hose"));
-        parts.add(cube(-7, 4.8, 7.2, -2.4, 6.4, 8.8, "hose"));
-        parts.add(cube(-8.6, 4.6, 6.9, -6.8, 6.6, 9.1, "collar"));
-        model(id, textures, parts);
+        // The hose hangs against the south end cap, within the width of the tank.
+        parts.add(cube(5.6, 8.9, 13.5, 10.4, 10.3, 15.3, "collar"));
+        parts.add(cube(7.3, 8.1, 14.4, 8.7, 9.6, 16, "frame"));
+        parts.add(cube(6.2, 7.5, 14.3, 7.4, 10.7, 15.4, "hose"));
+        parts.add(cube(5.2, 5.6, 14.3, 6.4, 9.2, 15.4, "hose"));
+        parts.add(cube(5.8, 4.4, 14.3, 7.1, 6.2, 15.4, "hose"));
+        parts.add(cube(6.7, 3.9, 14.3, 9.2, 5.1, 15.4, "hose"));
+        parts.add(cube(8.8, 4.4, 14.3, 10.1, 6.2, 15.4, "hose"));
+        parts.add(cube(9.6, 5.5, 14.3, 10.8, 9, 15.4, "hose"));
+        parts.add(cube(8.8, 7.6, 14.3, 10, 10.7, 15.4, "hose"));
+        parts.add(cube(8.9, 8, 14, 10.2, 9.1, 15.7, "collar"));
+        solidModel(id, textures, parts);
     }
 
     private void cargoGantry() throws IOException {
@@ -472,14 +576,14 @@ public final class TrainAssets {
                     }
                 }
             }
-            model(name, metal, parts);
+            solidModel(name, metal, parts);
             for (var facing : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                 bank.put("facing=" + facing.getName() + ",part=" + part,
                     directionRef(name, 90 * ((facing.get2DDataValue() + 2) % 4)));
             }
         }
         write("assets/trainmod/blockstates/transformer_bank.json", Map.of("variants", bank));
-        model("transformer_bank", metal, List.of(cube(1, 0, 1, 15, 2, 15, "ceramic"),
+        solidModel("transformer_bank", metal, List.of(cube(1, 0, 1, 15, 2, 15, "ceramic"),
             cube(2, 2, 2, 14, 11, 14, "frame"), cube(1.5, 4, 1.5, 14.5, 5, 14.5, "steel"),
             cube(1.5, 8, 1.5, 14.5, 9, 14.5, "steel"), cube(2, 11, 2, 5, 15, 5, "copper"),
             cube(11, 11, 2, 14, 15, 5, "copper"), cube(2, 11, 11, 5, 14, 14, "ceramic"),
@@ -1830,6 +1934,12 @@ public final class TrainAssets {
         recipe("ticket_booth", 1, List.of("SSS", "PGP", "PCP"), Map.of("S", "spruce_slab", "P", "spruce_planks",
             "G", "glass_pane", "C", "crafting_table"));
         recipe("gondola", 1, List.of("P P", "PFP"), Map.of("P", "spruce_planks", "F", "trainmod:flatcar"));
+        recipe("well_car", 1, List.of("I I", "IFI"), Map.of("I", "iron_ingot", "F", "trainmod:long_flatcar"));
+        recipe("container_20", 1, List.of("III", " C ", "III"), Map.of("I", "iron_ingot", "C", "chest"));
+        recipe("container_40", 1, List.of("CC"), Map.of("C", "trainmod:container_20"));
+        recipe("container_crane", 1, List.of("III", "IRI", "I I"), Map.of("I", "iron_ingot", "R", "redstone_block"));
+        recipe("crane_control", 1, List.of("R", "I", "L"), Map.of("R", "redstone", "I", "iron_ingot", "L", "lever"));
+        recipe("defect_detector", 1, List.of("IRI", " L "), Map.of("I", "iron_ingot", "R", "redstone", "L", "lever"));
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
         recipe("tank_car", 1, List.of(" I ", "IBI", "M M"), Map.of("I", "iron_ingot", "B", "bucket", "M", "minecart"));
         recipe("turntable", 1, List.of("RSR", "BIB", "BBB"), Map.of("R", "trainmod:straight_rail",
@@ -1974,6 +2084,29 @@ public final class TrainAssets {
         textures.put("particle", textures.values().iterator().next());
         write("assets/trainmod/models/block/" + id + ".json",
             Map.of("parent", "minecraft:block/block", "ambientocclusion", false, "textures", textures, "elements", elements));
+    }
+
+    // These models are unions of unrotated, single-material cuboids.
+    private void solidModel(String id, Map<String, String> textures, List<Map<String, Object>> boxes) throws IOException {
+        var materials = new ArrayList<String>();
+        var volumes = new ArrayList<VehicleModels.Box>();
+        for (var box : boxes) {
+            var face = (Map<?, ?>) ((Map<?, ?>) box.get("faces")).get("north");
+            String material = (String) face.get("texture");
+            if (!materials.contains(material)) materials.add(material);
+            var from = coordinates(box.get("from"));
+            var to = coordinates(box.get("to"));
+            volumes.add(new VehicleModels.Box(materials.indexOf(material), (float) from[0], (float) from[1], (float) from[2],
+                (float) (to[0] - from[0]), (float) (to[1] - from[1]), (float) (to[2] - from[2])));
+        }
+        var exterior = new ArrayList<Map<String, Object>>();
+        for (var face : VehicleModels.visibleFaces(volumes)) {
+            var box = face.bounds();
+            exterior.add(Map.of("from", vector(box.x(), box.y(), box.z()),
+                "to", vector(box.x() + box.width(), box.y() + box.height(), box.z() + box.length()),
+                "faces", Map.of(face.direction().getName(), Map.of("texture", materials.get(face.tint())))));
+        }
+        model(id, textures, exterior);
     }
 
     private void model(String id, Map<String, String> textures, List<Map<String, Object>> boxes) throws IOException {

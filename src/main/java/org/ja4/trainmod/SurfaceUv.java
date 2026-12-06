@@ -113,12 +113,21 @@ final class SurfaceUv {
     }
 
     private static List<Vertex> clip(List<Vertex> vertices, boolean across, int edge, boolean greater) {
+        return clip(vertices, vertex -> vertex.coordinate(across), edge, greater);
+    }
+
+    static List<Vertex> clipPosition(List<Vertex> vertices, boolean x, int edge, boolean greater) {
+        return clip(vertices, vertex -> x ? vertex.point().x : vertex.point().z, edge, greater);
+    }
+
+    private static List<Vertex> clip(List<Vertex> vertices, java.util.function.ToDoubleFunction<Vertex> coordinate,
+                                     int edge, boolean greater) {
         if (vertices.isEmpty()) return vertices;
         var result = new ArrayList<Vertex>(vertices.size() + 1);
         Vertex previous = vertices.getLast();
-        double old = previous.coordinate(across) - edge;
+        double old = coordinate.applyAsDouble(previous) - edge;
         for (Vertex vertex : vertices) {
-            double next = vertex.coordinate(across) - edge;
+            double next = coordinate.applyAsDouble(vertex) - edge;
             boolean inside = greater ? next >= 0 : next <= 0;
             if (inside != (greater ? old >= 0 : old <= 0) && next != 0 && old != 0) {
                 result.add(previous.lerp(vertex, old / (old - next)));

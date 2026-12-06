@@ -38,9 +38,11 @@ final class CtcWebPanel {
                    String occupied, String protection, String restriction, boolean unselectedFrom, boolean unselectedTo,
                    List<TrafficDiagram.Label> stations, boolean selectable, List<TrafficDiagram.Train> trains) {}
 
+    record Detector(String name, Coordinates position, int axles, boolean alarm, List<String> signals) {}
+
     record Panel(Tower tower, long revision, boolean surveying, int missingChunks, List<Device> devices,
                  List<SignalLever> signalLevers, List<Section> sections, List<TrafficControl.InterlockView> interlocks,
-                 boolean cancelledInterlocks) {}
+                 boolean cancelledInterlocks, List<Detector> detectors) {}
 
     private CtcWebPanel() {}
 
@@ -89,7 +91,7 @@ final class CtcWebPanel {
             }
             boolean operable = !view.local() && operable(level, device);
             boolean available = operable && level.isLoaded(device.pos()) && level.isLoaded(device.rail());
-            boolean locked = device.signal() ? control.signalInterlocked(device.pos()) : control.pointInterlocked(device.rail());
+            boolean locked = device.signal() ? control.signalInterlocked(device.pos()) || control.detectorHolding(device.pos()) : control.pointInterlocked(device.rail());
             devices.add(new Device(device.id(), node.name(), node.interlocking(), node.interlockingId(), new Coordinates(device.pos()),
                 new Coordinates(device.rail()), device.route(), device.signal(), view.local(), available, operable, locked, view.reversed(),
                 control.manualSignalRequested(device), view.aspect().name(), view.aspect().color, view.aspect().flashing,
@@ -97,7 +99,9 @@ final class CtcWebPanel {
         }
         return new Panel(new Tower(level, snapshot.tower()), snapshot.revision(), surveying, snapshot.missingChunks().size(),
             List.copyOf(devices), levers(devices), List.copyOf(sections), control.interlocks(level, snapshot.tower()),
-            control.hasCancelled(snapshot.tower()));
+            control.hasCancelled(snapshot.tower()), control.detectorStatuses().stream().map(detector ->
+                new Detector(detector.name(), new Coordinates(detector.pos()), detector.axles(), detector.alarm(),
+                    detector.signals().stream().map(control::equipmentName).filter(name -> !name.isEmpty()).toList())).toList());
     }
 
     static UUID sectionId(TrafficControl.Snapshot snapshot, TrafficDiagram.Edge edge) {

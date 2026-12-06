@@ -2,6 +2,7 @@ package org.ja4.trainmod;
 
 import com.mojang.serialization.Codec;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.component.DataComponentType;
@@ -67,6 +68,9 @@ public final class Trainmod {
         ENTITY_DATA.register("freight", () -> EntityDataSerializer.forValueType(FreightLoad.STREAM_CODEC));
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<CargoSummary>> CARGO_SUMMARY_DATA =
         ENTITY_DATA.register("cargo_summary", () -> EntityDataSerializer.forValueType(CargoSummary.STREAM_CODEC));
+    static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<List<String>>> CONTAINER_LABELS_DATA =
+        ENTITY_DATA.register("container_labels", () -> EntityDataSerializer.forValueType(
+            ByteBufCodecs.stringUtf8(80).apply(ByteBufCodecs.list(WellCargo.SLOTS))));
     static final DeferredHolder<EntityDataSerializer<?>, EntityDataSerializer<Optional<RailcarIdentity>>> RAILCAR_IDENTITY_DATA =
         ENTITY_DATA.register("railcar_identity",
             () -> EntityDataSerializer.forValueType(ByteBufCodecs.optional(RailcarIdentity.STREAM_CODEC)));
@@ -104,6 +108,33 @@ public final class Trainmod {
         p -> new Turntable.Kit(TURNTABLE.get(), p.useBlockDescriptionPrefix()));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Turntable.Machine>> TURNTABLE_ENTITY =
         BLOCK_ENTITIES.register("turntable", () -> new BlockEntityType<>(Turntable.Machine::new, TURNTABLE.get()));
+    static final DeferredBlock<ShippingContainer> CONTAINER_20 = BLOCKS.registerBlock("container_20",
+        p -> new ShippingContainer(2, p), p -> p.strength(2).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredBlock<ShippingContainer> CONTAINER_40 = BLOCKS.registerBlock("container_40",
+        p -> new ShippingContainer(4, p), p -> p.strength(2).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredItem<ShippingContainer.Kit> CONTAINER_20_ITEM = ITEMS.registerItem("container_20",
+        p -> new ShippingContainer.Kit(CONTAINER_20.get(), p.useBlockDescriptionPrefix().stacksTo(1)));
+    static final DeferredItem<ShippingContainer.Kit> CONTAINER_40_ITEM = ITEMS.registerItem("container_40",
+        p -> new ShippingContainer.Kit(CONTAINER_40.get(), p.useBlockDescriptionPrefix().stacksTo(1)));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ShippingContainer.Hold>> SHIPPING_CONTAINER_ENTITY =
+        BLOCK_ENTITIES.register("shipping_container", () -> new BlockEntityType<>(ShippingContainer.Hold::new,
+            CONTAINER_20.get(), CONTAINER_40.get()));
+    static final DeferredBlock<ContainerCrane> CONTAINER_CRANE = BLOCKS.registerBlock("container_crane", ContainerCrane::new,
+        p -> p.strength(3).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredItem<ContainerCrane.Kit> CONTAINER_CRANE_KIT = ITEMS.registerItem("container_crane",
+        p -> new ContainerCrane.Kit(CONTAINER_CRANE.get(), p.useBlockDescriptionPrefix()));
+    static final DeferredItem<ContainerCrane.Control> CRANE_CONTROL = ITEMS.registerItem("crane_control",
+        ContainerCrane.Control::new, p -> p.stacksTo(1));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ContainerCrane.Gantry>> CONTAINER_CRANE_ENTITY =
+        BLOCK_ENTITIES.register("container_crane", () -> new BlockEntityType<>(ContainerCrane.Gantry::new, CONTAINER_CRANE.get()));
+    static final DeferredBlock<DefectDetector> DEFECT_DETECTOR = BLOCKS.registerBlock("defect_detector", DefectDetector::new,
+        p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+    static final DeferredHolder<MenuType<?>, MenuType<DefectDetectorMenu>> DEFECT_DETECTOR_MENU =
+        MENUS.register("defect_detector", () -> new MenuType<>(DefectDetectorMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredItem<DefectDetector.Kit> DEFECT_DETECTOR_KIT = ITEMS.registerItem("defect_detector",
+        p -> new DefectDetector.Kit(DEFECT_DETECTOR.get(), p.useBlockDescriptionPrefix()));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DefectDetector.Sensors>> DEFECT_DETECTOR_ENTITY =
+        BLOCK_ENTITIES.register("defect_detector", () -> new BlockEntityType<>(DefectDetector.Sensors::new, DEFECT_DETECTOR.get()));
     static final DeferredItem<Item> NETHER_BALLAST = ITEMS.registerSimpleItem("nether_ballast");
     static final DeferredBlock<Block> BORE_BULKHEAD = BLOCKS.registerBlock("bore_bulkhead", Block::new,
         p -> p.strength(2.0f, 6.0f).sound(SoundType.STONE).requiresCorrectToolForDrops()
@@ -402,6 +433,9 @@ public final class Trainmod {
         mod.registerConfig(ModConfig.Type.SYNCED, ServerConfig.SPEC);
         bus.addListener(RailroadPreferences::register);
         bus.addListener(RosterMenu::register);
+        bus.addListener(DefectDetectorMenu.Rename::register);
+        bus.addListener(DefectDetectorMenu::register);
+        bus.addListener(DetectorAnnouncement::register);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, RosterData::vehicleJoined);
         NeoForge.EVENT_BUS.addListener(RosterImport::importWorld);
         bus.addListener(TrainControls::register);

@@ -5,6 +5,7 @@ import com.mojang.math.Axis;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -13,11 +14,13 @@ import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
+import org.joml.Vector3f;
 
 final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Machine, CargoStationRenderer.State> {
     static final float PIVOT = 0.42f;
@@ -28,13 +31,11 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
     private static final float DECK_TOP = (float) (16 * (CargoStation.CRADLE_DECK_HEIGHT - TrackGeometry.RAIL_HEIGHT - PIVOT));
     private static final int SEGMENTS = 16;
     private static final float RADIUS = 21f;
-    private static final float SEGMENT_WIDTH = (float) (2 * RADIUS * Math.tan(Math.PI / SEGMENTS));
     private static final net.minecraft.client.renderer.rendertype.RenderType MATERIAL = RenderTypes.entityCutout(
         Identifier.fromNamespaceAndPath(Trainmod.ID, "textures/entity/paint.png"));
 
-    private final Map<Integer, ModelPart> rim = TrainClient.bakeColoredCubes(List.of(
-        new VehicleModels.Box(RIM, -SEGMENT_WIDTH / 2, RADIUS, -1.4f, SEGMENT_WIDTH + 0.5f, 2.8f, 2.8f),
-        new VehicleModels.Box(YELLOW, -SEGMENT_WIDTH / 2, RADIUS - 1.6f, -0.8f, SEGMENT_WIDTH + 0.4f, 1.6f, 1.6f)));
+    private final ModelPart rim = ring(RADIUS, RADIUS + 2.8f, 1.4f, 0.8f);
+    private final ModelPart rimTrim = ring(RADIUS - 1.6f, RADIUS, 0.8f, 0);
     private final Map<Integer, ModelPart> cradle = TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(STEEL, -8f, DECK_TOP - 1.5f, -24f, 16f, 1.5f, 48f),
         new VehicleModels.Box(YELLOW, -20f, -10f, -24f, 3f, 4f, 48f),
@@ -59,6 +60,49 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
     private final ModelPart fluidLens = TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(0xffffff, -1.6f, 15.4f, -1.6f, 3.2f, 1.2f, 3.2f),
         new VehicleModels.Box(0xffffff, -1.05f, 16.6f, -1.05f, 2.1f, 0.45f, 2.1f))).get(0xffffff);
+
+    private static ModelPart ring(float inner, float outer, float halfDepth, float trimDepth) {
+        var faces = new ArrayList<ModelPart.Cube>();
+        // Neighboring segments share radial edges. They have no coplanar extensions or internal end caps.
+        for (int i = 0; i < SEGMENTS; i++) {
+            double start = i * 2 * Math.PI / SEGMENTS;
+            double end = (i + 1) % SEGMENTS * 2 * Math.PI / SEGMENTS;
+            var a = rimPoint(inner, start, halfDepth);
+            var b = rimPoint(outer, start, halfDepth);
+            var c = rimPoint(outer, end, halfDepth);
+            var d = rimPoint(inner, end, halfDepth);
+            var e = rimPoint(inner, start, -halfDepth);
+            var f = rimPoint(outer, start, -halfDepth);
+            var g = rimPoint(outer, end, -halfDepth);
+            var h = rimPoint(inner, end, -halfDepth);
+            rimFace(faces, a, b, c, d);
+            rimFace(faces, h, g, f, e);
+            if (trimDepth != 0) {
+                rimFace(faces, f, g, c, b);
+                rimFace(faces, h, e, rimPoint(inner, start, -trimDepth), rimPoint(inner, end, -trimDepth));
+                rimFace(faces, rimPoint(inner, end, trimDepth), rimPoint(inner, start, trimDepth), a, d);
+            } else {
+                rimFace(faces, h, e, a, d);
+            }
+        }
+        return new ModelPart(faces, Map.of());
+    }
+
+    private static Vec3 rimPoint(float radius, double angle, float z) {
+        return new Vec3(radius * Math.cos(angle), radius * Math.sin(angle), z);
+    }
+
+    private static void rimFace(List<ModelPart.Cube> faces, Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        var cube = new ModelPart.Cube(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, 16, 16, Set.of(Direction.UP));
+        var normal = b.subtract(a).cross(c.subtract(a)).normalize();
+        cube.polygons[0] = new ModelPart.Polygon(new ModelPart.Vertex[]{rimVertex(a), rimVertex(b), rimVertex(c), rimVertex(d)},
+            new Vector3f((float) normal.x, (float) normal.y, (float) normal.z));
+        faces.add(cube);
+    }
+
+    private static ModelPart.Vertex rimVertex(Vec3 point) {
+        return new ModelPart.Vertex((float) point.x, (float) point.y, (float) point.z, 0.5f, 0.5f);
+    }
 
     private static List<VehicleModels.Box> cradleRails() {
         var boxes = new ArrayList<VehicleModels.Box>();
@@ -148,12 +192,10 @@ final class CargoStationRenderer implements BlockEntityRenderer<CargoStation.Mac
         for (int end : new int[]{-1, 1}) {
             pose.pushPose();
             pose.translate(0, 0, 1.25 * end);
-            for (int segment = 0; segment < SEGMENTS; segment++) {
-                pose.pushPose();
-                pose.rotateDegrees(Axis.ZP, segment * 360f / SEGMENTS);
-                submit(rim, state, pose, collector);
-                pose.popPose();
-            }
+            collector.submitModelPart(rim, pose, MATERIAL, state.lightCoords,
+                OverlayTexture.NO_OVERLAY, null, 0xff000000 | RIM, 0);
+            collector.submitModelPart(rimTrim, pose, MATERIAL, state.lightCoords,
+                OverlayTexture.NO_OVERLAY, null, 0xff000000 | YELLOW, 0);
             pose.popPose();
         }
         if (state.angle > 0) submit(clamps, state, pose, collector);
