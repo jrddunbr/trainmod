@@ -62,6 +62,8 @@ final class RailwayGameTests {
 
     private static final List<Case> TESTS = List.of(
         new Case("connections", RailwayGameTests::connections),
+        new Case("custom_railcar", CustomRailcarGameTest::run),
+        new Case("refrigeration_car", RefrigerationCarGameTest::run, 1250),
         // The headless server can advance hundreds of game ticks while the HTTP client makes real socket round trips.
         new Case("ctc_web_dispatch", CtcWebServerGameTest::dispatch, 12000),
         new Case("ctc_unloaded_interlock", CtcWebServerGameTest::unloadedInterlock, 12000),

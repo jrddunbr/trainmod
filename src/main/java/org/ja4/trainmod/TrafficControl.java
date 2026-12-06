@@ -941,7 +941,7 @@ final class TrafficControl extends SavedData {
 
     private RailRouting.Search servicePath(ServerLevel level, TrainVehicle train, RailNetwork.Position start,
                                           List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied) {
-        return RailRouting.planService(level, start, goals, trainLength, train.kind.length, occupied, span -> {
+        return RailRouting.planService(level, start, goals, trainLength, train.stockLength(), occupied, span -> {
             var footprint = List.of(RailOccupancy.exactRange(level, span));
             if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
                 && RailOccupancy.intersects(level, footprint, route.blocks))) return false;

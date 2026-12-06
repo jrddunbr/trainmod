@@ -263,14 +263,20 @@ final class VehicleModels {
     }
 
     static List<Box> brakeWheel(TrainVehicle.Kind kind) {
+        return brakeWheel(BRAKE_WHEEL_Z).scaled(kind);
+    }
+
+    static List<Box> customBrakeWheel() { return brakeWheel(-0.3f).boxes; }
+
+    private static VehicleModels brakeWheel(float z) {
         var model = new VehicleModels();
-        model.box(GOLD, -2.7f, -1.5f, BRAKE_WHEEL_Z, 0.7f, 3, 0.6f);
-        model.box(GOLD, 2, -1.5f, BRAKE_WHEEL_Z, 0.7f, 3, 0.6f);
-        model.box(GOLD, -2, 0.9f, BRAKE_WHEEL_Z, 4, 0.6f, 0.6f);
-        model.box(GOLD, -2, -1.5f, BRAKE_WHEEL_Z, 4, 0.6f, 0.6f);
-        model.box(GOLD, -0.28f, -0.9f, BRAKE_WHEEL_Z, 0.56f, 1.8f, 0.6f);
-        model.box(GOLD, -2, -0.22f, BRAKE_WHEEL_Z, 4, 0.44f, 0.6f);
-        return model.scaled(kind);
+        model.box(GOLD, -2.7f, -1.5f, z, 0.7f, 3, 0.6f);
+        model.box(GOLD, 2, -1.5f, z, 0.7f, 3, 0.6f);
+        model.box(GOLD, -2, 0.9f, z, 4, 0.6f, 0.6f);
+        model.box(GOLD, -2, -1.5f, z, 4, 0.6f, 0.6f);
+        model.box(GOLD, -0.28f, -0.9f, z, 0.56f, 1.8f, 0.6f);
+        model.box(GOLD, -2, -0.22f, z, 4, 0.44f, 0.6f);
+        return model;
     }
 
     private static VehicleModels body(TrainVehicle.Kind kind) {
@@ -374,9 +380,11 @@ final class VehicleModels {
         return new Vec3(0, BATTERY_SHUNTER_SEAT_TOP / 16, BATTERY_SHUNTER_SEAT_Z * TrainVehicle.Kind.BATTERY_SHUNTER.length / 40);
     }
 
-    private List<Box> scaled(TrainVehicle.Kind kind) {
-        float widthScale = kind.width / 2;
-        float lengthScale = kind.length / 2.5f;
+    private List<Box> scaled(TrainVehicle.Kind kind) { return scaled(kind.width, kind.length); }
+
+    private List<Box> scaled(float width, float length) {
+        float widthScale = width / 2;
+        float lengthScale = length / 2.5f;
         return boxes.stream().map(box -> new Box(box.color, box.x * widthScale, box.y,
             box.z * lengthScale, box.width * widthScale, box.height, box.length * lengthScale, box.panel)).toList();
     }
@@ -409,12 +417,22 @@ final class VehicleModels {
         return model.boxes;
     }
 
-    private void underframe(boolean lowDeck, boolean standardWheels, float wheelWidthScale, boolean fullSill) {
-        if (fullSill) box(STEEL, -14, 4, -18, 28, lowDeck ? 1.5f : 4, 36);
+    static List<Box> customCouplers(float width, float length) {
+        var model = new VehicleModels();
+        model.couplers();
+        return model.scaled(width, length);
+    }
+
+    private void couplers() {
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, -20, 2 * COUPLER_HALF_WIDTH,
             COUPLER_HEIGHT, 20 - COUPLER_INNER_END);
         box(STEEL, -COUPLER_HALF_WIDTH, COUPLER_BOTTOM, COUPLER_INNER_END, 2 * COUPLER_HALF_WIDTH,
             COUPLER_HEIGHT, 20 - COUPLER_INNER_END);
+    }
+
+    private void underframe(boolean lowDeck, boolean standardWheels, float wheelWidthScale, boolean fullSill) {
+        if (fullSill) box(STEEL, -14, 4, -18, 28, lowDeck ? 1.5f : 4, 36);
+        couplers();
         if (!standardWheels) return;
         for (int end : new int[]{-1, 1}) {
             float center = end * TRUCK_CENTER;

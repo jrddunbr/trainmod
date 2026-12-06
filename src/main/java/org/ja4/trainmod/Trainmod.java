@@ -381,7 +381,7 @@ public final class Trainmod {
         }
         ITEMS.addAlias(net.minecraft.resources.Identifier.fromNamespaceAndPath(ID, "diagonal_rail"),
             net.minecraft.resources.Identifier.fromNamespaceAndPath(ID, "straight_rail"));
-        for (TrainVehicle.Kind kind : TrainVehicle.Kind.values()) {
+        for (TrainVehicle.Kind kind : TrainVehicle.Kind.BUILT_INS) {
             VEHICLES.put(kind, ENTITIES.registerEntityType(kind.id(), (type, level) -> new TrainVehicle(type, level, kind),
                 MobCategory.MISC, builder -> builder.sized(kind.width, kind.height).clientTrackingRange(10).updateInterval(1)));
             VEHICLE_ITEMS.put(kind, ITEMS.registerItem(kind.id(), p -> new VehicleItem(p, kind), p -> p.stacksTo(1)));

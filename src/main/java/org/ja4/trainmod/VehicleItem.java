@@ -1,6 +1,7 @@
 package org.ja4.trainmod;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -20,10 +21,16 @@ import org.jspecify.annotations.Nullable;
 
 final class VehicleItem extends Item {
     private final TrainVehicle.Kind kind;
+    private final Function<ServerLevel, TrainVehicle> factory;
 
     VehicleItem(Properties properties, TrainVehicle.Kind kind) {
+        this(properties, kind, level -> new TrainVehicle(Trainmod.VEHICLES.get(kind).get(), level, kind));
+    }
+
+    VehicleItem(Properties properties, TrainVehicle.Kind kind, Function<ServerLevel, TrainVehicle> factory) {
         super(properties);
         this.kind = kind;
+        this.factory = factory;
     }
 
     @Override
@@ -31,7 +38,9 @@ final class VehicleItem extends Item {
                                 Consumer<Component> tooltip, TooltipFlag flag) {
         var identity = stack.get(Trainmod.RAILCAR_IDENTITY.get());
         if (identity != null) tooltip.accept(identity.label().withStyle(ChatFormatting.GRAY));
-        tooltip.accept(Component.translatable("tooltip.trainmod." + kind.id()).withStyle(ChatFormatting.GRAY));
+        if (kind != TrainVehicle.Kind.CUSTOM) {
+            tooltip.accept(Component.translatable("tooltip.trainmod." + kind.id()).withStyle(ChatFormatting.GRAY));
+        }
     }
 
     @Override
@@ -72,7 +81,8 @@ final class VehicleItem extends Item {
             context.getPlayer().sendOverlayMessage(Component.translatable("message.trainmod.place_vehicle"));
             return InteractionResult.FAIL;
         }
-        TrainVehicle vehicle = new TrainVehicle(Trainmod.VEHICLES.get(kind).get(), level, kind);
+        TrainVehicle vehicle = factory.apply(level);
+        if (vehicle == null) return InteractionResult.FAIL;
         if (kind == TrainVehicle.Kind.TUNNEL_BORE) {
             position = BoreDrive.placement(level, position);
             if (position == null) {
@@ -90,6 +100,7 @@ final class VehicleItem extends Item {
             identity = RailcarNumbering.assign(level, railroad == null ? ServerConfig.railroad() : railroad);
         }
         vehicle.setRailcarIdentity(identity);
+        vehicle.loadRailcarItemData(stack);
         var storedFluid = stack.get(Trainmod.TANK_CAR_FLUID.get());
         if (vehicle.tank != null && storedFluid != null && !storedFluid.isEmpty()) {
             vehicle.tank.set(0, net.neoforged.neoforge.transfer.fluid.FluidResource.of(storedFluid),

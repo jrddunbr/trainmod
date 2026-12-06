@@ -166,4 +166,34 @@ tasks.named('jar') {
     }
 }
 
+def apiJar = tasks.register('apiJar', Jar) {
+    description = 'Packages the public Trainmod API for add-on compilation.'
+    archiveClassifier = 'api'
+    from(sourceSets.main.output.classesDirs) {
+        include 'org/ja4/trainmod/api/**'
+    }
+    from('LICENSE')
+    manifest.attributes('Implementation-Version': modVersion)
+}
+
+def refrigerationCar = sourceSets.create('refrigerationCar') {
+    java.srcDir 'examples/refrigeration-car/src/main/java'
+    resources.srcDir 'examples/refrigeration-car/src/main/resources'
+    compileClasspath += files(apiJar) + sourceSets.main.compileClasspath
+}
+sourceSets.gameTest.compileClasspath += refrigerationCar.output.classesDirs
+neoForge.mods.register('refrigeration_car') { sourceSet refrigerationCar }
+
+tasks.named('processRefrigerationCarResources') {
+    inputs.property 'modVersion', modVersion
+    filesMatching('META-INF/neoforge.mods.toml') { expand(modVersion: modVersion) }
+}
+def refrigerationCarJar = tasks.register('refrigerationCarJar', Jar) {
+    description = 'Builds the standalone Refrigeration Car API example add-on.'
+    archiveBaseName = 'refrigeration-car'
+    from refrigerationCar.output
+    from 'LICENSE'
+}
+tasks.named('assemble') { dependsOn apiJar, refrigerationCarJar }
+
 apply from: 'gradle/verification.gradle'

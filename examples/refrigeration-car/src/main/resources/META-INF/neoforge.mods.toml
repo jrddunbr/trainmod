@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="refrigeration_car"
+version="${modVersion}"
+displayName="Refrigeration Car"
+description="An example Trainmod API add-on. Potatoes eventually spoil into rotten potatoes."
+
+[[dependencies.refrigeration_car]]
+modId="trainmod"
+type="required"
+versionRange="[${modVersion}]"
+ordering="AFTER"
+side="BOTH"

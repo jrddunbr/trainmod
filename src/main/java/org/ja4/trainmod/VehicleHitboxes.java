@@ -5,6 +5,7 @@ import java.util.EnumMap;
 import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.ja4.trainmod.api.RailcarType;
 import org.jspecify.annotations.Nullable;
 
 final class VehicleHitboxes {
@@ -49,7 +50,7 @@ final class VehicleHitboxes {
     private static final EnumMap<TrainVehicle.Kind, Shape> SHAPES = new EnumMap<>(TrainVehicle.Kind.class);
 
     static {
-        for (var kind : TrainVehicle.Kind.values()) {
+        for (var kind : TrainVehicle.Kind.BUILT_INS) {
             var body = new ArrayList<>(VehicleModels.bodyBoxes(kind).stream().map(VehicleHitboxes::bounds).toList());
             if (kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE) {
                 VehicleModels.posedSteamGear(kind).stream().map(VehicleHitboxes::bounds).forEach(body::add);
@@ -95,6 +96,20 @@ final class VehicleHitboxes {
     private VehicleHitboxes() {}
 
     static Shape of(TrainVehicle.Kind kind) { return SHAPES.get(kind); }
+
+    static Shape custom(RailcarType.Definition definition) {
+        var couplers = VehicleModels.customCouplers(definition.width(), definition.length());
+        var controls = List.of(
+            new Target(Component.FRONT_COUPLER, bounds(couplers.get(1)).inflate(0.045)),
+            new Target(Component.REAR_COUPLER, bounds(couplers.get(0)).inflate(0.045)),
+            new Target(Component.HANDBRAKE, definition.handbrakeHitbox()));
+        double halfWidth = definition.width() / 2.0;
+        double halfLength = definition.length() / 2.0;
+        var envelope = new AABB(-halfWidth, 0, -halfLength, halfWidth, definition.height(), halfLength);
+        for (var box : definition.bodyHitboxes()) envelope = envelope.minmax(box);
+        for (var target : controls) envelope = envelope.minmax(target.box());
+        return new Shape(definition.bodyHitboxes(), envelope, controls);
+    }
 
     private static AABB bounds(VehicleModels.Box box) {
         return new AABB(box.x() / 16, box.y() / 16, box.z() / 16,
@@ -148,7 +163,7 @@ final class VehicleHitboxes {
     }
 
     static @Nullable Hit pick(TrainVehicle car, Vec3 from, Vec3 to, float partial) {
-        var shape = of(car.kind);
+        var shape = car.hitboxes();
         Hit selected = null;
         double nearest = from.distanceToSqr(to);
         for (Target target : shape.controls) {

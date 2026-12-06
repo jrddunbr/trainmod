@@ -314,7 +314,8 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
     private static Component label(String key) { return Component.translatable("menu.trainmod.roster." + key); }
 
     private static Component typeName(RosterData.Car car) {
-        return Component.translatable("entity.trainmod." + car.kind());
+        String kind = car.kind();
+        return Component.translatable("entity." + (kind.contains(":") ? kind.replace(':', '.') : "trainmod." + kind));
     }
 
     static Component railroadDropdownLabel(RosterData.@Nullable Railroad railroad, boolean expanded) {

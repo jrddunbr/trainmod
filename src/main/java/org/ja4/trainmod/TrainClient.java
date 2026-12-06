@@ -38,6 +38,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -57,6 +58,7 @@ import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import org.ja4.trainmod.api.RailcarType;
 import org.jspecify.annotations.Nullable;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
@@ -75,7 +77,7 @@ public final class TrainClient {
             Vec3 localTo = frame.local(to);
             var hit = VehicleHitboxes.pick(car, localFrom, localTo, partial);
             Vec3 local = hit != null ? hit.point() : holdingCoupler
-                ? VehicleHitboxes.of(car.kind).envelope().clip(localFrom, localTo).orElse(null) : null;
+                ? car.hitboxes().envelope().clip(localFrom, localTo).orElse(null) : null;
             if (local == null) continue;
             Vec3 point = frame.world(local);
             double distance = point.distanceToSqr(from);
@@ -90,7 +92,7 @@ public final class TrainClient {
     public static boolean showVehicleHitboxes(Entity entity, float partial) {
         if (!(entity instanceof TrainVehicle car)) return false;
         var frame = car.renderFrame(partial);
-        var shape = VehicleHitboxes.of(car.kind);
+        var shape = car.hitboxes();
         outline(frame, shape.envelope(), 0xffdddddd, false);
         for (var target : shape.controls()) {
             outline(frame, VehicleHitboxes.bounds(car, target, partial), controlColor(target.component()), true);
@@ -190,6 +192,11 @@ public final class TrainClient {
     static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         Trainmod.VEHICLES.forEach((kind, type) ->
             event.registerEntityRenderer(type.get(), context -> new VehicleRenderer<>(context, VehicleModels.withBrakeMount(kind), kind)));
+        for (var custom : RailcarRegistration.railcars()) {
+            var definition = custom.definition();
+            event.registerEntityRenderer(custom.registration().entityType().get(), context -> new VehicleRenderer<>(
+                context, VehicleModels.customCouplers(definition.width(), definition.length()), null, definition));
+        }
         event.registerEntityRenderer(Trainmod.MOUNTED_BUFFER.get(),
             context -> new VehicleRenderer<>(context, VehicleModels.buffer(), null));
         event.registerEntityRenderer(Trainmod.TREECUTTERS_WORKER.get(), context -> new CrewRenderer<>(context, "worker"));
@@ -336,6 +343,7 @@ public final class TrainClient {
         float handbrakeAngle;
         float wheelPhase;
         List<ItemStackRenderState> model60Parts = List.of();
+        @Nullable ItemStackRenderState customModel;
         final float[] pantographHeights = new float[2];
         float boreTireExtension;
         float boreCutterExtension;
@@ -400,6 +408,10 @@ public final class TrainClient {
         private final Map<Integer, ModelPart> brakeWheel;
         private final double brakeX;
         private final float brakeY;
+        private final double brakeZ;
+        private final float brakeScale;
+        private final @Nullable Identifier customModelId;
+        private @Nullable ItemStack customModelStack;
         private final float doorTravel;
         private final ModelPart bulkSurface;
         private final MetricEntityModel drawbar;
@@ -425,7 +437,12 @@ public final class TrainClient {
         private final Map<Integer, ModelPart> craneLever;
         private final List<Map<Integer, ModelPart>> craneCargo;
 
-        VehicleRenderer(EntityRendererProvider.Context context, List<VehicleModels.Box> boxes, TrainVehicle.Kind kind) {
+        VehicleRenderer(EntityRendererProvider.Context context, List<VehicleModels.Box> boxes, TrainVehicle.@Nullable Kind kind) {
+            this(context, boxes, kind, null);
+        }
+
+        VehicleRenderer(EntityRendererProvider.Context context, List<VehicleModels.Box> boxes,
+                        TrainVehicle.@Nullable Kind kind, RailcarType.@Nullable Definition custom) {
             super(context);
             shadowRadius = 0.9f;
             model60 = kind == TrainVehicle.Kind.MODEL_60;
@@ -439,9 +456,23 @@ public final class TrainClient {
             flatcar = kind != null && kind.flatcar();
             leftDoor = kind == TrainVehicle.Kind.BOXCAR ? bakeVehicleCubes(VehicleModels.doors(kind, true)) : Map.of();
             rightDoor = kind == TrainVehicle.Kind.BOXCAR ? bakeVehicleCubes(VehicleModels.doors(kind, false)) : Map.of();
-            brakeWheel = kind != null && !kind.powered ? bakeVehicleCubes(VehicleModels.brakeWheel(kind)) : Map.of();
-            brakeX = kind != null ? kind.brakeWheelOffset() : 0;
-            brakeY = kind != null ? kind.brakeWheelHeight() / 16 : 0;
+            if (custom == null) {
+                customModelId = null;
+                brakeWheel = kind != null && !kind.powered ? bakeVehicleCubes(VehicleModels.brakeWheel(kind)) : Map.of();
+                brakeX = kind != null ? kind.brakeWheelOffset() : 0;
+                brakeY = kind != null ? kind.brakeWheelHeight() / 16 : 0;
+                brakeZ = 0;
+                brakeScale = 1;
+            } else {
+                customModelId = custom.model();
+                brakeWheel = bakeVehicleCubes(VehicleModels.customBrakeWheel());
+                AABB box = custom.handbrakeHitbox();
+                Vec3 center = box.getCenter();
+                brakeX = center.x;
+                brakeY = (float) center.y;
+                brakeZ = center.z;
+                brakeScale = (float) Math.min(Math.min(box.getXsize(), box.getYsize()) / 0.39, box.getZsize() / 0.038);
+            }
             doorTravel = kind == TrainVehicle.Kind.BOXCAR ? VehicleModels.OPEN_DOOR_SHIFT * kind.length / 40 : 0;
             bulkSurface = kind == TrainVehicle.Kind.GONDOLA || kind == TrainVehicle.Kind.BALLAST_CAR ? bulkSurface(kind) : null;
             wheels = kind == TrainVehicle.Kind.STEAM_LOCOMOTIVE ? VehicleModels.steamWheels(kind) : List.of();
@@ -508,6 +539,7 @@ public final class TrainClient {
         @Override
         public VehicleState createRenderState() {
             var state = new VehicleState();
+            if (customModelId != null) state.customModel = new ItemStackRenderState();
             if (model60) state.model60Parts = MODEL_60_PARTS.stream().map(part -> new ItemStackRenderState()).toList();
             return state;
         }
@@ -517,6 +549,13 @@ public final class TrainClient {
             super.extractRenderState(entity, state, partial);
             state.yaw = Mth.rotLerp(partial, entity.yRotO, entity.getYRot());
             state.pitch = Mth.lerp(partial, entity.xRotO, entity.getXRot());
+            if (customModelId != null && state.customModel != null) {
+                if (customModelStack == null) {
+                    customModelStack = new ItemStack(Items.STICK);
+                    customModelStack.set(DataComponents.ITEM_MODEL, customModelId);
+                }
+                itemModels.updateForNonLiving(state.customModel, customModelStack, ItemDisplayContext.NONE, entity);
+            }
             if (entity instanceof TrainVehicle train) {
                 state.bank = train.renderBank(partial);
                 state.dumpAngle = train.dumpAngle(partial);
@@ -601,6 +640,9 @@ public final class TrainClient {
                 pose.translate(0, -CargoStationRenderer.PIVOT, 0);
             }
             submitParts(groups, state, pose, collector);
+            if (state.customModel != null) {
+                state.customModel.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+            }
             if (!state.model60Parts.isEmpty()) submitModel60(state, pose, collector);
             if (pantographArm != null) submitPantographs(state, pose, collector);
             if (!wheels.isEmpty()) submitSteamGear(state, pose, collector);
@@ -648,7 +690,8 @@ public final class TrainClient {
             }
             if (!brakeWheel.isEmpty()) {
                 pose.pushPose();
-                pose.translate(brakeX, brakeY, 0);
+                pose.translate(brakeX, brakeY, brakeZ);
+                if (brakeScale != 1) pose.scale(brakeScale, brakeScale, brakeScale);
                 pose.rotateDegrees(Axis.ZP, state.handbrakeAngle);
                 submitParts(brakeWheel, state, pose, collector);
                 pose.popPose();

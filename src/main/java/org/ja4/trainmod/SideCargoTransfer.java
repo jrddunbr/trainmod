@@ -44,7 +44,7 @@ final class SideCargoTransfer {
         var axis = along.getAxis();
         double center = axis.choose(car.getX(), car.getY(), car.getZ());
         double crateCenter = axis.choose(crate.getX(), crate.getY(), crate.getZ()) + 0.5;
-        double halfLength = car.kind.length / 2;
+        double halfLength = car.stockLength() / 2;
         if (Math.abs(center - crateCenter) > halfLength + 1) return false;
         int first = (int) Math.floor(center - halfLength + 1e-6);
         int last = (int) Math.floor(center + halfLength - 1e-6);

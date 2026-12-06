@@ -359,7 +359,7 @@ final class Turntable extends BaseEntityBlock {
                 if (!railRoot().equals(car.railRoot()) || !car.stationaryForTransfer(world) || !car.consistLoaded(world)
                     || !stock.containsAll(car.loadedTrain(world))) return false;
                 double distance = Math.abs(car.position().subtract(center()).dot(heading(bearing)));
-                if (Math.hypot(distance + car.kind.length / 2, car.kind.width / 2) > MAX_STOCK_RADIUS) return false;
+                if (Math.hypot(distance + car.stockLength() / 2, car.stockWidth() / 2) > MAX_STOCK_RADIUS) return false;
             }
             return true;
         }

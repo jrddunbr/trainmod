@@ -72,7 +72,7 @@ final class RailOccupancy {
     static List<Range> train(ServerLevel level, TrainVehicle car) {
         var cursor = car.cursor();
         return cursor == null ? car.occupiedRailRoots().stream().map(Range::whole).toList()
-            : footprint(level, cursor, car.kind.length / 2 + 0.12);
+            : footprint(level, cursor, car.stockLength() / 2 + 0.12);
     }
 
     static List<Range> vehicle(ServerLevel level, Entity entity) {

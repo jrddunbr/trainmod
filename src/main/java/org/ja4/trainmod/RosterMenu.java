@@ -160,7 +160,7 @@ final class RosterMenu extends AbstractContainerMenu {
                 target = car.railcarIdentity().map(identity -> {
                     String mark = identity.reportingMark();
                     var railroad = Optional.ofNullable(data.railroadName(mark)).map(name -> new RosterData.Railroad(mark, name));
-                    return new Target(new RosterData.Car(car.kind.id(), identity), railroad);
+                    return new Target(new RosterData.Car(car.rosterKind(), identity), railroad);
                 });
             }
         } else {

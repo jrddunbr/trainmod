@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 final class FreightModelsTest {
     @Test
     void letteringSitsOnModelFacesAndReadsLeftToRightOnBothSides() {
-        for (var kind : TrainVehicle.Kind.values()) {
+        for (var kind : TrainVehicle.Kind.BUILT_INS) {
             var surfaces = VehicleModels.letteringSurfaces(kind);
             var faces = new ArrayList<>(VehicleModels.visibleFaces(VehicleModels.bodyBoxes(kind)));
             if (kind == TrainVehicle.Kind.BOXCAR) {
@@ -26,6 +26,7 @@ final class FreightModelsTest {
             boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
+                case CUSTOM -> throw new AssertionError("Expected a built-in railcar");
                 case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A, TANK_CAR -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
                 case FLATCAR, LONG_FLATCAR, TREECUTTERS_PASSENGER_CAR, CATENARY_CAR, OPEN_PASSENGER_CAR, TROLLEY, BRIDGE_CAR -> VehicleModels.Legend.IDENTITY;
@@ -111,7 +112,7 @@ final class FreightModelsTest {
     @Test
     void vehiclesHaveNoOverlappingCoplanarFaces() {
         var models = new ArrayList<List<VehicleModels.Box>>();
-        for (var kind : TrainVehicle.Kind.values()) models.add(VehicleModels.forKind(kind));
+        for (var kind : TrainVehicle.Kind.BUILT_INS) models.add(VehicleModels.forKind(kind));
         models.add(VehicleModels.buffer());
         for (var model : models) {
             var faces = VehicleModels.visibleFaces(model);
@@ -134,7 +135,7 @@ final class FreightModelsTest {
 
     @Test
     void handbrakeMountsConnectTheWheelToEveryFreightBody() {
-        for (var kind : TrainVehicle.Kind.values()) {
+        for (var kind : TrainVehicle.Kind.BUILT_INS) {
             if (kind.powered) continue;
             var parts = VehicleModels.withBrakeMount(kind);
             var shaft = bounds(parts.getLast());
@@ -171,7 +172,7 @@ final class FreightModelsTest {
     @Test
     void vehiclePanelsUseSquareTexelsInWorldAndInventory() {
         var faces = new ArrayList<VehicleModels.Face>();
-        for (var kind : TrainVehicle.Kind.values()) faces.addAll(VehicleModels.visibleFaces(VehicleModels.forKind(kind)));
+        for (var kind : TrainVehicle.Kind.BUILT_INS) faces.addAll(VehicleModels.visibleFaces(VehicleModels.forKind(kind)));
         faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(TrainVehicle.Kind.BOXCAR, true)));
         faces.addAll(VehicleModels.visibleFaces(VehicleModels.doors(TrainVehicle.Kind.BOXCAR, false)));
         for (var face : faces) {
@@ -235,7 +236,7 @@ final class FreightModelsTest {
 
     @Test
     void wheelPairsCenterUnderTheirTruckFrames() {
-        for (var kind : TrainVehicle.Kind.values()) {
+        for (var kind : TrainVehicle.Kind.BUILT_INS) {
             if (kind.steam() || kind == TrainVehicle.Kind.TUNNEL_BORE) continue;
             var boxes = VehicleModels.bodyBoxes(kind);
             var wheels = boxes.stream().filter(box -> box.y() == 0 && box.x() > 0)

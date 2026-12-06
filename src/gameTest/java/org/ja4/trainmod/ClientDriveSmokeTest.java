@@ -14,6 +14,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import org.ja4.refrigerationcar.RefrigerationCar;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class ClientDriveSmokeTest {
@@ -21,6 +22,8 @@ final class ClientDriveSmokeTest {
 
     private static Stage stage = Stage.WAIT_FOR_WORLD;
     private static volatile int engineId = -1;
+    private static volatile int customCarId = -1;
+    private static volatile int refrigerationCarId = -1;
     private static volatile double originZ;
     private static volatile BlockPos trackStart;
     private static double turnaround;
@@ -46,6 +49,8 @@ final class ClientDriveSmokeTest {
             }
             case WAIT_FOR_VEHICLE -> {
                 if (client.player.getVehicle() instanceof TrainVehicle engine && engine.getId() == engineId
+                    && client.level.getEntity(customCarId) instanceof TrainVehicle customCar
+                    && client.level.getEntity(refrigerationCarId) instanceof TrainVehicle refrigerationCar
                     && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())
                     && client.level.getBlockState(risingCurve(trackStart).offset(4, 0, 9)).is(Trainmod.BALLAST.get())) {
                     if (!checkBallast(client)) {
@@ -56,6 +61,20 @@ final class ClientDriveSmokeTest {
                         finish(client, "ballast seam between rising curves");
                         return;
                     }
+                    if (!(client.getEntityRenderDispatcher().extractEntity(customCar, 0) instanceof TrainClient.VehicleState state)
+                        || state.customModel == null || state.customModel.isEmpty()
+                        || Math.abs(state.customModel.getModelBoundingBox().getYsize() - 0.5) > 0.001) {
+                        finish(client, "add-on railcar model");
+                        return;
+                    }
+                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: add-on railcar model");
+                    if (!(client.getEntityRenderDispatcher().extractEntity(refrigerationCar, 0) instanceof TrainClient.VehicleState refrigerated)
+                        || refrigerated.customModel == null || refrigerated.customModel.isEmpty()
+                        || refrigerated.customModel.getModelBoundingBox().getZsize() < 2.5) {
+                        finish(client, "refrigeration car boxcar model");
+                        return;
+                    }
+                    LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: refrigeration car boxcar model");
                     LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: square ballast ends and turnout and rising curve joins");
                     stage = Stage.THROTTLE;
                 }
@@ -108,6 +127,12 @@ final class ClientDriveSmokeTest {
             RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
             level.setBlockAndUpdate(turnout.below(), Trainmod.BALLAST.get().defaultBlockState());
         }
+        BlockPos customTrack = start.offset(3, 0, 4);
+        RailwayGameTests.straight(level, customTrack, 0);
+        customCarId = CustomRailcarGameTest.spawnClientFixture(level, customTrack);
+        BlockPos refrigerationTrack = start.offset(-3, 0, 4);
+        RailwayGameTests.straight(level, refrigerationTrack, 0);
+        refrigerationCarId = CustomRailcarGameTest.spawnClientFixture(level, refrigerationTrack, RefrigerationCar.CAR);
         trackStart = start;
         TrainVehicle engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, start.south(4));
         engine.supplies.setItem(0, new net.minecraft.world.item.ItemStack(Trainmod.DIESEL_BUCKET.get()));

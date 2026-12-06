@@ -79,7 +79,7 @@ final class RosterImport {
             if (!(value instanceof CompoundTag tag)) continue;
             String type = tag.getStringOr("id", "");
             if (type.startsWith(Trainmod.ID + ":")) {
-                for (var kind : TrainVehicle.Kind.values()) {
+                for (var kind : TrainVehicle.Kind.BUILT_INS) {
                     if (type.equals(Trainmod.ID + ":" + kind.id())) {
                         visitor.accept(tag, kind.id());
                         break;

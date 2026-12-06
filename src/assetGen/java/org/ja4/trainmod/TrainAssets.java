@@ -903,7 +903,7 @@ public final class TrainAssets {
 
     private void vehicles() throws IOException {
         Set<String> panelTextures = new HashSet<>();
-        for (TrainVehicle.Kind kind : TrainVehicle.Kind.values()) {
+        for (TrainVehicle.Kind kind : TrainVehicle.Kind.BUILT_INS) {
             if (kind == TrainVehicle.Kind.MODEL_60) continue;
             List<Map<String, Object>> boxes = new ArrayList<>();
             Map<String, String> textures = new HashMap<>();
@@ -922,34 +922,7 @@ public final class TrainAssets {
                 model.addAll(VehicleModels.doors(kind, true));
                 model.addAll(VehicleModels.doors(kind, false));
             }
-            for (var face : VehicleModels.visibleFaces(model)) {
-                var box = face.bounds();
-                int color = face.tint();
-                String key = Integer.toHexString(color);
-                var panel = face.panel();
-                Map<String, Object> faceModel = new HashMap<>();
-                if (panel == null) {
-                    if (paint.add(color)) texture("block/paint/" + key, color, 16);
-                } else {
-                    var pattern = VehiclePaint.Pattern.of(face.source());
-                    var region = VehiclePaint.REGIONS.get(pattern);
-                    key += "_" + panel.name().toLowerCase(Locale.ROOT) + "_" + region.x() + "_" + region.y();
-                    if (panelTextures.add(key)) vehiclePanelTexture(key, pattern, color);
-                    float u0 = pattern.itemU(face.panelU(box.x(), box.z()));
-                    float u1 = pattern.itemU(face.panelU(box.x() + box.width(), box.z() + box.length()));
-                    float v0 = pattern.itemV(face.panelV(box.y(), box.z()));
-                    float v1 = pattern.itemV(face.panelV(box.y() + box.height(), box.z() + box.length()));
-                    faceModel.put("uv", List.of(Math.min(u0, u1), Math.min(v0, v1), Math.max(u0, u1), Math.max(v0, v1)));
-                }
-                textures.put(key, "trainmod:block/paint/" + key);
-                faceModel.put("texture", "#" + key);
-                double x = box.x() * scale + 8;
-                double y = box.y() * scale;
-                double z = box.z() * scale + 8;
-                boxes.add(Map.of("from", List.of(x, y, z),
-                    "to", List.of(x + box.width() * scale, y + box.height() * scale, z + box.length() * scale),
-                    "faces", Map.of(face.direction().getName(), faceModel)));
-            }
+            addVehicleFaces(model, panelTextures, textures, boxes, scale, 0);
             if (kind == TrainVehicle.Kind.CATENARY_CAR) {
                 var pivot = VehicleModels.craneLeverPivot(kind).scale(16 * scale).add(8, 0, 8);
                 for (var part : VehicleModels.craneLeverHandle()) {
@@ -971,8 +944,53 @@ public final class TrainAssets {
                 Map.of("parent", "minecraft:block/block", "textures", textures, "elements", boxes));
             item(kind.id(), "item/" + kind.id());
         }
+        var boxcar = TrainVehicle.Kind.BOXCAR;
+        var body = new ArrayList<>(VehicleModels.withBrakeMount(boxcar));
+        body.removeAll(VehicleModels.customCouplers(boxcar.width, boxcar.length));
+        body.addAll(VehicleModels.doors(boxcar, true));
+        body.addAll(VehicleModels.doors(boxcar, false));
+        List<Map<String, Object>> bodyFaces = new ArrayList<>();
+        Map<String, String> bodyTextures = new HashMap<>();
+        addVehicleFaces(body, panelTextures, bodyTextures, bodyFaces, 1, 8);
+        bodyTextures.put("particle", bodyTextures.values().iterator().next());
+        write("assets/trainmod/models/item/boxcar_body.json",
+            Map.of("parent", "minecraft:block/block", "textures", bodyTextures, "elements", bodyFaces));
+        item("boxcar_body", "item/boxcar_body");
         texture("entity/paint", 0xf8f8f8, 128);
         vehiclePaintAtlas();
+    }
+
+    private void addVehicleFaces(List<VehicleModels.Box> model, Set<String> panelTextures,
+                                 Map<String, String> textures, List<Map<String, Object>> boxes,
+                                 float scale, float baseY) throws IOException {
+        for (var face : VehicleModels.visibleFaces(model)) {
+            var box = face.bounds();
+            int color = face.tint();
+            String key = Integer.toHexString(color);
+            var panel = face.panel();
+            Map<String, Object> faceModel = new HashMap<>();
+            if (panel == null) {
+                if (paint.add(color)) texture("block/paint/" + key, color, 16);
+            } else {
+                var pattern = VehiclePaint.Pattern.of(face.source());
+                var region = VehiclePaint.REGIONS.get(pattern);
+                key += "_" + panel.name().toLowerCase(Locale.ROOT) + "_" + region.x() + "_" + region.y();
+                if (panelTextures.add(key)) vehiclePanelTexture(key, pattern, color);
+                float u0 = pattern.itemU(face.panelU(box.x(), box.z()));
+                float u1 = pattern.itemU(face.panelU(box.x() + box.width(), box.z() + box.length()));
+                float v0 = pattern.itemV(face.panelV(box.y(), box.z()));
+                float v1 = pattern.itemV(face.panelV(box.y() + box.height(), box.z() + box.length()));
+                faceModel.put("uv", List.of(Math.min(u0, u1), Math.min(v0, v1), Math.max(u0, u1), Math.max(v0, v1)));
+            }
+            textures.put(key, "trainmod:block/paint/" + key);
+            faceModel.put("texture", "#" + key);
+            double x = box.x() * scale + 8;
+            double y = box.y() * scale + baseY;
+            double z = box.z() * scale + 8;
+            boxes.add(Map.of("from", List.of(x, y, z),
+                "to", List.of(x + box.width() * scale, y + box.height() * scale, z + box.length() * scale),
+                "faces", Map.of(face.direction().getName(), faceModel)));
+        }
     }
 
     private void vehiclePanelTexture(String key, VehiclePaint.Pattern pattern, int color) throws IOException {

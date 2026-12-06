@@ -41,7 +41,7 @@ final class VehicleControlOverlay {
         float partial = event.getDeltaTracker().getGameTimeDeltaPartialTick(!event.getLevel().tickRateManager().isEntityFrozen(car));
         var frame = car.renderFrame(partial);
         var lines = new ArrayList<Line>();
-        for (var target : VehicleHitboxes.of(car.kind).controls()) {
+        for (var target : car.hitboxes().controls()) {
             var box = VehicleHitboxes.bounds(car, target, partial);
             int color = TrainClient.controlColor(target.component());
             for (int vertex = 0; vertex < 8; vertex++) {

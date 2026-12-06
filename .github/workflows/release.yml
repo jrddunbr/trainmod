@@ -59,6 +59,8 @@ jobs:
         shell: bash
         run: |
           jar="build/libs/trainmod-${GITHUB_REF_NAME#v}.jar"
+          api_jar="build/libs/trainmod-${GITHUB_REF_NAME#v}-api.jar"
           test -s "$jar"
-          gh release create "$GITHUB_REF_NAME" "$jar" "$RUNNER_TEMP/CHANGELOG.md" \
+          test -s "$api_jar"
+          gh release create "$GITHUB_REF_NAME" "$jar" "$api_jar" "$RUNNER_TEMP/CHANGELOG.md" \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/CHANGELOG.md"

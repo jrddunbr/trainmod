@@ -87,7 +87,7 @@ final class RosterData extends SavedData {
     }
 
     void record(TrainVehicle car) {
-        car.railcarIdentity().ifPresent(identity -> put(car.getUUID(), new Car(car.kind.id(), identity)));
+        car.railcarIdentity().ifPresent(identity -> put(car.getUUID(), new Car(car.rosterKind(), identity)));
     }
 
     void put(UUID id, Car car) {

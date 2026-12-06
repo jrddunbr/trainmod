@@ -249,8 +249,12 @@ To capture a CTC board from a saved world, run `./gradlew smokeTrainmod --offlin
 
 Use `./gradlew runClient` for a regular development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
 
+### Railcar add-ons
+
+Other NeoForge mods can register unpowered railcars with their own models, hitboxes, and server tick behavior. See the [railcar API guide](docs/railcar-api.md) for dependency setup and a registration example.
+
 ### Releases
 
 A clean checkout at a version tag such as `v0.2.18` builds `trainmod-0.2.18.jar` and reports `0.2.18` in NeoForge. Development builds append the number of commits since the nearest reachable version tag, the branch, and the short commit hash, as in `0.2.17-dev.1.feature-build.g675da8b79061`. Uncommitted changes add `.dirty`.
 
-To publish a release, create and push a `vMAJOR.MINOR.PATCH` tag on the commit you want to release. GitHub Actions builds and tests that commit with Java 25, then publishes the JAR and a changelog based on commits since the previous reachable version tag.
+To publish a release, create and push a `vMAJOR.MINOR.PATCH` tag on the commit you want to release. GitHub Actions builds and tests that commit with Java 25, then publishes the mod JAR, the compile-time `trainmod-<version>-api.jar`, and a changelog based on commits since the previous reachable version tag.

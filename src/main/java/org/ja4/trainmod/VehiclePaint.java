@@ -46,7 +46,7 @@ final class VehiclePaint {
 
     private static Map<Pattern, Region> pack() {
         Set<Pattern> patterns = new LinkedHashSet<>();
-        for (var kind : TrainVehicle.Kind.values()) {
+        for (var kind : TrainVehicle.Kind.BUILT_INS) {
             for (var box : VehicleModels.bodyBoxes(kind)) {
                 if (box.panel() != null) patterns.add(Pattern.of(box));
             }

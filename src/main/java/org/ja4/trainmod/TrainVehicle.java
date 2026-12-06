@@ -6,13 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -45,6 +49,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -61,6 +66,8 @@ import net.neoforged.neoforge.transfer.fluid.FluidStacksResourceHandler;
 import net.neoforged.neoforge.transfer.item.VanillaContainerWrapper;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
+import org.ja4.trainmod.api.RailcarBehavior;
+import org.ja4.trainmod.api.RailcarType;
 import org.jspecify.annotations.Nullable;
 
 final class TrainVehicle extends VehicleEntity {
@@ -84,7 +91,10 @@ final class TrainVehicle extends VehicleEntity {
         TROLLEY(2.45f, LONG_FLATCAR.length, LONG_FLATCAR.width, true),
         PRR_P5A(P5a.HEIGHT, P5a.LENGTH, P5a.WIDTH, true),
         BRIDGE_CAR(1.24f, 3.25f, 0.90f, false),
-        TANK_CAR(1.125f, 3.35f, 0.90f, false);
+        TANK_CAR(1.125f, 3.35f, 0.90f, false),
+        CUSTOM(1.0f, 2.5f, 0.90f, false);
+
+        static final List<Kind> BUILT_INS = java.util.Arrays.stream(values()).filter(kind -> kind != CUSTOM).toList();
 
         final float height;
         final float length;
@@ -391,9 +401,31 @@ final class TrainVehicle extends VehicleEntity {
     private Vec3 lastSyncedPosition;
     private long lastSyncedRailMove = Long.MIN_VALUE;
 
-    TrainVehicle(EntityType<? extends TrainVehicle> type, Level level, Kind kind) {
+    private static final String RAILCAR_STATE = "TrainmodRailcar";
+    private final RailcarType.@Nullable Definition customDefinition;
+    private final VehicleHitboxes.@Nullable Shape customShape;
+    private final @Nullable RailcarBehavior customBehavior;
+    private final Supplier<Item> dropItem;
+    private @Nullable CompoundTag customState;
+
+    TrainVehicle(EntityType<?> type, Level level, Kind kind) {
+        this(type, level, kind, null, null, () -> Trainmod.VEHICLE_ITEMS.get(kind).get(), null);
+    }
+
+    TrainVehicle(EntityType<?> type, Level level, RailcarType.Definition definition,
+                 VehicleHitboxes.Shape shape, Supplier<Item> dropItem,
+                 Function<Entity, ? extends RailcarBehavior> behaviorFactory) {
+        this(type, level, Kind.CUSTOM, definition, shape, dropItem, behaviorFactory);
+    }
+
+    private TrainVehicle(EntityType<?> type, Level level, Kind kind, RailcarType.@Nullable Definition definition,
+                         VehicleHitboxes.@Nullable Shape shape, Supplier<Item> dropItem,
+                         @Nullable Function<Entity, ? extends RailcarBehavior> behaviorFactory) {
         super(type, level);
         this.kind = kind;
+        this.customDefinition = definition;
+        this.customShape = shape;
+        this.dropItem = dropItem;
         tank = kind == Kind.TANK_CAR ? new FluidStacksResourceHandler(1, CargoStation.CAR_TANK_CAPACITY) : null;
         if (kind.overhead()) {
             for (int head = 0; head < 2; head++) {
@@ -421,6 +453,42 @@ final class TrainVehicle extends VehicleEntity {
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
         catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
+        customState = definition == null ? null : new CompoundTag();
+        customBehavior = behaviorFactory == null ? null : Objects.requireNonNull(behaviorFactory.apply(this));
+        if (customBehavior != null && customBehavior.entity() != this) {
+            throw new IllegalArgumentException("A railcar behavior must belong to the entity supplied to its factory");
+        }
+    }
+
+    float stockLength() { return customDefinition == null ? kind.length : customDefinition.length(); }
+    float stockWidth() { return customDefinition == null ? kind.width : customDefinition.width(); }
+    float stockHeight() { return customDefinition == null ? kind.height : customDefinition.height(); }
+
+    private double axle(boolean front) {
+        double offset = front ? VehicleModels.frontAxle(kind) : VehicleModels.rearAxle(kind);
+        return customDefinition == null ? offset : offset * stockLength() / kind.length;
+    }
+
+    VehicleHitboxes.Shape hitboxes() {
+        if (customShape == null) return VehicleHitboxes.of(kind);
+        if (customBehavior == null) return customShape;
+        var body = customBehavior.bodyHitboxes(customShape.body());
+        return body == customShape.body() ? customShape
+            : new VehicleHitboxes.Shape(List.copyOf(body), customShape.envelope(), customShape.controls());
+    }
+
+    @Nullable CompoundTag customState() { return customState; }
+    @Nullable RailcarBehavior customBehavior() { return customBehavior; }
+
+    String rosterKind() {
+        return customDefinition == null ? kind.id() : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(getType()).toString();
+    }
+
+    void loadRailcarItemData(ItemStack stack) {
+        if (customState != null) {
+            customState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag()
+                .getCompoundOrEmpty(RAILCAR_STATE);
+        }
     }
 
     float wheelPhase(float partial) {
@@ -494,7 +562,7 @@ final class TrainVehicle extends VehicleEntity {
     @Nullable TenderStock tenderStock() { return tenderStock; }
 
     Vec3 tenderFillPoint() {
-        return currentFrame(position()).world(new Vec3(0, kind.height, kind.length * .22));
+        return currentFrame(position()).world(new Vec3(0, stockHeight(), stockLength() * .22));
     }
 
     boolean beginRotary(ServerLevel level, BlockPos station) {
@@ -641,7 +709,7 @@ final class TrainVehicle extends VehicleEntity {
     BlockPos railRoot() { return railRoot; }
 
     @Override
-    protected Item getDropItem() { return Trainmod.VEHICLE_ITEMS.get(kind).get(); }
+    protected Item getDropItem() { return dropItem.get(); }
 
     private static boolean directPlayerAttack(DamageSource source) {
         return source.getEntity() instanceof Player player && source.getDirectEntity() == player
@@ -664,6 +732,9 @@ final class TrainVehicle extends VehicleEntity {
             stack.set(DataComponents.CUSTOM_NAME, getCustomName());
             if (tank != null && tank.getAmountAsInt(0) != 0) {
                 stack.set(Trainmod.TANK_CAR_FLUID.get(), tank.getResource(0).toStack(tank.getAmountAsInt(0)));
+            }
+            if (customState != null && !customState.isEmpty()) {
+                CustomData.update(DataComponents.CUSTOM_DATA, stack, data -> data.put(RAILCAR_STATE, customState.copy()));
             }
             railcarIdentity().ifPresent(identity -> stack.set(Trainmod.RAILCAR_IDENTITY.get(), identity));
             spawnAtLocation(level, stack);
@@ -785,7 +856,7 @@ final class TrainVehicle extends VehicleEntity {
         if (kind.passengerCar()) {
             boolean front = entityData.get(FRONT_SEAT) == passenger.getId();
             double height = kind.openCoach() ? VehicleModels.COACH_SEAT_TOP / 16 : 0.37;
-            return facing().scale(kind.length * (front ? VehicleModels.PASSENGER_SEAT_OFFSET
+            return facing().scale(stockLength() * (front ? VehicleModels.PASSENGER_SEAT_OFFSET
                 : -VehicleModels.PASSENGER_SEAT_OFFSET)).add(0, height, 0);
         }
         return switch (kind) {
@@ -796,7 +867,7 @@ final class TrainVehicle extends VehicleEntity {
             case MODEL_60 -> currentFrame(position()).world(Model60.SEAT).subtract(position());
             case TENDER -> facing().scale(-0.24).add(0, 1.0, 0);
             case TREECUTTERS_PASSENGER_CAR -> new Vec3(0, 0.37, 0);
-            case CATENARY_CAR -> facing().scale(kind.length * 0.34)
+            case CATENARY_CAR -> facing().scale(stockLength() * 0.34)
                 .add(SwitchLayout.lateral(facing()).scale(VehicleModels.cranePivot(kind).x))
                 .add(0, VehicleModels.DECK_HEIGHT, 0);
             default -> facing().scale(-0.65).add(0, 0.68, 0);
@@ -809,7 +880,7 @@ final class TrainVehicle extends VehicleEntity {
             || kind == Kind.MODEL_60 || kind == Kind.MODEL_60_TENDER || kind == Kind.PRR_P5A) {
             Vec3 forward = facing();
             Vec3 across = SwitchLayout.lateral(forward);
-            double seatOffset = kind.openCoach() ? kind.length * VehicleModels.PASSENGER_SEAT_OFFSET
+            double seatOffset = kind.openCoach() ? stockLength() * VehicleModels.PASSENGER_SEAT_OFFSET
                 : kind == Kind.PRR_P5A ? 1.42 : 0;
             double along = net.minecraft.util.Mth.clamp(passenger.position().subtract(position()).dot(forward), -seatOffset, seatOffset);
             Vec3 center = position().add(forward.scale(along));
@@ -824,7 +895,7 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         if (treecuttersCrew != null && passenger instanceof TreecuttersWorker) {
-            Vec3 side = SwitchLayout.lateral(facing()).scale((kind.width + passenger.getBbWidth()) / 2 + 0.25);
+            Vec3 side = SwitchLayout.lateral(facing()).scale((stockWidth() + passenger.getBbWidth()) / 2 + 0.25);
             for (Vec3 offset : List.of(side, side.reverse())) {
                 Vec3 at = position().add(offset);
                 if (level().isLoaded(BlockPos.containing(at))
@@ -871,7 +942,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private VehicleHitboxes.Component clickedControl(Player player, VehicleHitboxes.Frame frame, Vec3 click) {
         // The client picks against the rendered pose. Allow a little room for movement before the packet arrives.
-        for (var target : VehicleHitboxes.of(kind).controls()) {
+        for (var target : hitboxes().controls()) {
             var here = VehicleHitboxes.bounds(this, target, 0);
             var recent = VehicleHitboxes.bounds(this, target, -2);
             if (here.minmax(recent).inflate(0.035).contains(click)) return target.component();
@@ -933,7 +1004,7 @@ final class TrainVehicle extends VehicleEntity {
             if (engine != null) RailwayConsole.destination(server, engine);
         } else if (held.is(Trainmod.COUPLER.get())) {
             int end = clickedEnd >= 0 ? clickedEnd : local.z >= 0 ? 0 : 1;
-            couple(level, player, held, end, clickedEnd >= 0, clickedEnd >= 0 || Math.abs(local.z) >= kind.length * 0.24);
+            couple(level, player, held, end, clickedEnd >= 0, clickedEnd >= 0 || Math.abs(local.z) >= stockLength() * 0.24);
         } else if (secondary && openInventory(player, held, local.z)) {
             return InteractionResult.SUCCESS;
         } else if (kind == Kind.BATTERY_SHUNTER) {
@@ -944,7 +1015,7 @@ final class TrainVehicle extends VehicleEntity {
             releaseCoupler(level, player, clickedEnd);
         } else if (trolley != null && control == VehicleHitboxes.Component.TROLLEY_LEVER) {
             toggleTrolley(level, player);
-        } else if (crew != null && Math.abs(local.z - kind.length * VehicleModels.PASSENGER_SEAT_OFFSET) < 0.40
+        } else if (crew != null && Math.abs(local.z - stockLength() * VehicleModels.PASSENGER_SEAT_OFFSET) < 0.40
             && local.y > VehicleModels.COACH_SEAT_TOP / 16 + 0.45) {
             speakAsDriver(level, player, crew);
         } else if (kind.openCoach() && control == null) {
@@ -974,6 +1045,11 @@ final class TrainVehicle extends VehicleEntity {
             entityData.set(HANDBRAKE, set);
             if (set) speed = 0;
             message(player, set ? "brake_set" : "brake_released");
+        } else if (control == null && customBehavior != null && customState != null && isAlive()
+            && player instanceof ServerPlayer server
+            && server.getEyePosition().closerThan(position().add(hit), server.entityInteractionRange() + 0.25)
+            && hitboxes().body().stream().anyMatch(box -> box.inflate(0.125).contains(local))) {
+            customBehavior.interact(new RailcarType.Interaction(server, hand, this, local, customState));
         } else if (tank != null) {
             useTank(player, hand);
         } else if (kind == Kind.BALLAST_CAR) {
@@ -1221,6 +1297,9 @@ final class TrainVehicle extends VehicleEntity {
             var rail = cursor();
             refreshBank(rail);
             if (kind == Kind.TUNNEL_BORE && rail != null) refreshBoreTires(rail);
+        }
+        if (customBehavior != null && customState != null && isAlive() && level() instanceof ServerLevel server) {
+            customBehavior.serverTick(server, customState);
         }
     }
 
@@ -1526,7 +1605,7 @@ final class TrainVehicle extends VehicleEntity {
         }
         var last = train.getLast();
         TrainVehicle opposite = last.vehicle != this && last.vehicle.trolley != null && last.movement < 0 ? last.vehicle : null;
-        double length = train.stream().mapToDouble(member -> member.vehicle.kind.length).sum();
+        double length = train.stream().mapToDouble(member -> member.vehicle.stockLength()).sum();
         var movement = trolley.movement(level, this, front, opposite == null ? null : opposite.cursor(), length);
         var cab = trolley.reversing() && opposite != null ? opposite : this;
         var driver = placeCrew(level, cab, opposite);
@@ -1548,7 +1627,7 @@ final class TrainVehicle extends VehicleEntity {
             if (speed == 0) return;
             var lead = cab == this ? front : opposite.cursor();
             if (lead == null || TrafficControl.get(level).wouldPassStop(level, this, lead,
-                cab == this ? speed : Math.abs(speed), cab.kind.length / 2)) {
+                cab == this ? speed : Math.abs(speed), cab.stockLength() / 2)) {
                 trolley.held("Waiting at Stop");
                 speed = 0;
                 return;
@@ -1613,7 +1692,7 @@ final class TrainVehicle extends VehicleEntity {
         Set<BlockPos> roots = new HashSet<>();
         roots.add(position.rail().root());
         for (int direction : new int[]{-1, 1}) {
-            for (double step = 0.25; step < kind.length / 2 + 0.5; step += 0.25) {
+            for (double step = 0.25; step < stockLength() / 2 + 0.5; step += 0.25) {
                 var sample = RailNetwork.advance(level(), position, step * direction);
                 if (sample != null) roots.add(sample.rail().root());
             }
@@ -1628,7 +1707,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     double consistLength(ServerLevel level) {
-        return loadedTrain(level).stream().mapToDouble(car -> car.kind.length + 0.18).sum();
+        return loadedTrain(level).stream().mapToDouble(car -> car.stockLength() + 0.18).sum();
     }
 
     TrainVehicle trafficEngine(ServerLevel level) {
@@ -1671,9 +1750,9 @@ final class TrainVehicle extends VehicleEntity {
         var physical = RailRouting.physical(server, signal.key());
         if (physical == null) return false;
         int direction = position.tangent().dot(physical.path().tangent(signal.distance()).scale(signal.direction())) > 0 ? 1 : -1;
-        int samples = (int) Math.ceil(kind.length / 0.5);
+        int samples = (int) Math.ceil(stockLength() / 0.5);
         for (int i = 0; i <= samples; i++) {
-            double offset = kind.length * i / (2 * samples);
+            double offset = stockLength() * i / (2 * samples);
             var nose = RailNetwork.advance(level(), position, offset * direction);
             if (nose == null) continue;
             double boundary = TrafficControl.facingDistance(server, signal, nose.rail(), nose.forward() * direction);
@@ -1933,7 +2012,7 @@ final class TrainVehicle extends VehicleEntity {
         }
         var leadPosition = lead.vehicle.cursor();
         var issue = leadPosition == null ? null
-            : BridgeWork.ahead(level, operator, bridgeCar, leadPosition, speed * lead.movement, lead.vehicle.kind.length);
+            : BridgeWork.ahead(level, operator, bridgeCar, leadPosition, speed * lead.movement, lead.vehicle.stockLength());
         var site = issue == null ? null : issue.site();
         lead.vehicle.constructionClearing = null;
         if (site != null && issue.key().equals("construction_clear_log")) {
@@ -2202,8 +2281,7 @@ final class TrainVehicle extends VehicleEntity {
             var current = member.vehicle.cursor();
             if (current == null) continue;
             double movement = travel * member.movement;
-            var stock = member.vehicle.kind;
-            for (double axle : new double[]{VehicleModels.frontAxle(stock), VehicleModels.rearAxle(stock)}) {
+            for (double axle : new double[]{member.vehicle.axle(true), member.vehicle.axle(false)}) {
                 var wheel = RailNetwork.advance(level, current, axle);
                 if (wheel != null && RailNetwork.crossesNewCell(level, wheel, movement, condition)) return true;
             }
@@ -2221,8 +2299,7 @@ final class TrainVehicle extends VehicleEntity {
         double movement = travel * first.movement;
         var center = leading == 0 ? current : first.vehicle.cursor();
         if (center == null) return false;
-        Kind stock = first.vehicle.kind;
-        double axle = movement > 0 ? VehicleModels.frontAxle(stock) : VehicleModels.rearAxle(stock);
+        double axle = first.vehicle.axle(movement > 0);
         var wheel = RailNetwork.advance(level, center, axle);
         return wheel != null && RailNetwork.crossesNewCell(level, wheel, movement, cell ->
             TrackBlock.unballasted(level.getBlockState(cell)) && random.nextFloat() < 0.05f
@@ -2252,7 +2329,7 @@ final class TrainVehicle extends VehicleEntity {
             if (stock == Kind.TUNNEL_BORE) {
                 if (!BoreDrive.onRearRails(level, target)) return null;
             } else {
-                double axle = travel * member.movement > 0 ? VehicleModels.frontAxle(stock) : VehicleModels.rearAxle(stock);
+                double axle = member.vehicle.axle(travel * member.movement > 0);
                 if (RailNetwork.advance(level, target, axle) == null) return null;
             }
         }
@@ -2457,7 +2534,7 @@ final class TrainVehicle extends VehicleEntity {
         var before = cursor();
         moveToRail(next);
         if (before == null || movement == 0) return;
-        TrafficControl.get(level).trainPassedSignals(level, leader, before, movement, kind.length / 2);
+        TrafficControl.get(level).trainPassedSignals(level, leader, before, movement, stockLength() / 2);
         RailRunningSounds.playImpacts(level, kind, before, next, movement);
         double speed = before.point().distanceTo(next.point());
         flangeLoad = RailRunningSounds.flangeLoad(level, kind, next, speed, entityData.get(BANK));
@@ -2497,21 +2574,21 @@ final class TrainVehicle extends VehicleEntity {
         if (kind == null) {
             return super.makeBoundingBox(position);
         }
-        return currentFrame(position).worldBounds(loadingGauge());
+        return currentFrame(position).worldBounds(customShape == null ? loadingGauge() : customShape.envelope());
     }
 
     private AABB loadingGauge() {
-        double width = kind.width / 2.0;
-        double length = kind.length / 2.0;
-        return new AABB(-width, 0, -length, width, kind.height, length);
+        double width = stockWidth() / 2.0;
+        double length = stockLength() / 2.0;
+        return new AABB(-width, 0, -length, width, stockHeight(), length);
     }
 
     boolean foulsPoints(List<Vec3> bladePoints, double clearance) {
         var frame = currentFrame(position());
         double width = SwitchLayout.GAUGE + 0.035;
         double front = kind == Kind.TUNNEL_BORE && entityData.get(BORE_TIRES) > 0
-            ? VehicleModels.boreInnerRearAxle() : VehicleModels.frontAxle(kind);
-        var gear = new AABB(-width, -0.14, VehicleModels.rearAxle(kind), width, 0.15, front);
+            ? VehicleModels.boreInnerRearAxle() : axle(true);
+        var gear = new AABB(-width, -0.14, axle(false), width, 0.15, front);
         double limit = clearance * clearance;
         return bladePoints.stream().anyMatch(point -> gear.distanceToSqr(frame.local(point)) <= limit);
     }
@@ -2524,16 +2601,18 @@ final class TrainVehicle extends VehicleEntity {
         Vec3 point = target.point();
         Vec3 forward = target.tangent().multiply(1, 0, 1).normalize();
         Vec3 left = new Vec3(forward.z, 0, -forward.x);
-        double sampleRadius = Math.min(0.24, kind.width / 6.0);
-        double sideOffset = kind.width / 2.0 - sampleRadius;
-        AABB search = AABB.ofSize(point.add(0, 0.5, 0), 8, 2.5, 8);
+        double sampleRadius = Math.min(0.24, stockWidth() / 6.0);
+        double sideOffset = stockWidth() / 2.0 - sampleRadius;
+        double searchWidth = Math.max(8, Math.hypot(stockWidth(), stockLength()) + 2);
+        double searchHeight = Math.max(2.5, stockHeight() + 1);
+        AABB search = AABB.ofSize(point.add(0, searchHeight / 2 - 0.75, 0), searchWidth, searchHeight, searchWidth);
         var buffers = level.getEntitiesOfClass(BufferStop.Mounted.class, search);
         for (int longitudinal = -2; longitudinal <= 2; longitudinal++) {
-            double along = longitudinal * (kind.length / 2.0 - sampleRadius) / 2.0;
+            double along = longitudinal * (stockLength() / 2.0 - sampleRadius) / 2.0;
             for (int across = -1; across <= 1; across++) {
                 Vec3 center = point.add(target.tangent().scale(along)).add(left.scale(across * sideOffset));
                 AABB part = new AABB(center.x - sampleRadius, center.y + 0.20, center.z - sampleRadius,
-                    center.x + sampleRadius, center.y + kind.height, center.z + sampleRadius);
+                    center.x + sampleRadius, center.y + stockHeight(), center.z + sampleRadius);
                 if (!level.isLoaded(BlockPos.containing(center)) || level.getBlockCollisions(this, part).iterator().hasNext()
                     || buffers.stream().anyMatch(buffer -> buffer.getBoundingBox().intersects(part))) {
                     return false;
@@ -2550,14 +2629,14 @@ final class TrainVehicle extends VehicleEntity {
         Vec3 separation = other.position().subtract(point).multiply(1, 0, 1);
         double distance = separation.length();
         Vec3 axis = separation.normalize();
-        return point.y < other.getY() + other.kind.height && other.getY() < point.y + kind.height
-            && (distance < 0.01 || distance < extent(forward, axis, kind)
-                + extent(other.facing(), axis, other.kind) + clearance);
+        return point.y < other.getY() + other.stockHeight() && other.getY() < point.y + stockHeight()
+            && (distance < 0.01 || distance < extent(forward, axis)
+                + other.extent(other.facing(), axis) + clearance);
     }
 
-    private static double extent(Vec3 forward, Vec3 axis, Kind kind) {
-        return Math.abs(forward.dot(axis)) * kind.length / 2
-            + Math.abs(new Vec3(forward.z, 0, -forward.x).dot(axis)) * kind.width / 2;
+    private double extent(Vec3 forward, Vec3 axis) {
+        return Math.abs(forward.dot(axis)) * stockLength() / 2
+            + Math.abs(new Vec3(forward.z, 0, -forward.x).dot(axis)) * stockWidth() / 2;
     }
 
     private List<Member> consist(ServerLevel level) {
@@ -2625,7 +2704,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private static RailNetwork.Position touchCouplers(ServerLevel level, RailNetwork.Position fixed, TrainVehicle fixedCar,
                                                       int fixedEnd, TrainVehicle movingCar, boolean reversed) {
-        double separation = (fixedCar.kind.length + movingCar.kind.length) / 2.0;
+        double separation = (fixedCar.stockLength() + movingCar.stockLength()) / 2.0;
         var position = RailNetwork.advance(level, fixed, fixedEnd == 0 ? separation : -separation);
         return position != null && reversed
             ? new RailNetwork.Position(position.rail(), position.distance(), -position.forward()) : position;
@@ -2794,7 +2873,7 @@ final class TrainVehicle extends VehicleEntity {
             for (int remote = 0; remote < 2; remote++) {
                 double distance = tip.distanceToSqr(other.couplerTip(remote));
                 if (other.links[remote] == null && distance < nearest
-                    && canCouple(level, start, end, position, remote, (kind.length + other.kind.length) / 2.0)) {
+                    && canCouple(level, start, end, position, remote, (stockLength() + other.stockLength()) / 2.0)) {
                     contact = new CouplerContact(other, remote);
                     nearest = distance;
                 }
@@ -2806,7 +2885,7 @@ final class TrainVehicle extends VehicleEntity {
     private CouplingEnds facingCouplers(ServerLevel level, TrainVehicle other, RailNetwork.Position first,
                                         RailNetwork.Position second, int end, boolean exact,
                                         int otherEnd, boolean otherExact) {
-        double gap = (kind.length + other.kind.length) / 2.0;
+        double gap = (stockLength() + other.stockLength()) / 2.0;
         for (int own : exact ? new int[]{end} : new int[]{end, 1 - end}) {
             if (links[own] != null) continue;
             for (int remote : otherExact ? new int[]{otherEnd} : new int[]{otherEnd, 1 - otherEnd}) {
@@ -2842,7 +2921,7 @@ final class TrainVehicle extends VehicleEntity {
     Vec3 couplerOffset(int end, float yaw, float pitch, double bank) {
         double height = (VehicleModels.COUPLER_BOTTOM + VehicleModels.COUPLER_HEIGHT / 2) / 16;
         return new VehicleHitboxes.Frame(Vec3.ZERO, yaw, pitch, bank)
-            .world(new Vec3(0, height, (end == 0 ? 1 : -1) * kind.length / 2));
+            .world(new Vec3(0, height, (end == 0 ? 1 : -1) * stockLength() / 2));
     }
 
     private static boolean canCouple(ServerLevel level, RailNetwork.Position first, int end,
@@ -2929,6 +3008,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void readAdditionalSaveData(ValueInput input) {
+        if (customState != null) customState = input.read(RAILCAR_STATE, CompoundTag.CODEC).orElseGet(CompoundTag::new);
         rotaryStation = input.read("RotaryStation", BlockPos.CODEC).orElse(null);
         if (tank != null) input.child("Tank").ifPresent(tank::deserialize);
         destination = input.read("DispatchDestination", UUIDUtil.CODEC).orElse(null);
@@ -2979,6 +3059,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
+        if (customState != null && !customState.isEmpty()) output.store(RAILCAR_STATE, CompoundTag.CODEC, customState);
         if (tank != null) tank.serialize(output.child("Tank"));
         if (rotaryStation != null) output.store("RotaryStation", BlockPos.CODEC, rotaryStation);
         if (kind.steppedThrottle()) output.putInt("SpeedStep", speedStep);
