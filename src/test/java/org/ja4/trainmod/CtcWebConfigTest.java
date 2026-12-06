@@ -18,7 +18,9 @@ final class CtcWebConfigTest {
         var file = directory.resolve(CtcWebConfig.FILE_NAME);
         var initial = CtcWebConfig.read(file, 23_656);
         assertEquals(23_656, initial.port());
-        assertTrue(initial.allowsLan(InetAddress.ofLiteral("192.168.2.40")));
+        assertEquals(CtcWebConfig.LOOPBACK, initial.address());
+        assertFalse(initial.allowsLan(InetAddress.ofLiteral("192.168.2.40")));
+        assertTrue(Files.readString(file).contains("ip = \"localhost\""));
 
         String omitted = Files.readString(file).replace("port = 23656", "# port = 23656");
         Files.writeString(file, omitted);
@@ -41,6 +43,13 @@ final class CtcWebConfigTest {
         var local = CtcWebConfig.read(file, CtcWebConfig.DEFAULT_PORT);
         assertEquals(CtcWebConfig.LOOPBACK, local.loopback());
         assertFalse(local.allowsLan(InetAddress.ofLiteral("192.168.2.40")));
+
+        Files.writeString(file, "port = 9343\n");
+        assertEquals(local, CtcWebConfig.read(file, CtcWebConfig.DEFAULT_PORT));
+
+        Files.writeString(file, "ip = \"lan\"\nport = 9343\n");
+        assertTrue(CtcWebConfig.read(file, CtcWebConfig.DEFAULT_PORT)
+            .allowsLan(InetAddress.ofLiteral("192.168.2.40")));
 
         Files.writeString(file, "ip = \"0.0.0.0\"\nport = 9343\n");
         assertThrows(IllegalArgumentException.class, () -> CtcWebConfig.read(file, CtcWebConfig.DEFAULT_PORT));
