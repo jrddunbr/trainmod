@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
@@ -154,6 +155,10 @@ final class TrafficGameTest {
                 .orElse("").equals("Last"), "An older unnamed timetable gets a name and shows the upcoming stop during a dwell");
             test.assertTrue(trolley.getPassengers().stream().anyMatch(entity -> entity.getType() == Trainmod.CONDUCTOR.get() && entity.entityTags().contains("trainmod_trolley_driver")
                 && entity.getBoundingBox().maxY < trolley.getY() + 37.0 / 16), "The conductor fits below the coach roof");
+            var conductor = (RailwayCrew) trolley.getPassengers().getFirst();
+            double hips = conductor.getY() + 0.75 * conductor.getScale();
+            test.assertTrue(Math.abs(hips - trolley.getY() - VehicleModels.COACH_SEAT_TOP / 16) < 0.015,
+                "The seated conductor rests on the coach cushion");
             trolley.interact(passenger, InteractionHand.MAIN_HAND, new Vec3(0.4, 0.73, -0.72));
             test.assertTrue(passenger.getVehicle() == null, "A passenger cannot board without a ticket");
             passenger.getInventory().add(Timetable.ticket(level, StationDestinations.get(level).byId(last)));
@@ -278,9 +283,15 @@ final class TrafficGameTest {
             var crew = back.getPassengers().getFirst();
             back.interact(operator, InteractionHand.MAIN_HAND, back.currentFrame(back.position())
                 .world(new Vec3(0, 1.6, back.kind.length * VehicleModels.PASSENGER_SEAT_OFFSET)).subtract(back.position()));
+            test.assertTrue(operator.interactOn(crew, InteractionHand.MAIN_HAND, Vec3.ZERO).consumesAction()
+                && operator.interactOn(crew, InteractionHand.OFF_HAND, Vec3.ZERO).consumesAction(),
+                "Direct conductor interactions consume both hands");
             operator.connection.getConnection().flushChannel();
-            test.assertTrue(RailwayGameTests.overlayMessages(operator).stream().anyMatch(message -> message.getString().startsWith(
-                crew.getName().getString() + ": Stopped at Long platform")), "Right-clicking the driver gives their name and station activity");
+            var channel = (io.netty.channel.embedded.EmbeddedChannel) operator.connection.getConnection().channel();
+            channel.runPendingTasks();
+            test.assertTrue(channel.outboundMessages().stream().filter(packet -> packet instanceof ClientboundSystemChatPacket chat
+                && !chat.overlay() && chat.content().getString().startsWith(crew.getName().getString() + ": Stopped at Long platform")).count() == 2,
+                "The coach and direct interactions each give one conductor response, even if the client tries both hands");
         });
         test.runAtTickTime(520, () -> {
             test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
@@ -731,6 +742,43 @@ final class TrafficGameTest {
             && !level.getBlockState(root).getValue(BlockStateProperties.POWERED),
             "The automatic driver can continue beyond the points without asking for a throw");
         service.stop(level, coach, "GameTest complete");
+        coach.discard();
+        test.succeed();
+    }
+
+    static void trolleyAlignmentRecovery(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(12, 10, 14));
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.TURNOUT_45, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -12, -1);
+        CatenaryPowerGameTest.straightLine(level, root, 5, 15);
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.place(root.west(4));
+        var stand = root.west();
+        var signal = root.north(8).west();
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        test.assertTrue(ctc.pair(level, stand, tower, root, 0, 0, 0)
+            && ctc.pair(level, signal, tower, signal.east(), 0, 1, .5), "Pair the turnout and its approach signal");
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.north(11));
+        var straight = RailRouting.find(level, coach.cursor(), new RailRouting.Key(root.south(14), 0), .5).path();
+        test.assertTrue(straight != null && ctc.authorize(level, coach, ctc.device(signal), straight),
+            "The coach reserves the straight alignment");
+        var start = RailwayGameTests.at(level, root.north(4));
+        coach.moveToRail(start);
+        var branch = RailRouting.physical(level, new RailRouting.Key(root, 1));
+        var goals = List.of(new RailRouting.Goal(RailRouting.Key.of(branch), branch.path().length - .2, 1));
+        test.assertTrue(ctc.planService(level, coach, start, null, 1, false, goals, 0, List.of()).search().path() == null,
+            "The coach's existing reservation prevents it selecting the branch");
+        var parked = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root);
+        test.assertTrue(ctc.recoverServiceAlignment(level, coach, start, null, 1, false, goals, 0) == null
+            && ctc.signalInterlocked(signal), "Recovery keeps the reservation while another coach occupies the blades");
+        parked.discard();
+        var recovered = ctc.recoverServiceAlignment(level, coach, start, null, 1, false, goals, 0);
+        test.assertTrue(recovered != null && !ctc.signalInterlocked(signal) && ctc.aspect(signal) == TrafficControl.Aspect.STOP,
+            "A stopped coach can release its obsolete alignment once the points are clear and plan the new route");
         coach.discard();
         test.succeed();
     }
@@ -1590,14 +1638,27 @@ final class TrafficGameTest {
         test.assertTrue(((DispatchLabel) level.getBlockEntity(firstStand)).displayName().equals("Yard Lead")
             && ((DispatchLabel) level.getBlockEntity(home)).displayName().equals("Yard Lead"),
             "The physical labels update when dispatch saves a name");
+        var homeLabel = (DispatchLabel) level.getBlockEntity(home);
+        String designation = "DP 3.4 East T1";
+        String measuredName = "Forest Main " + designation;
+        test.assertTrue(ctc.renameEquipment(level, home, measuredName, designation)
+            && ctc.equipmentName(home).equals(measuredName) && homeLabel.displayName().equals(measuredName)
+            && homeLabel.designation().equals(designation),
+            "A tape save replaces the signal name in dispatch and on the physical signal");
+        test.assertTrue(ctc.renameEquipment(level, home, "East Home")
+            && ctc.equipmentName(home).equals("East Home") && homeLabel.displayName().equals("East Home")
+            && homeLabel.designation().isEmpty(),
+            "A subsequent rename replaces the tape name and clears the old survey line");
         ctc.unpair(level, secondStand);
         test.assertTrue(ctc.renameEquipment(level, secondStand, "Yard Lead")
             && !ctc.pair(level, secondStand, tower, second, 0, 0, 0) && ctc.device(secondStand) == null
             && ctc.pair(level, secondStand, other, second, 0, 0, 0),
             "A locally named switch can join another tower if the name is taken on this tower");
         ctc.unpair(level, home);
-        test.assertTrue(ctc.renameEquipment(level, distant, "Evening Signal") && ctc.renameEquipment(level, distant, "")
-            && ((DispatchLabel) level.getBlockEntity(distant)).displayName().equals("S2"),
+        var distantLabel = (DispatchLabel) level.getBlockEntity(distant);
+        test.assertTrue(ctc.renameEquipment(level, distant, "Evening Signal", "DP 5.8 East")
+            && ctc.renameEquipment(level, distant, "") && distantLabel.displayName().equals("S2")
+            && distantLabel.designation().isEmpty(),
             "Clearing a name restores the original number after an earlier signal is unpaired");
         level.removeBlock(firstStand, false);
         test.assertTrue(ctc.equipmentName(firstStand).isEmpty(), "Breaking equipment removes its name and pairing");

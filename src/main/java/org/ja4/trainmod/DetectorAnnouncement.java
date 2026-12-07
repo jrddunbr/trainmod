@@ -48,7 +48,7 @@ record DetectorAnnouncement(BlockPos pos, String mark, int milepost, TrackName t
             ByteBufCodecs.VAR_INT, AxleRange::first, ByteBufCodecs.VAR_INT, AxleRange::last, AxleRange::new);
     }
 
-    static final double RANGE = 64;
+    static final double RANGE = 128;
     static final Type<DetectorAnnouncement> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "detector_announcement"));
     private static final StreamCodec<ByteBuf, DetectorAnnouncement> CODEC = StreamCodec.composite(
         BlockPos.STREAM_CODEC, DetectorAnnouncement::pos,

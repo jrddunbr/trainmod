@@ -47,18 +47,22 @@ final class DefectDetector extends BaseEntityBlock {
     static final IntegerProperty HEIGHT = IntegerProperty.create("height", 0, 6);
     static final BooleanProperty DRAGGING = BooleanProperty.create("dragging");
     static final BooleanProperty BEARINGS = BooleanProperty.create("bearings");
+    static final BooleanProperty OFFSET_CABINET = BooleanProperty.create("offset_cabinet");
     private static final BooleanProperty HALF_HEIGHT = BooleanProperty.create("half_height");
+    static final int CABINET_OFFSET = 2;
     static final int MIN_HEIGHT_STEPS = 4, MAX_HEIGHT_STEPS = 8;
     private static final VoxelShape CABINET = box(2, 0, 2, 14, 10, 14);
 
     DefectDetector(Properties properties) {
         super(properties);
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.NORTH).setValue(HEIGHT, 0)
-            .setValue(HALF_HEIGHT, false).setValue(DRAGGING, true).setValue(BEARINGS, true));
+            .setValue(HALF_HEIGHT, false).setValue(DRAGGING, true).setValue(BEARINGS, true).setValue(OFFSET_CABINET, false));
     }
 
     @Override
-    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) { builder.add(FACING, HEIGHT, HALF_HEIGHT, DRAGGING, BEARINGS); }
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(FACING, HEIGHT, HALF_HEIGHT, DRAGGING, BEARINGS, OFFSET_CABINET);
+    }
     @Override
     protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
     @Override
@@ -82,11 +86,17 @@ final class DefectDetector extends BaseEntityBlock {
 
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
-        TrafficControl.get(level).removeDetector(pos);
+        var control = TrafficControl.get(level);
+        control.removeDetector(pos);
+        control.removeEquipment(level, pos);
         DetectorAnnouncement.stop(level, pos);
     }
 
     record Placement(BlockPos site, BlockState state, Vec3 railCenter, Vec3 tangent) {}
+
+    static BlockPos trackPos(BlockState state, BlockPos cabinet) {
+        return cabinet.relative(state.getValue(FACING), state.getValue(OFFSET_CABINET) ? CABINET_OFFSET : 1);
+    }
 
     static RailNetwork.@Nullable Rail mountedRail(Level level, BlockPos track) {
         if (!level.isLoaded(track) || !(level.getBlockState(track).getBlock() instanceof TrackBlock)) return null;
@@ -113,9 +123,9 @@ final class DefectDetector extends BaseEntityBlock {
             Vec3 tangent = rail.path().tangent(distance);
             Direction side = Direction.getApproximateNearest(tangent.x, 0, tangent.z).getClockWise();
             if (player.position().subtract(center).dot(new Vec3(side.getStepX(), 0, side.getStepZ())) < 0) side = side.getOpposite();
-            var site = track.relative(side);
+            var site = track.relative(side, CABINET_OFFSET);
             var support = site.below();
-            var state = detector.defaultBlockState().setValue(FACING, side.getOpposite());
+            var state = detector.defaultBlockState().setValue(FACING, side.getOpposite()).setValue(OFFSET_CABINET, true);
             if (!level.isLoaded(site) || !level.getFluidState(site).isEmpty() || RailNetwork.isRail(level.getBlockState(site))
                 || !level.getBlockState(support).isFaceSturdy(level, support, Direction.UP)
                 || !PowerStructure.fits(level, player, Map.of(site, state))) return null;
@@ -161,7 +171,7 @@ final class DefectDetector extends BaseEntityBlock {
         return List.copyOf(ranges);
     }
 
-    static final class Sensors extends BlockEntity implements MenuProvider {
+    static final class Sensors extends DispatchLabel implements MenuProvider {
         static final int MAX_MILEPOST = 999_999_999;
         int milepost;
         String reportingMark = "";
@@ -218,6 +228,11 @@ final class DefectDetector extends BaseEntityBlock {
             setChanged();
         }
 
+        void changeTrack(DetectorAnnouncement.TrackName updated) {
+            trackName = updated;
+            setChanged();
+        }
+
         boolean accessible(Player player) {
             return level instanceof ServerLevel server && !isRemoved()
                 && player.level() == server && player.distanceToSqr(Vec3.atCenterOf(worldPosition)) <= 36
@@ -226,7 +241,13 @@ final class DefectDetector extends BaseEntityBlock {
         }
 
         @Override
-        public Component getDisplayName() { return getBlockState().getBlock().getName(); }
+        public Component getDisplayName() {
+            if (level instanceof ServerLevel server) {
+                String name = TrafficControl.get(server).customEquipmentName(worldPosition);
+                if (!name.isEmpty()) return Component.literal(name);
+            }
+            return getBlockState().getBlock().getName();
+        }
 
         @Override
         public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
@@ -266,7 +287,7 @@ final class DefectDetector extends BaseEntityBlock {
             }
             var state = getBlockState();
             if (state.getValue(HEIGHT) > MAX_HEIGHT_STEPS / 2) setHeightSteps(MAX_HEIGHT_STEPS);
-            var track = worldPosition.relative(state.getValue(FACING));
+            var track = trackPos(state, worldPosition);
             var nearby = level.getEntitiesOfClass(TrainVehicle.class, new AABB(track).inflate(4, 1, 4));
             if (nearby.isEmpty() && passages.isEmpty()) {
                 previous = Map.of();

@@ -35,6 +35,8 @@ final class RailwayConsoleScreen extends Screen {
     private final List<InterlockingBlock> interlockingBlocks = new ArrayList<>();
     private final java.util.Set<TrafficDiagram.Edge> buffers = new java.util.HashSet<>();
     private EditBox field;
+    private EditBox surveyMilepost;
+    private EditBox surveyLine;
     private Point[] positions = new Point[0];
     private Point[] devicePoints = new Point[0];
     private boolean[] connected = new boolean[0];
@@ -61,7 +63,7 @@ final class RailwayConsoleScreen extends Screen {
             var focusedDevice = screen.boardControls.stream().filter(control -> control.button == screen.getFocused())
                 .map(control -> screen.page.nodes().get(control.node)).findFirst();
             screen.page = updated;
-            if (updated.editor() != null) screen.field = null;
+            if (updated.editor() != null || updated.trackSaveOptions()) screen.field = null;
             screen.rebuildWidgets();
             if (focused && screen.field != null) screen.setInitialFocus(screen.field);
             else focusedDevice.ifPresent(device -> screen.boardControls.stream().filter(control -> {
@@ -96,8 +98,8 @@ final class RailwayConsoleScreen extends Screen {
 
     @Override
     protected void init() {
-        span = Math.min(page.refresh() ? 620 : page.editor() != null ? 480 : 350, width - 16);
-        panelHeight = Math.min(page.refresh() ? 360 : 270, height - 16);
+        span = Math.min(page.board() ? 620 : page.editor() != null ? 480 : page.trackSaveOptions() ? 430 : 350, width - 16);
+        panelHeight = Math.min(page.board() ? 360 : 270, height - 16);
         left = (width - span) / 2;
         top = (height - panelHeight) / 2;
         tracks.clear();
@@ -105,11 +107,17 @@ final class RailwayConsoleScreen extends Screen {
         interlockingBlocks.clear();
         buffers.clear();
         String existing = field == null ? null : field.getValue();
+        String existingMilepost = surveyMilepost == null ? null : surveyMilepost.getValue();
+        String existingLine = surveyLine == null ? null : surveyLine.getValue();
         field = null;
-        if (page.refresh()) {
+        surveyMilepost = null;
+        surveyLine = null;
+        if (page.board()) {
             board(existing);
         } else if (page.editor() != null) {
             timetable(page.editor(), existing);
+        } else if (page.survey() != null && page.survey().editable()) {
+            surveyEditor(existingMilepost, existingLine);
         } else {
             list(existing);
         }
@@ -156,28 +164,57 @@ final class RailwayConsoleScreen extends Screen {
 
     private void list(String existing) {
         int first = 0;
+        int listTop = top + (page.survey() == null ? 42 : 86);
         if (page.field() != null) {
             int formWidth = span - 104;
-            field = new EditBox(font, left + 8, top + 42, formWidth, 20, Component.literal(page.title()));
+            field = new EditBox(font, left + 8, listTop, formWidth, 20, Component.literal(page.title()));
             field.setMaxLength(48);
             field.setValue(existing == null ? page.field() : existing);
             addRenderableWidget(field);
             var submit = page.choices().getFirst();
-            button(submit.label(), left + span - 90, top + 42, 82, 20, () -> send(submit.action()));
+            button(submit.label(), left + span - 90, listTop, 82, 20, () -> send(submit.action()));
             first = 1;
         }
-        int rows = Math.max(1, (panelHeight - 74) / 22 - first);
+        if (page.trackSaveOptions()) {
+            var choices = page.choices().subList(first, page.choices().size());
+            int gap = 4;
+            int rowWidth = span - 16 + gap;
+            for (int i = 0; i < choices.size(); i++) {
+                var choice = choices.get(i);
+                int x = rowWidth * i / choices.size();
+                int buttonWidth = rowWidth * (i + 1) / choices.size() - x - gap;
+                button(choice.label(), left + 8 + x, listTop + 24, buttonWidth, 20, () -> send(choice.action()));
+            }
+            return;
+        }
+        int rows = Math.max(1, (top + panelHeight - 32 - listTop) / 22 - first);
         int lastPage = Math.max(0, (page.choices().size() - 1 - first) / rows);
         listPage = Math.min(listPage, lastPage);
         int start = first + listPage * rows;
         for (int j = 0; j < rows && j + start < page.choices().size(); j++) {
             var choice = page.choices().get(j + start);
-            button(choice.label(), left + 8, top + 42 + (first + j) * 22, span - 16, 20, () -> send(choice.action()));
+            button(choice.label(), left + 8, listTop + (first + j) * 22, span - 16, 20, () -> send(choice.action()));
         }
         if (lastPage > 0) {
             button("Previous", left + 8, top + panelHeight - 25, 65, 18, () -> scroll(-1)).active = listPage > 0;
             button("Next", left + 77, top + panelHeight - 25, 52, 18, () -> scroll(1)).active = listPage < lastPage;
         }
+    }
+
+    private void surveyEditor(String existingMilepost, String existingLine) {
+        var survey = page.survey();
+        surveyMilepost = surveyField("Milepost", 42, 10, existingMilepost == null ? survey.milepost() : existingMilepost,
+            page.choices().get(0));
+        surveyLine = surveyField("Line name", 64, 24, existingLine == null ? survey.line() : existingLine, page.choices().get(1));
+    }
+
+    private EditBox surveyField(String label, int y, int limit, String value, RailwayConsole.Choice save) {
+        var input = new EditBox(font, left + 72, top + y, span - 162, 18, Component.literal(label));
+        input.setMaxLength(limit);
+        input.setValue(value);
+        addRenderableWidget(input);
+        button(save.label(), left + span - 86, top + y, 78, 18, () -> send(save.action(), input.getValue()));
+        return input;
     }
 
     private void scroll(int delta) {
@@ -195,9 +232,10 @@ final class RailwayConsoleScreen extends Screen {
         button(rename.label(), left + formWidth + 13, top + 40, 65, 18, () -> send(rename.action()));
         var mode = page.choices().get(1);
         button(mode.label(), left + span - 124, top + 40, 116, 18, () -> send(mode.action()));
-        if (page.choices().size() > 2) {
-            var restore = page.choices().get(2);
-            button(restore.label(), left + span - 160, top + panelHeight - 25, 94, 18, () -> send(restore.action()));
+        for (int i = 2; i < page.choices().size(); i++) {
+            var choice = page.choices().get(i);
+            int x = left + span - 66 - (i - 1) * 100;
+            button(choice.label(), x, top + panelHeight - 25, 94, 18, () -> send(choice.action()));
         }
         int graphHeight = Math.max(8, panelHeight - 154), graphWidth = Math.max(20, span - 128);
         var layout = TrafficPanelLayout.arrange(page.nodes(), page.edges(), left + 64, top + 83, graphWidth, graphHeight);
@@ -259,7 +297,7 @@ final class RailwayConsoleScreen extends Screen {
     }
 
     private boolean inGraph(double x, double y) {
-        return page.refresh() && x >= graphLeft() && x < graphRight() && y >= graphTop() && y < graphBottom();
+        return page.board() && x >= graphLeft() && x < graphRight() && y >= graphTop() && y < graphBottom();
     }
 
     @Override
@@ -548,17 +586,31 @@ final class RailwayConsoleScreen extends Screen {
     RailwayConsole.Page page() { return page; }
 
     void send(int action) {
-        ClientPacketDistributor.sendToServer(new RailwayConsole.Click(token, action, field == null ? "" : field.getValue()));
+        send(action, field == null ? "" : field.getValue());
+    }
+
+    private void send(int action, String text) {
+        ClientPacketDistributor.sendToServer(new RailwayConsole.Click(token, action, text));
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(left, top, left + span, top + panelHeight, page.refresh() ? 0xff484641 : 0xff17232a);
-        graphics.fill(left + 2, top + 2, left + span - 2, top + 3, page.refresh() ? 0xffa59571 : 0xff44b899);
+        graphics.fill(left, top, left + span, top + panelHeight, page.board() ? 0xff484641 : 0xff17232a);
+        graphics.fill(left + 2, top + 2, left + span - 2, top + 3, page.board() ? 0xffa59571 : 0xff44b899);
         graphics.centeredText(font, page.title(), width / 2, top + 10, 0xfff2e5c8);
         String note = font.plainSubstrByWidth(page.note(), span - 16);
         graphics.centeredText(font, note, width / 2, top + 24, 0xffd0c4ab);
-        if (page.refresh()) {
+        if (page.survey() != null) {
+            var survey = page.survey();
+            graphics.text(font, "Milepost", left + 8, top + 47, 0xfff2e5c8);
+            graphics.text(font, "Line name", left + 8, top + 69, 0xfff2e5c8);
+            if (!survey.editable()) {
+                graphics.text(font, survey.milepost(), left + 72, top + 47, 0xfff2e5c8);
+                var line = survey.line().isBlank() ? "—" : survey.line();
+                graphics.text(font, font.plainSubstrByWidth(line, span - 80), left + 72, top + 69, 0xfff2e5c8);
+            }
+        }
+        if (page.board()) {
             for (int x : new int[]{left + 7, left + span - 9}) for (int y : new int[]{top + 7, top + panelHeight - 9})
                 graphics.fill(x, y, x + 3, y + 3, 0xffb7a788);
             graphics.fill(graphLeft(), graphTop(), graphRight(), graphBottom(), 0xff252521);

@@ -100,7 +100,7 @@ final class CtcWebPanel {
         return new Panel(new Tower(level, snapshot.tower()), snapshot.revision(), surveying, snapshot.missingChunks().size(),
             List.copyOf(devices), levers(devices), List.copyOf(sections), control.interlocks(level, snapshot.tower()),
             control.hasCancelled(snapshot.tower()), control.detectorStatuses().stream().map(detector ->
-                new Detector(detector.name(), new Coordinates(detector.pos()), detector.axles(), detector.alarm(),
+                new Detector(control.detectorName(detector), new Coordinates(detector.pos()), detector.axles(), detector.alarm(),
                     detector.signals().stream().map(control::equipmentName).filter(name -> !name.isEmpty()).toList())).toList());
     }
 

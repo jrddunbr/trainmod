@@ -43,8 +43,10 @@ final class RailwayConsole {
             return new Node(label, color, next, anchor, signal, interlocking, x, z, local, name, interlockingId, travelX, travelZ);
         }
     }
+    record Survey(String milepost, String line, boolean editable) {}
     record Page(String title, String note, String field, List<Choice> choices, List<Node> nodes,
-                List<TrafficDiagram.Edge> edges, boolean refresh, Editor editor) {}
+                List<TrafficDiagram.Edge> edges, boolean refresh, boolean board, Editor editor, Survey survey,
+                boolean trackSaveOptions) {}
     record View(String token, String data) implements CustomPacketPayload {
         static final Type<View> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "railway_view"));
         @Override public Type<View> type() { return TYPE; }
@@ -56,7 +58,8 @@ final class RailwayConsole {
 
     private static final Gson JSON = new Gson();
     private static final java.util.Map<UUID, Session> SESSIONS = new java.util.HashMap<>();
-    private record BoardActions(TrafficControl.Tower tower, boolean restore, List<TrafficControl.Device> controls) {}
+    private record BoardActions(TrafficControl.Tower tower, boolean restore, boolean detectors,
+                                List<TrafficControl.Device> controls) {}
 
     private static final class Session {
         final String token = UUID.randomUUID().toString();
@@ -79,6 +82,8 @@ final class RailwayConsole {
         String field;
         boolean refresh;
         Editor editor;
+        Survey survey;
+        boolean trackSaveOptions;
         BoardActions boardActions;
         final List<Choice> choices = new ArrayList<>();
         final List<Node> nodes = new ArrayList<>();
@@ -144,13 +149,151 @@ final class RailwayConsole {
         session.nextRefresh = player.level().getGameTime() + 20;
         var choices = builder.choices.stream().map(choice -> new Choice(choice.label, session.sequence + choice.action)).toList();
         var nodes = builder.nodes.stream().map(node -> node.withAction(node.action >= 0 ? session.sequence + node.action : -1)).toList();
-        var page = new Page(builder.title, builder.note, builder.field, choices, nodes, builder.edges, builder.refresh,
-            builder.editor == null ? null : builder.editor.offset(session.sequence));
+        var page = new Page(builder.title, builder.note, builder.field, choices, nodes, builder.edges, builder.refresh, builder.boardActions != null,
+            builder.editor == null ? null : builder.editor.offset(session.sequence), builder.survey, builder.trackSaveOptions);
         PacketDistributor.sendToPlayer(player, new View(session.token, JSON.toJson(page)));
     }
 
     private static boolean near(ServerPlayer player, BlockPos pos) {
         return player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(pos)) <= 64 && player.level().mayInteract(player, pos);
+    }
+
+    private static boolean canSurvey(ServerPlayer player, BlockPos pos) {
+        var level = player.level();
+        return !player.isSpectator() && near(player, pos) && level.isLoaded(pos)
+            && !player.blockActionRestricted(level, pos, player.gameMode());
+    }
+
+    static void decapost(ServerPlayer player, Decapost.Marker marker) {
+        var level = player.level();
+        var pos = marker.getBlockPos();
+        int maxLineLength = 24;
+        String[] note = {"Milepost in decameters. Line name is optional."};
+        open(player, () -> player.level() == level && canSurvey(player, pos) && level.getBlockEntity(pos) == marker, () -> {
+            var page = new Builder(marker.name());
+            page.survey = new Survey(Decapost.format(marker.meters()), marker.line(), true);
+            page.note = note[0];
+            page.choice("Set milepost", text -> {
+                double meters = Decapost.parse(text);
+                if (meters < 0) {
+                    note[0] = "Enter a reading such as 0 or 3.4.";
+                    return;
+                }
+                marker.configure(meters, marker.line());
+                note[0] = "Saved " + marker.name() + ".";
+            });
+            page.choice("Set line", text -> {
+                String line = text.strip();
+                if (line.length() > maxLineLength) {
+                    note[0] = "Use up to " + maxLineLength + " characters.";
+                    return;
+                }
+                marker.configure(marker.meters(), line);
+                note[0] = "Line name saved.";
+            });
+            return page;
+        });
+    }
+
+    static void tapeMeasure(ServerPlayer player, InteractionHand hand) {
+        var stack = player.getItemInHand(hand);
+        open(player, () -> player.getItemInHand(hand) == stack && stack.is(Trainmod.TAPE_MEASURE.get()), () -> {
+            var page = new Builder("Tape Measure");
+            var anchor = stack.get(Trainmod.TAPE_ANCHOR.get());
+            if (anchor == null) page.note = "Use the tape measure on a decapost to pair it.";
+            else {
+                page.note = anchor.in(player.level()) ? anchor.name() : "Paired in " + anchor.dimension();
+                page.survey = new Survey(Decapost.format(anchor.meters()), anchor.line(), false);
+            }
+            return page;
+        });
+    }
+
+    static void pairTape(ServerPlayer player, InteractionHand hand, Decapost.Marker marker) {
+        var level = player.level();
+        var pos = marker.getBlockPos();
+        var stack = player.getItemInHand(hand);
+        open(player, () -> player.level() == level && canSurvey(player, pos) && level.getBlockEntity(pos) == marker
+            && player.getItemInHand(hand) == stack && stack.is(Trainmod.TAPE_MEASURE.get()), () -> {
+                var page = new Builder(marker.name());
+                var previous = stack.get(Trainmod.TAPE_ANCHOR.get());
+                var current = TapeMeasure.Anchor.from(level, marker);
+                page.note = current.equals(previous) ? "Tape measure paired." : "";
+                page.survey = new Survey(Decapost.format(marker.meters()), marker.line(), false);
+                page.choice("Pair to this post", ignored -> stack.set(Trainmod.TAPE_ANCHOR.get(), TapeMeasure.Anchor.from(level, marker)));
+                if (previous != null && previous.in(level) && !previous.pos().equals(pos)) {
+                    double reading = previous.measure(pos);
+                    if (reading <= Decapost.MAX_METERS) {
+                        page.choice("Carry DP " + Decapost.format(reading) + " here", ignored -> {
+                            marker.configure(reading, previous.line());
+                            stack.set(Trainmod.TAPE_ANCHOR.get(), TapeMeasure.Anchor.from(level, marker));
+                        });
+                    }
+                }
+                if (marker.meters() != 0) {
+                    page.choice("Start at zero here", ignored -> {
+                        marker.configure(0, marker.line());
+                        stack.set(Trainmod.TAPE_ANCHOR.get(), TapeMeasure.Anchor.from(level, marker));
+                    });
+                }
+                return page;
+            });
+    }
+
+    static void nameMeasuredEquipment(ServerPlayer player, InteractionHand hand, BlockPos clicked, TapeMeasure.Target target,
+                                      TapeMeasure.Anchor anchor) {
+        var level = player.level();
+        var pos = target.pos();
+        var stack = player.getItemInHand(hand);
+        var original = level.getBlockEntity(pos);
+        var block = level.getBlockState(pos).getBlock();
+        String designation = target.designation(anchor, level.getBlockState(pos));
+        String[] draft = {anchor.withLine(designation)};
+        var detector = original instanceof DefectDetector.Sensors sensors ? sensors : null;
+        String reading = Decapost.format(anchor.measure(pos));
+        int milepost = detector == null ? 0 : DefectDetectorMenu.parseMilepost(reading);
+        String[] note = {anchor.name()};
+        open(player, () -> player.level() == level && canSurvey(player, clicked) && canSurvey(player, pos)
+            && player.getItemInHand(hand) == stack && anchor.equals(stack.get(Trainmod.TAPE_ANCHOR.get()))
+            && level.getBlockState(pos).is(block) && level.getBlockEntity(pos) == original
+            && target.equals(TapeMeasure.Target.resolve(level, clicked)), () -> {
+                var page = new Builder(target.equipment().label + " name");
+                page.field = draft[0];
+                page.note = note[0];
+                page.survey = new Survey(reading, anchor.line(), false);
+                page.trackSaveOptions = true;
+                page.choice("Save", text -> saveMeasuredEquipment(level, pos, detector, milepost, designation, draft, note, text, 0));
+                for (int track = 1; track <= 4; track++) {
+                    int number = track;
+                    page.choice("T" + number + " and Save",
+                        text -> saveMeasuredEquipment(level, pos, detector, milepost, designation, draft, note, text, number));
+                }
+                return page;
+            });
+    }
+
+    private static void saveMeasuredEquipment(net.minecraft.server.level.ServerLevel level, BlockPos pos,
+                                              DefectDetector.@org.jspecify.annotations.Nullable Sensors detector, int milepost, String designation,
+                                              String[] draft, String[] note, String text, int track) {
+        draft[0] = text;
+        String name = text.strip();
+        String suffix = track == 0 ? TapeMeasure.trackSuffix(name) : "T" + track;
+        if (track > 0) name = TapeMeasure.withTrackSuffix(name, suffix);
+        String chosenDesignation = suffix.isEmpty() ? designation : designation + " " + suffix;
+        if (name.length() > TrafficControl.MAX_EQUIPMENT_NAME) {
+            note[0] = "Use up to " + TrafficControl.MAX_EQUIPMENT_NAME + " characters including the track suffix.";
+        } else if (milepost < 0) {
+            note[0] = "This reading exceeds the detector's milepost range.";
+        } else if (TrafficControl.get(level).renameEquipment(level, pos, name, chosenDesignation)) {
+            if (detector != null) {
+                if (track > 0) detector.changeTrack(new DetectorAnnouncement.TrackName(DetectorAnnouncement.TrackKind.TRACK, track));
+                detector.changeMilepost(milepost);
+            }
+            draft[0] = name;
+            note[0] = name.isEmpty() ? "Custom name cleared." : "Saved " + name + ".";
+        } else {
+            note[0] = "That name is already in use for this equipment type on the tower.";
+        }
     }
 
     private static final int TIMETABLE_ROWS = 6;
@@ -479,7 +622,6 @@ final class RailwayConsole {
                 if (!detectorStatuses.isEmpty()) {
                     long alarms = detectorStatuses.stream().filter(TrafficControl.DetectorStatus::alarm).count();
                     page.note += " · Detectors " + detectorStatuses.size() + (alarms > 0 ? " (" + alarms + " in alarm)" : "");
-                    page.choice("Defect detectors…", ignored -> detectors(player, pos));
                 }
                 if (!snapshot.surveyed() && survey.refresh(devices, snapshot.missingChunks()))
                     page.note += " · " + TrafficBoardSurvey.STATUS;
@@ -491,7 +633,8 @@ final class RailwayConsole {
                 page.choice(tower.manual() ? "Switch to automatic" : "Switch to manual", ignored -> ctc.changeMode(tower));
                 boolean restore = devices.isEmpty() && !ctc.removedTowers().isEmpty();
                 if (restore) page.choice("Restore tower…", ignored -> restoreTower(player, pos));
-                page.boardActions = new BoardActions(tower, restore, tower.manual()
+                if (!detectorStatuses.isEmpty()) page.choice("Defect detectors…", ignored -> detectors(player, pos));
+                page.boardActions = new BoardActions(tower, restore, !detectorStatuses.isEmpty(), tower.manual()
                     ? snapshot.devices().stream().filter(view -> !view.local()).map(TrafficControl.DeviceView::device).toList()
                     : List.of());
                 var signs = InterlockingSigns.get(level);
@@ -532,7 +675,7 @@ final class RailwayConsole {
             page.choice("Back", ignored -> board(player, pos));
             for (var detector : ctc.detectorStatuses()) {
                 var status = detector.alarm() ? "Alarm" : "Normal";
-                page.choice(detector.name() + " · " + status + " · " + detector.pos().toShortString()
+                page.choice(ctc.detectorName(detector) + " · " + status + " · " + detector.pos().toShortString()
                     + (detector.axles() > 0 ? " · " + detector.axles() + " axles" : ""), ignored -> {});
             }
             return page;

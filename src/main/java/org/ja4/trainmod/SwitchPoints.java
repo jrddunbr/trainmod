@@ -1,11 +1,10 @@
 package org.ja4.trainmod;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
-final class SwitchPoints extends BlockEntity {
+final class SwitchPoints extends DispatchLabel {
     private final PartMotion motion;
 
     SwitchPoints(BlockPos position, BlockState state) {

@@ -952,6 +952,10 @@ final class TrainVehicle extends VehicleEntity {
         if (kind.passengerCar()) {
             boolean front = entityData.get(FRONT_SEAT) == passenger.getId();
             double height = kind.openCoach() ? VehicleModels.COACH_SEAT_TOP / 16 : 0.37;
+            if (trolley != null && passenger instanceof RailwayCrew conductor) {
+                // The seated humanoid's hips sit 12 model pixels above its ride origin.
+                height -= 12.0 / 16 * conductor.getScale();
+            }
             return facing().scale(stockLength() * (front ? VehicleModels.PASSENGER_SEAT_OFFSET
                 : -VehicleModels.PASSENGER_SEAT_OFFSET)).add(0, height, 0);
         }
@@ -1689,8 +1693,11 @@ final class TrainVehicle extends VehicleEntity {
 
     static void interactWithTrolleyDriver(net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.EntityInteract event) {
         var driver = event.getTarget();
-        if (driver.entityTags().contains(CREW_TAG) && driver.getVehicle() instanceof TrainVehicle car) {
-            if (car.level() instanceof ServerLevel level) car.speakAsDriver(level, event.getEntity(), driver);
+        // The client knows the conductor's type and mount, but does not receive its server entity tags.
+        if (driver.getType() == Trainmod.CONDUCTOR.get() && driver.getVehicle() instanceof TrainVehicle car && car.trolley != null) {
+            if (event.getHand() == InteractionHand.MAIN_HAND && car.level() instanceof ServerLevel level) {
+                car.speakAsDriver(level, event.getEntity(), driver);
+            }
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
         }
@@ -1698,7 +1705,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private void speakAsDriver(ServerLevel level, Player player, Entity driver) {
         var service = automaticTrolley(level);
-        if (service != null) player.sendOverlayMessage(driver.getName().copy().append(": " + service.trolley.driverStatus()));
+        if (service != null) player.sendSystemMessage(driver.getName().copy().append(": " + service.trolley.driverStatus()));
     }
 
     private void fitTrolleyDriver(RailwayCrew driver) {

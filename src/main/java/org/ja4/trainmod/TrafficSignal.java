@@ -190,12 +190,16 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
         level.scheduleTick(pos, this, 2);
     }
 
+    static Vec3 travel(BlockState state) {
+        int facing = FACINGS.indexOf(state.getValue(FACING)) * 2 + (state.getValue(DIAGONAL) ? 1 : 0);
+        return Vec3.directionFromRotation(0, facing * 45);
+    }
+
     static List<Binding> bindings(ServerLevel level, BlockPos pos) {
         var state = level.getBlockState(pos);
         if (!(state.getBlock() instanceof TrafficSignal)) return List.of();
         Vec3 origin = Vec3.atCenterOf(pos);
-        int facing = FACINGS.indexOf(state.getValue(FACING)) * 2 + (state.getValue(DIAGONAL) ? 1 : 0);
-        Vec3 travel = Vec3.directionFromRotation(0, facing * 45);
+        Vec3 travel = travel(state);
         boolean hanging = state.getValue(BlockStateProperties.HANGING);
         List<Binding> bindings = new ArrayList<>();
         var seen = new java.util.HashSet<RailRouting.Key>();

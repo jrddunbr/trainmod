@@ -251,6 +251,13 @@ public final class Trainmod {
         BLOCK_ENTITIES.register("signal_label", () -> new BlockEntityType<>(DispatchLabel::new, SEARCHLIGHT.get(), POSITION_SIGNAL.get()));
     static final DeferredItem<TrafficTerminal> CTC_TERMINAL =
         ITEMS.registerItem("ctc_config_terminal", TrafficTerminal::new, p -> p.stacksTo(1));
+    static final DeferredBlock<Decapost> DECAPOST = BLOCKS.registerBlock("decapost", Decapost::new,
+        p -> p.strength(1).sound(SoundType.STONE).noCollision().noOcclusion());
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Decapost.Marker>> DECAPOST_ENTITY =
+        BLOCK_ENTITIES.register("decapost", () -> new BlockEntityType<>(Decapost.Marker::new, DECAPOST.get()));
+    static final DeferredItem<TapeMeasure> TAPE_MEASURE = ITEMS.registerItem("tape_measure", TapeMeasure::new, p -> p.stacksTo(1));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<TapeMeasure.Anchor>> TAPE_ANCHOR =
+        DATA_COMPONENTS.registerComponentType("tape_anchor", builder -> builder.persistent(TapeMeasure.Anchor.CODEC));
     static final DeferredItem<Timetable> TIMETABLE =
         ITEMS.registerItem("timetable", Timetable::new, p -> p.stacksTo(1));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Timetable.Route>> TIMETABLE_ROUTE =
@@ -383,6 +390,7 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(WHISTLE_BOARD);
         ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
         ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
+        ITEMS.registerSimpleBlockItem(DECAPOST);
         var retiredSignal = ITEMS.registerSimpleBlockItem(SIGNAL);
         var retiredTrestle = ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
         var retiredStoneArch = ITEMS.registerSimpleBlockItem(STONE_ARCH);

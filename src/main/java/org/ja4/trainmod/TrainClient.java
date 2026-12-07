@@ -216,10 +216,11 @@ public final class TrainClient {
         event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
         event.registerBlockEntityRenderer(Trainmod.CONTAINER_CRANE_ENTITY.get(), IntermodalRenderer.Crane::new);
         event.registerBlockEntityRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY.get(), IntermodalRenderer.GroundContainer::new);
-        event.registerBlockEntityRenderer(Trainmod.DEFECT_DETECTOR_ENTITY.get(), context -> new IntermodalRenderer.Detector());
+        event.registerBlockEntityRenderer(Trainmod.DEFECT_DETECTOR_ENTITY.get(), IntermodalRenderer.Detector::new);
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
         event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());
+        event.registerBlockEntityRenderer(Trainmod.DECAPOST_ENTITY.get(), DecapostRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.CATENARY_ANCHOR.get(), context -> new CatenaryRenderer());
         event.registerBlockEntityRenderer(Trainmod.TRANSFORMER_BANK_ENTITY.get(), context -> new RailPowerRenderer.BankRenderer());
     }

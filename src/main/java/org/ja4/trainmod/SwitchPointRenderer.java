@@ -51,6 +51,7 @@ final class SwitchPointRenderer implements BlockEntityRenderer<SwitchPoints, Swi
     static final class State extends BlockEntityRenderState {
         List<Quad> faces = List.of();
         BlockPos originOffset = BlockPos.ZERO;
+        DispatchLabelRenderer.@Nullable Label label;
     }
 
     @Override
@@ -66,6 +67,7 @@ final class SwitchPointRenderer implements BlockEntityRenderer<SwitchPoints, Swi
     public void extractRenderState(SwitchPoints points, State render, float partial, Vec3 camera,
                                    ModelFeatureRenderer.CrumblingOverlay breakProgress) {
         BlockEntityRenderer.super.extractRenderState(points, render, partial, camera, breakProgress);
+        render.label = DispatchLabelRenderer.label(points, camera, 0.8);
         render.faces = List.of();
         var state = points.getBlockState();
         var level = points.getLevel();
@@ -162,6 +164,7 @@ final class SwitchPointRenderer implements BlockEntityRenderer<SwitchPoints, Swi
 
     @Override
     public void submit(State state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
+        if (state.label != null) state.label.submit(pose, collector, state.lightCoords, camera);
         if (state.faces.isEmpty()) return;
         pose.pushPose();
         pose.translate(-state.originOffset.getX(), -state.originOffset.getY(), -state.originOffset.getZ());

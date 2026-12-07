@@ -112,11 +112,13 @@ final class ClientDriveSmokeTest {
                     var rail = trackStart.south(9);
                     var hit = new BlockHitResult(Vec3.atCenterOf(rail), Direction.UP, rail, false);
                     var preview = Trainmod.DEFECT_DETECTOR_KIT.get().preview(new UseOnContext(client.player, InteractionHand.MAIN_HAND, hit));
-                    if (preview == null || PlacementGhosts.detectorPreview(preview).size() != 66) {
+                    if (preview == null || preview.site().distManhattan(rail) != DefectDetector.CABINET_OFFSET
+                        || PlacementGhosts.detectorPreview(preview).size() != 66) {
                         finish(client, "defect detector placement ghost");
                         return;
                     }
-                    var cabinet = preview.site();
+                    // Broadcast from beyond the old 64-block range.
+                    var cabinet = preview.site().east(96);
                     var report = new DetectorAnnouncement(cabinet, "PRR", 15_200, DetectorAnnouncement.TrackName.of(1, 3),
                         40, List.of(new DetectorAnnouncement.AxleRange(21, 24)), false, DetectorAnnouncement.Ending.DETECTOR_OUT);
                     if (!checkDetectorAudio(client, report)) {
@@ -125,7 +127,8 @@ final class ClientDriveSmokeTest {
                     }
                     detectorSound = (sound, eventData, range) -> {
                         if (sound.getIdentifier().getPath().equals("detector.announcement")) {
-                            heardDetector = sound.getVolume() == 0.5f && sound.getSound().getAttenuationDistance() == 64
+                            heardDetector = sound.getVolume() == 0.5f
+                                && sound.getSound().getAttenuationDistance() == DetectorAnnouncement.RANGE
                                 && sound.getX() == cabinet.getX() + 0.5;
                         }
                     };
@@ -214,7 +217,7 @@ final class ClientDriveSmokeTest {
             level.setBlockAndUpdate(turnout.below(), Trainmod.BALLAST.get().defaultBlockState());
         }
         for (Direction side : new Direction[]{Direction.EAST, Direction.WEST}) {
-            level.setBlockAndUpdate(start.south(9).relative(side).below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(start.south(9).relative(side, DefectDetector.CABINET_OFFSET).below(), Blocks.STONE.defaultBlockState());
         }
         BlockPos customTrack = start.offset(3, 0, 4);
         RailwayGameTests.straight(level, customTrack, 0);
@@ -265,8 +268,11 @@ final class ClientDriveSmokeTest {
         if (!Trainmod.CONTAINER_20.get().place(level, driver, ground, Direction.SOUTH, groundItem)) {
             throw new IllegalStateException("Could not place the named smoke container");
         }
-        level.setBlockAndUpdate(track.south(3).east(), Trainmod.DEFECT_DETECTOR.get().defaultBlockState()
-            .setValue(DefectDetector.FACING, Direction.WEST).setValue(DefectDetector.HEIGHT, 4));
+        var cabinet = track.south(3).east(DefectDetector.CABINET_OFFSET);
+        level.setBlockAndUpdate(cabinet.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(cabinet, Trainmod.DEFECT_DETECTOR.get().defaultBlockState()
+            .setValue(DefectDetector.FACING, Direction.WEST).setValue(DefectDetector.HEIGHT, 4)
+            .setValue(DefectDetector.OFFSET_CABINET, true));
     }
 
     private static boolean checkTurntableGravel(Minecraft client, BlockPos pit) {

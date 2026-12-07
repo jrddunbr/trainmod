@@ -170,6 +170,7 @@ final class RailwayGameTests {
         new Case("trolley_consist", TrafficGameTest::trolleyConsist),
         new Case("trolley_cab_handoff", TrafficGameTest::trolleyCabHandoff),
         new Case("trolley_turnout_resume", TrafficGameTest::trolleyTurnoutResume),
+        new Case("trolley_alignment_recovery", TrafficGameTest::trolleyAlignmentRecovery),
         new Case("trolley_reverse_route", TrafficGameTest::trolleyReverseRoute),
         new Case("trolley_switchback", TrafficGameTest::trolleySwitchback, 400),
         new Case("trolley_stopped_train_clearance", TrafficGameTest::trolleyStoppedTrainClearance, 180),

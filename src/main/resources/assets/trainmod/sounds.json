@@ -94,7 +94,7 @@
       {
         "name": "trainmod:detector/entrance_tone",
         "stream": true,
-        "attenuation_distance": 64
+        "attenuation_distance": 128
       }
     ]
   }

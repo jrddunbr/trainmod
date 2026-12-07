@@ -13,9 +13,11 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 final class DispatchLabelRenderer implements BlockEntityRenderer<DispatchLabel, DispatchLabelRenderer.State> {
-    record Label(Component text, Vec3 anchor) {
+    record Label(String name, String designation, Vec3 anchor) {
         void submit(PoseStack pose, SubmitNodeCollector collector, int light, CameraRenderState camera) {
-            collector.submitNameTag(pose, anchor, 0, text, false, light, camera);
+            if (!name.isEmpty()) collector.submitNameTag(pose, anchor, designation.isEmpty() ? 0 : -11,
+                Component.literal(name), false, light, camera);
+            if (!designation.isEmpty()) collector.submitNameTag(pose, anchor, 0, Component.literal(designation), false, light, camera);
         }
     }
 
@@ -24,9 +26,23 @@ final class DispatchLabelRenderer implements BlockEntityRenderer<DispatchLabel, 
     }
 
     static @Nullable Label label(DispatchLabel block, Vec3 camera, double height) {
+        if (camera.distanceToSqr(Vec3.atCenterOf(block.getBlockPos())) > 12 * 12) return null;
         var name = block.displayName();
-        if (name.isEmpty() || camera.distanceToSqr(Vec3.atCenterOf(block.getBlockPos())) > 12 * 12) return null;
-        return new Label(Component.literal(name), new Vec3(0.5, height - 0.5, 0.5));
+        var designation = block.designation();
+        if (name.isEmpty() && designation.isEmpty()) return null;
+        int start = name.length() - designation.length();
+        if (name.equalsIgnoreCase(designation)) {
+            name = "";
+        } else if (!designation.isEmpty() && start > 0 && name.charAt(start - 1) == ' '
+                   && name.regionMatches(true, start, designation, 0, designation.length())) {
+            name = name.substring(0, start - 1).stripTrailing();
+        } else {
+            String track = TapeMeasure.trackSuffix(designation);
+            if (!track.isEmpty() && track.equals(TapeMeasure.trackSuffix(name))) {
+                name = name.substring(0, name.length() - track.length()).stripTrailing();
+            }
+        }
+        return new Label(name, designation, new Vec3(0.5, height - 0.5, 0.5));
     }
 
     @Override

@@ -8,6 +8,9 @@ import java.util.Map;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.block.BlockModelRenderState;
+import net.minecraft.client.renderer.block.BlockModelResolver;
+import net.minecraft.client.renderer.block.model.BlockDisplayContext;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -19,6 +22,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -178,19 +182,29 @@ final class IntermodalRenderer {
     }
 
     static final class DetectorState extends BlockEntityRenderState {
+        final BlockModelRenderState chain = new BlockModelRenderState();
+        DispatchLabelRenderer.@Nullable Label label;
         Vec3 offset = Vec3.ZERO;
         float yaw;
         boolean mounted;
-        int height;
+        int heightSteps;
         boolean dragging;
         boolean bearings;
     }
 
     static final class Detector implements BlockEntityRenderer<DefectDetector.Sensors, DetectorState> {
+        private static final float BEAM_Z = 5;
+        private static final float BEAM_DEPTH = 2.3f;
+        private static final float CHAIN_LENGTH = 1;
+        private static final float CHAIN_SPACING = 0.625f;
+        private static final BlockDisplayContext CHAIN_CONTEXT = BlockDisplayContext.create();
         private static final Map<Integer, ModelPart> BEARINGS = TrainClient.bakeColoredCubes(bearings());
         private static final Map<Integer, ModelPart> PADDLES = TrainClient.bakeColoredCubes(paddles());
         private static final List<Map<Integer, ModelPart>> HEIGHTS = java.util.stream.IntStream.rangeClosed(0, DefectDetector.MAX_HEIGHT_STEPS)
             .mapToObj(steps -> steps < DefectDetector.MIN_HEIGHT_STEPS ? Map.<Integer, ModelPart>of() : TrainClient.bakeColoredCubes(gauge(steps))).toList();
+        private final BlockModelResolver blockModels;
+
+        Detector(BlockEntityRendererProvider.Context context) { blockModels = context.blockModelResolver(); }
 
         static List<VehicleModels.Box> bearings() {
             List<VehicleModels.Box> boxes = new ArrayList<>();
@@ -216,13 +230,15 @@ final class IntermodalRenderer {
             return boxes;
         }
 
+        private static float chainBottom(int heightSteps) {
+            return heightSteps / 2f + (float) TrackGeometry.RAIL_HEIGHT;
+        }
+
         private static List<VehicleModels.Box> gauge(int heightSteps) {
-            float top = 8 * heightSteps + 16 * (float) TrackGeometry.RAIL_HEIGHT;
-            return List.of(new VehicleModels.Box(DARK_STEEL, -18, 0, 5, 2.3f, top, 2.3f),
-                new VehicleModels.Box(DARK_STEEL, 15.7f, 0, 5, 2.3f, top, 2.3f),
-                new VehicleModels.Box(SAFETY, -18, top, 5, 36, 1.9f, 2.3f),
-                new VehicleModels.Box(SENSOR, -8, top, 4.7f, 3, 1.9f, 3),
-                new VehicleModels.Box(SENSOR, 5, top, 4.7f, 3, 1.9f, 3));
+            float beamY = 16 * (chainBottom(heightSteps) + CHAIN_LENGTH);
+            return List.of(new VehicleModels.Box(DARK_STEEL, -18, 0, BEAM_Z, 2.3f, beamY, BEAM_DEPTH),
+                new VehicleModels.Box(DARK_STEEL, 15.7f, 0, BEAM_Z, 2.3f, beamY, BEAM_DEPTH),
+                new VehicleModels.Box(SAFETY, -18, beamY, BEAM_Z, 36, 1.9f, BEAM_DEPTH));
         }
 
         @Override
@@ -235,8 +251,9 @@ final class IntermodalRenderer {
         public void extractRenderState(DefectDetector.Sensors sensors, DetectorState state, float partial, Vec3 camera,
                                        ModelFeatureRenderer.@Nullable CrumblingOverlay breaking) {
             BlockEntityRenderer.super.extractRenderState(sensors, state, partial, camera, breaking);
+            state.label = DispatchLabelRenderer.label(sensors, camera, 1.15);
             var pos = sensors.getBlockPos();
-            var track = pos.relative(sensors.getBlockState().getValue(DefectDetector.FACING));
+            var track = DefectDetector.trackPos(sensors.getBlockState(), pos);
             var rail = DefectDetector.mountedRail(sensors.getLevel(), track);
             state.mounted = rail != null;
             if (rail != null) {
@@ -245,20 +262,33 @@ final class IntermodalRenderer {
                 state.offset = rail.point(at).subtract(Vec3.atLowerCornerOf(pos)).subtract(0, TrackGeometry.RAIL_HEIGHT, 0);
                 state.yaw = (float) Math.toDegrees(Math.atan2(tangent.x, tangent.z));
             }
-            state.height = DefectDetector.heightSteps(sensors.getBlockState());
+            state.heightSteps = DefectDetector.heightSteps(sensors.getBlockState());
+            if (state.mounted && state.heightSteps != 0) {
+                blockModels.update(state.chain, Blocks.IRON_CHAIN.defaultBlockState(), CHAIN_CONTEXT);
+            }
             state.dragging = sensors.getBlockState().getValue(DefectDetector.DRAGGING);
             state.bearings = sensors.getBlockState().getValue(DefectDetector.BEARINGS);
         }
 
         @Override
         public void submit(DetectorState state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
+            if (state.label != null) state.label.submit(pose, collector, state.lightCoords, camera);
             if (!state.mounted) return;
             pose.pushPose();
             pose.translate(state.offset.x, state.offset.y, state.offset.z);
             pose.rotateDegrees(Axis.YP, state.yaw);
             if (state.bearings) draw(BEARINGS, pose, collector, state.lightCoords, 0);
             if (state.dragging) draw(PADDLES, pose, collector, state.lightCoords, 0);
-            draw(HEIGHTS.get(state.height), pose, collector, state.lightCoords, 0);
+            if (state.heightSteps != 0) {
+                draw(HEIGHTS.get(state.heightSteps), pose, collector, state.lightCoords, 0);
+                double chainZ = (BEAM_Z + BEAM_DEPTH / 2) / 16 - 0.5;
+                for (int i = -1; i <= 1; i++) {
+                    pose.pushPose();
+                    pose.translate(i * CHAIN_SPACING - 0.5, chainBottom(state.heightSteps), chainZ);
+                    state.chain.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, 0);
+                    pose.popPose();
+                }
+            }
             pose.popPose();
         }
     }

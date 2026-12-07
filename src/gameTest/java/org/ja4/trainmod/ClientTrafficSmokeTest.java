@@ -324,8 +324,28 @@ final class ClientTrafficSmokeTest {
             case 25 -> {
                 Screenshot.grab(client.gameDirectory, "ctc-track-protection.png", client.gameRenderer.mainRenderTarget(), 1,
                     result -> LogUtils.getLogger().info("{}", result.getString()));
+                phase = 28;
+                server.execute(() -> {
+                    var player = server.getPlayerList().getPlayer(user);
+                    TrafficControl.get(player.level()).syncDetector(board.east(), 3400, -1);
+                });
+            }
+            case 28 -> {
+                if (screen.page().board() && screen.page().choices().getFirst().label().equals("Rename")
+                    && screen.page().choices().get(1).label().startsWith("Switch to")) {
+                    choose(screen, "Defect detectors…");
+                }
+            }
+            case 29 -> {
+                if ("Defect detectors".equals(screen.page().title()) && screen.page().refresh() && !screen.page().board()
+                    && screen.page().choices().stream().anyMatch(choice -> choice.label().startsWith("Milepost 3.4"))) {
+                    choose(screen, "Back");
+                }
+            }
+            case 30 -> {
+                if (!screen.page().board()) break;
                 LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board, including equipment names, coordinate destination, and blue protection");
-                phase++;
+                phase = 31;
                 client.stop();
             }
             default -> {}

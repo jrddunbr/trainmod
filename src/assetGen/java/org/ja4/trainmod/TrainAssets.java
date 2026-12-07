@@ -182,7 +182,7 @@ public final class TrainAssets {
         write("data/minecraft/tags/block/mineable/pickaxe.json", Map.of("values", List.of("trainmod:rail_extruder",
             "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension", "trainmod:bore_bulkhead",
             "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:stone_station_platform",
-            "trainmod:stone_station_platform_edge", "trainmod:station_lamp", "trainmod:turntable")));
+            "trainmod:stone_station_platform_edge", "trainmod:station_lamp", "trainmod:turntable", "trainmod:decapost")));
     }
 
     private void turntable() throws IOException {
@@ -1186,6 +1186,12 @@ public final class TrainAssets {
     }
 
     private void tools() throws IOException {
+        generatedItem("tape_measure", toolPixels(List.of(
+            "................", "................", "..ddddddd.......", ".dyyyyyyyd......",
+            ".dyhhyyyyd......", ".dyhddddyd......", ".dyhdssddd......", ".dyyddddyd......",
+            ".dyyyyyyyddddddd", ".dyyyyyyydststsd", "..ddddddddhhhhhd", ".........ddddddd",
+            "................", "................", "................", "................"),
+            Map.of('d', 0xff343945, 'y', 0xffc28a26, 'h', 0xfff5d988, 's', 0xffc6c7c2, 't', 0xff787b76)));
         generatedItem("battery_pack", toolPixels(List.of(
             "................", "................", ".....hh..hh.....", ".....ss..ss.....",
             "...oooooooooo...", "..oahhhhhhhbbo..", "..oassssassbbo..", "..oasssaassbbo..",
@@ -1485,6 +1491,18 @@ public final class TrainAssets {
             "maroon", "trainmod:block/station_maroon", "cream", "trainmod:block/station_cream",
             "glass", "trainmod:block/station_lantern_glass", "particle", "minecraft:block/spruce_planks");
         stationBlock("station_platform", Map.of("", ref("station_platform")));
+        texture("block/decapost_stone", 0xebe9e2, 16);
+        var decapostStone = Map.of("stone", "trainmod:block/decapost_stone", "particle", "trainmod:block/decapost_stone");
+        model("decapost", decapostStone,
+            List.of(cube(8 - Decapost.HALF_WIDTH, 0, 8 - Decapost.HALF_DEPTH,
+                8 + Decapost.HALF_WIDTH, 16, 8 + Decapost.HALF_DEPTH, "stone")));
+        model("decapost_diagonal", decapostStone,
+            List.of(rotated(8 - Decapost.HALF_WIDTH, 0, 8 - Decapost.HALF_DEPTH,
+                8 + Decapost.HALF_WIDTH, 16, 8 + Decapost.HALF_DEPTH, "stone", 8, 8, 8, -45, 0)));
+        stationBlock("decapost", Map.of(
+            "axis=z,diagonal=false", ref("decapost"), "axis=x,diagonal=false", Map.of("model", "trainmod:block/decapost", "y", 90),
+            "axis=z,diagonal=true", ref("decapost_diagonal"),
+            "axis=x,diagonal=true", Map.of("model", "trainmod:block/decapost_diagonal", "y", 90)));
         saveImage("block/station_stained_wood", platformFinish(true));
         saveImage("block/station_cut_stone", platformFinish(false));
         for (var finish : Map.of("dark_wood_station_platform", "station_stained_wood", "stone_station_platform", "station_cut_stone").entrySet()) {
@@ -1518,17 +1536,24 @@ public final class TrainAssets {
     private static BufferedImage platformFinish(boolean wood) {
         var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
         var grain = new java.util.Random(wood ? 280 : 913);
+        int[] boardColors = {0xb37e53, 0xba885d, 0xac774e, 0xb78357};
+        int[] boardJoints = {0, 19, 8, 26};
         for (int y = 0; y < 32; y++) {
             for (int x = 0; x < 32; x++) {
                 int amount = grain.nextInt(7) - 3;
                 if (wood) {
+                    int row = y / 8;
+                    int joint = (x - boardJoints[row] + 32) % 32;
                     double wave = y * Math.PI / 4 + 0.5 * Math.sin(x * Math.PI / 16);
                     amount += (int) Math.round(4 * Math.cos(wave) + 3 * Math.sin(3 * wave));
+                    if (y % 8 == 0 || joint == 0) amount -= 31;
+                    else if (y % 8 == 1 || joint == 1) amount += 9;
+                    image.setRGB(x, y, shade(boardColors[row], amount));
                 } else {
                     amount += (int) Math.round(2 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 16));
                     if (x == 0 || y == 0) amount -= 4;
+                    image.setRGB(x, y, shade(0xa5a39b, amount));
                 }
-                image.setRGB(x, y, shade(wood ? 0x734733 : 0xa5a39b, amount));
             }
         }
         return image;
@@ -1940,6 +1965,8 @@ public final class TrainAssets {
         recipe("container_crane", 1, List.of("III", "IRI", "I I"), Map.of("I", "iron_ingot", "R", "redstone_block"));
         recipe("crane_control", 1, List.of("R", "I", "L"), Map.of("R", "redstone", "I", "iron_ingot", "L", "lever"));
         recipe("defect_detector", 1, List.of("IRI", " L "), Map.of("I", "iron_ingot", "R", "redstone", "L", "lever"));
+        recipe("decapost", 2, List.of("R", "S", "S"), Map.of("R", "red_dye", "S", "smooth_stone"));
+        shapeless("tape_measure", 1, "iron_ingot", "string", "yellow_dye");
         recipe("boxcar", 1, List.of("PPP", "PCP", " F "), Map.of("P", "spruce_planks", "C", "chest", "F", "trainmod:flatcar"));
         recipe("tank_car", 1, List.of(" I ", "IBI", "M M"), Map.of("I", "iron_ingot", "B", "bucket", "M", "minecart"));
         recipe("turntable", 1, List.of("RSR", "BIB", "BBB"), Map.of("R", "trainmod:straight_rail",

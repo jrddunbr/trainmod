@@ -251,6 +251,14 @@ final class TrolleyOperation {
                 plan = dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, List.of());
                 result = plan.search();
             }
+            if (result.path() == null && remaining == null && trolley.trafficSpeed() == 0) {
+                var recovered = dispatch.recoverServiceAlignment(level, trolley, front, rear, travel, canChangeDirection,
+                    routeGoals, reversalLength);
+                if (recovered != null) {
+                    plan = recovered;
+                    result = recovered.search();
+                }
+            }
             // If work or a failure closes our lined route, keep it for braking up to the obstruction.
             if (result.path() == null && remaining == null) {
                 if (!result.unloaded().isEmpty() && searchingChunks.size() < TrolleyTickets.MAX_CHUNKS) {

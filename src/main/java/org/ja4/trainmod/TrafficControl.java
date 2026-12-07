@@ -70,10 +70,11 @@ final class TrafficControl extends SavedData {
         RailRouting.Key key() { return new RailRouting.Key(rail, route); }
     }
 
-    private record EquipmentName(BlockPos pos, String name) {
+    private record EquipmentName(BlockPos pos, String name, String designation) {
         private static final Codec<EquipmentName> CODEC = RecordCodecBuilder.create(i -> i.group(
             BlockPos.CODEC.fieldOf("pos").forGetter(EquipmentName::pos),
-            Codec.STRING.fieldOf("name").forGetter(EquipmentName::name)
+            Codec.STRING.fieldOf("name").forGetter(EquipmentName::name),
+            Codec.STRING.optionalFieldOf("designation", "").forGetter(EquipmentName::designation)
         ).apply(i, EquipmentName::new));
     }
 
@@ -178,8 +179,7 @@ final class TrafficControl extends SavedData {
             Tower.CODEC.listOf().fieldOf("towers").forGetter(data -> List.copyOf(data.towers.values())),
             Device.CODEC.listOf().fieldOf("devices").forGetter(data -> List.copyOf(data.devices.values())),
             SavedLock.CODEC.listOf().optionalFieldOf("locks", List.of()).forGetter(TrafficControl::savedLocks),
-            EquipmentName.CODEC.listOf().optionalFieldOf("equipmentNames", List.of()).forGetter(data ->
-                data.equipmentNames.entrySet().stream().map(entry -> new EquipmentName(entry.getKey(), entry.getValue())).toList()),
+            EquipmentName.CODEC.listOf().optionalFieldOf("equipmentNames", List.of()).forGetter(data -> List.copyOf(data.equipmentNames.values())),
             Reserve.CODEC.listOf().optionalFieldOf("releasedRoutes", List.of()).forGetter(data -> List.copyOf(data.releasedRoutes)),
             BlockPos.CODEC.listOf().optionalFieldOf("manualClear", List.of()).forGetter(data -> List.copyOf(data.manualClear)),
             Alignment.MAP_CODEC.optionalFieldOf("controlledPoints", Map.of()).forGetter(data -> Map.copyOf(data.controlledPoints)),
@@ -192,7 +192,7 @@ final class TrafficControl extends SavedData {
 
     private final Map<UUID, Tower> towers = new HashMap<>();
     private final Map<BlockPos, Device> devices = new HashMap<>();
-    private final Map<BlockPos, String> equipmentNames = new HashMap<>();
+    private final Map<BlockPos, EquipmentName> equipmentNames = new HashMap<>();
     private final Map<BlockPos, Aspect> aspects = new HashMap<>();
     private final Map<BlockPos, BlockPos> followingSignals = new HashMap<>();
     private final Set<BlockPos> manualClear = new HashSet<>();
@@ -217,7 +217,7 @@ final class TrafficControl extends SavedData {
                            List<SavedTrafficDiagram> savedDiagrams, List<ManualInterlock> savedInterlocks, List<BlockPos> cancelled,
                            List<DetectorStatus> savedDetectors) {
         savedTowers.forEach(tower -> towers.put(tower.id, tower));
-        savedNames.forEach(name -> equipmentNames.put(name.pos, name.name));
+        savedNames.forEach(name -> equipmentNames.put(name.pos, name));
         savedDevices.forEach(device -> devices.put(device.pos, device));
         // Older towers numbered their paired devices in position order on each board refresh.
         savedDevices.stream().filter(device -> device.number <= 0).sorted(Comparator.comparing(Device::pos)).forEach(device ->
@@ -553,7 +553,15 @@ final class TrafficControl extends SavedData {
         }
     }
 
-    String customEquipmentName(BlockPos pos) { return equipmentNames.getOrDefault(pos, ""); }
+    String customEquipmentName(BlockPos pos) {
+        var entry = equipmentNames.get(pos);
+        return entry == null ? "" : entry.name;
+    }
+
+    String equipmentDesignation(BlockPos pos) {
+        var entry = equipmentNames.get(pos);
+        return entry == null ? "" : entry.designation;
+    }
 
     String equipmentName(BlockPos pos) {
         var custom = customEquipmentName(pos);
@@ -568,13 +576,17 @@ final class TrafficControl extends SavedData {
     }
 
     boolean renameEquipment(ServerLevel level, BlockPos pos, String proposed) {
+        return renameEquipment(level, pos, proposed, "");
+    }
+
+    boolean renameEquipment(ServerLevel level, BlockPos pos, String proposed, String designation) {
         String name = proposed.strip();
         var linked = device(pos);
         if (name.length() > MAX_EQUIPMENT_NAME || linked != null && !equipmentNameAvailable(pos, linked.tower, linked.signal(), name))
             return false;
-        if (name.equals(customEquipmentName(pos))) return true;
-        if (name.isEmpty()) equipmentNames.remove(pos);
-        else equipmentNames.put(pos.immutable(), name);
+        if (name.equals(customEquipmentName(pos)) && designation.equals(equipmentDesignation(pos))) return true;
+        if (name.isEmpty() && designation.isEmpty()) equipmentNames.remove(pos);
+        else equipmentNames.put(pos.immutable(), new EquipmentName(pos.immutable(), name, designation));
         changed();
         DispatchLabel.refresh(level, pos);
         return true;
@@ -653,6 +665,11 @@ final class TrafficControl extends SavedData {
             .thenComparing(DetectorStatus::pos)).toList();
     }
 
+    String detectorName(DetectorStatus detector) {
+        var name = customEquipmentName(detector.pos);
+        return name.isEmpty() ? detector.name() : name;
+    }
+
     private void updateDetectorIndex(DetectorStatus observed) {
         var previous = detectors.put(observed.pos, observed);
         if (previous != null) releaseDetectorHolds(previous);
@@ -719,7 +736,7 @@ final class TrafficControl extends SavedData {
     private String detectorHoldMessage(BlockPos signal) {
         var sources = detectorHolds.get(signal);
         return sources == null ? "" : "Defect detector alarm · " + sources.stream().map(detectors::get)
-            .sorted(Comparator.comparingInt(DetectorStatus::milepost)).map(DetectorStatus::name)
+            .sorted(Comparator.comparingInt(DetectorStatus::milepost)).map(this::detectorName)
             .collect(java.util.stream.Collectors.joining(", "));
     }
 
@@ -789,12 +806,16 @@ final class TrafficControl extends SavedData {
     void changeServiceEnds(ServerLevel level, TrainVehicle train) {
         cancelCabApproach(level, train);
         var owners = train.loadedTrain(level).stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
+        releaseServiceAlignments(lock -> canCancelForReverse(level, owners, lock), "Train changed ends");
+    }
+
+    private void releaseServiceAlignments(java.util.function.Predicate<Reserve> release, String reason) {
         if (reservations.entrySet().removeIf(entry -> {
-            if (!canCancelForReverse(level, owners, entry.getValue())) return false;
-            stopSignal(entry.getKey(), "Train changed ends");
+            if (!release.test(entry.getValue())) return false;
+            stopSignal(entry.getKey(), reason);
             return true;
         })) changed();
-        if (localLocks.values().removeIf(lock -> canCancelForReverse(level, owners, lock))) changed();
+        if (localLocks.values().removeIf(release)) changed();
     }
 
     private static boolean canCancelForReverse(ServerLevel level, Set<UUID> owners, Reserve lock) {
@@ -1007,24 +1028,60 @@ final class TrafficControl extends SavedData {
     ServicePlan planService(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
                             int direction, boolean eitherCab, List<RailRouting.Goal> goals, double trainLength,
                             List<RailOccupancy.Range> occupied) {
-        var direct = serviceLeg(level, train, front, rear, direction, eitherCab, goals, 0, occupied);
+        return planService(level, train, front, rear, direction, eitherCab, goals, trainLength, occupied, Set.of());
+    }
+
+    @Nullable ServicePlan recoverServiceAlignment(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                                 RailNetwork.@Nullable Position rear, int direction, boolean eitherCab,
+                                                 List<RailRouting.Goal> goals, double trainLength) {
+        var owners = train.loadedTrain(level).stream().map(TrainVehicle::getUUID).collect(java.util.stream.Collectors.toSet());
+        var releasable = java.util.stream.Stream.concat(reservations.values().stream(), localLocks.values().stream())
+            .filter(lock -> canCancelForReverse(level, owners, lock)).collect(java.util.stream.Collectors.toSet());
+        if (releasable.isEmpty()) return null;
+        var points = new HashSet<BlockPos>();
+        releasable.forEach(lock -> points.addAll(lock.points.keySet()));
+        locks().filter(lock -> !releasable.contains(lock)).forEach(lock -> points.removeAll(lock.points.keySet()));
+        manualInterlocks.values().forEach(lock -> points.removeAll(lock.points));
+        if (points.isEmpty()) return null;
+
+        // A coach can still occupy its arrival block after clearing the points it needs to re-line for departure.
+        var plan = planService(level, train, front, rear, direction, eitherCab, goals, trainLength, List.of(), points);
+        var path = plan.search.path();
+        if (path == null) return null;
+        var changes = new HashSet<BlockPos>();
+        for (var span : path.spans()) {
+            approachPoints(level, span).forEach((point, reverse) -> {
+                if (points.contains(point) && !aligned(level, point, reverse)) changes.add(point);
+            });
+        }
+        if (changes.isEmpty()) return null;
+        releaseServiceAlignments(lock -> releasable.contains(lock) && lock.points.keySet().stream().anyMatch(changes::contains),
+            "Train replanning its route");
+        return plan;
+    }
+
+    private ServicePlan planService(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                                    int direction, boolean eitherCab, List<RailRouting.Goal> goals, double trainLength,
+                                    List<RailOccupancy.Range> occupied, Set<BlockPos> releasablePoints) {
+        var direct = serviceLeg(level, train, front, rear, direction, eitherCab, goals, 0, occupied, releasablePoints);
         if (direct.search.path() != null || trainLength == 0) return direct;
-        var reversal = serviceLeg(level, train, front, rear, direction, eitherCab, goals, trainLength, occupied);
+        var reversal = serviceLeg(level, train, front, rear, direction, eitherCab, goals, trainLength, occupied, releasablePoints);
         if (reversal.search.path() != null) return reversal;
         return new ServicePlan(direct.direction, combineUnloaded(direct.search, reversal.search));
     }
 
     private ServicePlan serviceLeg(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
                                    RailNetwork.@Nullable Position rear, int direction, boolean eitherCab,
-                                   List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied) {
+                                   List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied,
+                                   Set<BlockPos> releasablePoints) {
         if (!eitherCab) {
             var start = direction > 0 ? front : rear;
             return new ServicePlan(direction, start == null ? new RailRouting.Search(null, Set.of())
-                : servicePath(level, train, start, goals, trainLength, occupied));
+                : servicePath(level, train, start, goals, trainLength, occupied, releasablePoints));
         }
-        var forward = servicePath(level, train, front, goals, trainLength, occupied);
+        var forward = servicePath(level, train, front, goals, trainLength, occupied, releasablePoints);
         if (rear == null) return new ServicePlan(1, forward);
-        var reverse = servicePath(level, train, rear, goals, trainLength, occupied);
+        var reverse = servicePath(level, train, rear, goals, trainLength, occupied, releasablePoints);
         if (forward.path() == null && reverse.path() == null) return new ServicePlan(direction, combineUnloaded(forward, reverse));
         return reverse.length() + 1e-5 < forward.length() ? new ServicePlan(-1, reverse) : new ServicePlan(1, forward);
     }
@@ -1036,14 +1093,16 @@ final class TrafficControl extends SavedData {
     }
 
     private RailRouting.Search servicePath(ServerLevel level, TrainVehicle train, RailNetwork.Position start,
-                                          List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied) {
+                                          List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied,
+                                          Set<BlockPos> releasablePoints) {
         return RailRouting.planService(level, start, goals, trainLength, train.stockLength(), occupied, span -> {
             var footprint = List.of(RailOccupancy.exactRange(level, span));
             if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
                 && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
             for (var point : approachPoints(level, span).entrySet()) {
                 var stand = pointDevice(point.getKey());
-                if ((stand == null || underManualControl(stand) || pointInterlocked(point.getKey()))
+                if ((stand == null || underManualControl(stand)
+                    || pointInterlocked(point.getKey()) && !releasablePoints.contains(point.getKey()))
                     && !aligned(level, point.getKey(), point.getValue())) return false;
             }
             return true;

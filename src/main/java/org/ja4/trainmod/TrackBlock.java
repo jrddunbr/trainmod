@@ -315,7 +315,10 @@ class TrackBlock extends Block {
 
         @Override
         protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
-            if (panel(state) != null) RailwayBlocks.Stand.pointsChanged(level, pos);
+            if (panel(state) != null) {
+                TrafficControl.get(level).removeEquipment(level, pos);
+                RailwayBlocks.Stand.pointsChanged(level, pos);
+            }
         }
 
         @Override

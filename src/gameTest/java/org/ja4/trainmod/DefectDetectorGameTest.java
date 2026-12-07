@@ -21,7 +21,7 @@ final class DefectDetectorGameTest {
         var level = test.getLevel();
         var track = test.absolutePos(new BlockPos(12, 10, 12));
         for (int z = -10; z <= 10; z++) RailwayGameTests.straight(level, track.south(z), 0);
-        var site = track.east();
+        var site = track.east(DefectDetector.CABINET_OFFSET);
         level.setBlockAndUpdate(site.below(), Blocks.STONE.defaultBlockState());
         var player = test.makeMockServerPlayerInLevel();
         player.setPos(Vec3.atCenterOf(site.east()));
@@ -30,8 +30,9 @@ final class DefectDetectorGameTest {
         var click = new UseOnContext(player, InteractionHand.MAIN_HAND, hit(track));
         var preview = Trainmod.DEFECT_DETECTOR_KIT.get().preview(click);
         test.assertTrue(preview != null && preview.site().equals(site) && level.getBlockState(site).isAir(),
-            "The placement preview chooses the near side without placing the detector");
-        test.assertTrue(kit.useOn(click).consumesAction() && level.getBlockState(site).is(Trainmod.DEFECT_DETECTOR.get()),
+            "The preview places the cabinet two blocks from the track on the near side");
+        test.assertTrue(kit.useOn(click).consumesAction() && level.getBlockState(site).is(Trainmod.DEFECT_DETECTOR.get())
+            && level.getBlockState(track.east()).isAir() && DefectDetector.trackPos(level.getBlockState(site), site).equals(track),
             "The detector mounts at the previewed site");
         var detector = (DefectDetector.Sensors) level.getBlockEntity(site);
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);

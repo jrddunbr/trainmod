@@ -127,8 +127,7 @@ final class DefectDetectorMenu extends AbstractContainerMenu {
 
     boolean setTrack(Player player, DetectorAnnouncement.TrackName track) {
         if (detector == null || !stillValid(player)) return false;
-        detector.trackName = track;
-        detector.setChanged();
+        detector.changeTrack(track);
         broadcastChanges();
         return true;
     }
