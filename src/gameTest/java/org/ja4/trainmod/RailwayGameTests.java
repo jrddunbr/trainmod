@@ -93,6 +93,14 @@ final class RailwayGameTests {
         new Case("cargo_station_loading_dock", CargoStationGameTest::loadingDock),
         new Case("helix_blueprints", HelixBlueprintGameTest::buildsBothDirections),
         new Case("cargo_station_replace_track", CargoStationGameTest::replaceLongStraight),
+        new Case("road_schedule_conductors", FreightScheduleGameTest::roadConductors),
+        new Case("freight_schedule_missing_car", FreightScheduleGameTest::missingFreightCar),
+        new Case("freight_schedule_rotation", FreightScheduleGameTest::providerRotation),
+        new Case("freight_schedule_fluid_shuttle", FreightScheduleGameTest::fluidShuttle, 2200),
+        new Case("freight_schedule_rotating_sites", FreightScheduleGameTest::rotatingSites, 2200),
+        new Case("freight_schedule_rotary_wait", FreightScheduleGameTest::rotaryWait, 650),
+        new Case("rs3_automatic_signal_and_occupancy", FreightScheduleGameTest::roadSignalAndOccupancy, 750),
+        new Case("p5a_automatic_timetable", FreightScheduleGameTest::p5aTimetable, 1650),
         new Case("cargo_station_fluids", CargoStationGameTest::fluids),
         new Case("tank_car_inventory", CargoStationGameTest::tankInventory),
         new Case("cargo_station_rotary", CargoStationGameTest::rotary),
@@ -180,6 +188,7 @@ final class RailwayGameTests {
         new Case("bridge_engineering_car", RailwayAdditionsGameTest::bridgeEngineeringCar, 300),
         new Case("parallel_bridge_construction", RailwayAdditionsGameTest::parallelBridgeConstruction),
         new Case("ctc_towers", TrafficGameTest::towers),
+        new Case("ctc_signal_inside_turnout", TrafficGameTest::signalInsideTurnout, 420),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
         new Case("ctc_cab_destination", TrafficGameTest::cabDestination, 160),
         new Case("ctc_bore_cab_destination", TrafficGameTest::boreCabDestination, 1400),
@@ -201,6 +210,8 @@ final class RailwayGameTests {
         new Case("wide_steel_girder", RailwayAdditionsGameTest::wideGirder),
         new Case("coupled_movement", RailwayGameTests::coupledMovement),
         new Case("impact_coupling", RailwayGameTests::impactCoupling),
+        new Case("road_locomotive_hand_coupling", RailwayGameTests::roadLocomotiveHandCoupling),
+        new Case("curved_coupler_picking", RailwayGameTests::curvedCouplerPicking),
         new Case("coupling_notice", RailwayGameTests::couplingNotice),
         new Case("excavation", RailwayGameTests::excavation),
         new Case("worldedit", WorldEditGameTest::run));
@@ -1977,6 +1988,80 @@ final class RailwayGameTests {
             moving.discard();
             stopped.discard();
         }
+        test.succeed();
+    }
+
+    private static void roadLocomotiveHandCoupling(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        player.setYRot(0);
+        player.setKnownMovement(Vec3.ZERO);
+        player.setLastClientInput(new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false));
+        try {
+            for (boolean automatic : new boolean[]{false, true}) {
+                var root = test.absolutePos(new BlockPos(0, automatic ? 155 : 152, 0));
+                piece(level, root, TrackGeometry.Kind.STRAIGHT_12, 0, true);
+                var flatcar = vehicle(level, TrainVehicle.Kind.FLATCAR, root.south(2));
+                var engine = vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.south(5));
+                double gap = (flatcar.stockLength() + engine.stockLength()) / 2;
+                var location = RailNetwork.advance(level, flatcar.cursor(), gap - 0.004);
+                engine.moveToRail(new RailNetwork.Position(location.rail(), location.distance(), -location.forward()));
+                if (automatic) {
+                    var first = java.util.UUID.randomUUID();
+                    engine.installService(new Timetable.Route(level.dimension().identifier(),
+                        List.of(first, java.util.UUID.randomUUID(), first)), 0);
+                    engine.toggleTrolley(level, player);
+                }
+                var parked = engine.position();
+                player.setPos(flatcar.position().add(0, 0, -flatcar.stockLength() / 2 - 0.30));
+                for (int tick = 0; tick < 5; tick++) flatcar.tick();
+                test.assertTrue(flatcar.coupledId(0) == engine.getId() && engine.coupledId(0) == flatcar.getId(),
+                    "Walking into a flatcar links it to a parked RS3 in either mode");
+                test.assertTrue(engine.position().equals(parked), "The locomotive stays parked when the player pushes the flatcar");
+                if (automatic) {
+                    test.assertTrue(!engine.trolleyRunning() && !engine.serviceName().isEmpty(),
+                        "Coupling stops the run and keeps the assignment");
+                    engine.toggleTrolley(level, player);
+                    test.assertTrue(engine.trolleyRunning(), "The train can restart with its new consist");
+                    flatcar.interact(player, InteractionHand.MAIN_HAND, flatcar.couplerOffset(0, flatcar.getYRot(), 0, 0));
+                    test.assertTrue(flatcar.coupledId(0) == -1 && engine.coupledId(0) == -1 && !engine.trolleyRunning(),
+                        "Uncoupling a car during automatic service releases both couplers and stops the run");
+                    engine.toggleTrolley(level, player);
+                    RailwayAdditionsGameTest.couple(player, flatcar, 1, engine, 1);
+                    test.assertTrue(flatcar.coupledId(0) == engine.getId() && !engine.trolleyRunning(),
+                        "The Coupler Tool also works during automatic service");
+                }
+                flatcar.discard();
+                engine.discard();
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    private static void curvedCouplerPicking(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        var root = test.absolutePos(new BlockPos(5, 152, 5));
+        piece(level, root, TrackGeometry.Kind.CURVE_MEDIUM, 0, true);
+        var rail = RailNetwork.railAt(level, root);
+        var first = vehicle(level, TrainVehicle.Kind.BOXCAR, root);
+        var second = vehicle(level, TrainVehicle.Kind.BOXCAR, root);
+        first.moveToRail(new RailNetwork.Position(rail, 2.0, 1));
+        second.moveToRail(new RailNetwork.Position(rail, 2.0 + first.stockLength() + 0.1, 1));
+        RailwayAdditionsGameTest.couple(player, first, 1, second, -1);
+        var span = first.couplerSpan(0, 1);
+        test.assertTrue(span != null, "Coupled freight cars have a visible connector around the curve");
+        var shape = first.hitboxes().controls().stream()
+            .filter(target -> target.component() == VehicleHitboxes.Component.FRONT_COUPLER).findFirst().orElseThrow();
+        var joint = first.currentFrame(first.position()).local(first.couplerTip(0, 1).add(span));
+        var bounds = VehicleHitboxes.bounds(first, shape, 1);
+        test.assertTrue(bounds.contains(joint) && bounds.getXsize() > shape.box().getXsize(),
+            "The clickable coupler reaches the drawn joint around the curve");
+        first.discard();
+        second.discard();
+        level.getServer().getPlayerList().remove(player);
         test.succeed();
     }
 

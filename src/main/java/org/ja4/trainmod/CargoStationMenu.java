@@ -1,5 +1,12 @@
 package org.ja4.trainmod;
 
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -8,6 +15,8 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.transfer.item.ItemResource;
 import org.jspecify.annotations.Nullable;
 
@@ -16,11 +25,30 @@ final class CargoStationMenu extends AbstractContainerMenu {
 
     static final int FILTER_ROW = 33;
     static final int BUFFER_ROW = 73;
+    static final int PLACEMENT_ROW = 95;
+    static final int PLACEMENT_HEIGHT = 24;
+
+    record Placement(int menu, Component status, Component track) implements CustomPacketPayload {
+        static final Type<Placement> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "cargo_placement"));
+        static final StreamCodec<net.minecraft.network.RegistryFriendlyByteBuf, Placement> CODEC = StreamCodec.composite(
+            ByteBufCodecs.VAR_INT, Placement::menu, ComponentSerialization.TRUSTED_STREAM_CODEC, Placement::status,
+            ComponentSerialization.TRUSTED_STREAM_CODEC, Placement::track, Placement::new);
+
+        @Override
+        public Type<Placement> type() { return TYPE; }
+    }
+
+    static void register(RegisterPayloadHandlersEvent event) {
+        event.registrar("1").playToClient(Placement.TYPE, Placement.CODEC);
+    }
     private final int machineSlots;
     private final int extraBufferHeight;
     private final Layout layout;
     private final CargoStation.@Nullable Machine machine;
     private final SimpleContainer filters;
+    private final Player viewer;
+    private @Nullable Placement placement;
+    private long nextPlacementUpdate;
     private final DataSlot mode;
     private final DataSlot fluid;
     private final DataSlot amount;
@@ -45,6 +73,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
         }, id);
         this.layout = layout;
         this.machine = machine;
+        viewer = inventory.player;
         int bufferSlots = switch (layout) {
             case STANDARD -> CargoStation.SLOTS;
             case ROTARY -> CargoStation.ROTARY_BUFFER_SLOTS;
@@ -82,7 +111,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
                 }
             });
         }
-        addStandardInventorySlots(inventory, 8, 105 + extraBufferHeight);
+        addStandardInventorySlots(inventory, 8, 105 + extraBufferHeight + PLACEMENT_HEIGHT);
     }
 
     private void updateData() {
@@ -99,7 +128,28 @@ final class CargoStationMenu extends AbstractContainerMenu {
     public void broadcastChanges() {
         updateData();
         super.broadcastChanges();
+        updatePlacement();
     }
+
+    private void updatePlacement() {
+        if (machine == null || !(viewer instanceof ServerPlayer player) || player.containerMenu != this
+            || !stillValid(player) || player.level().getGameTime() < nextPlacementUpdate) return;
+        var level = player.level();
+        nextPlacementUpdate = level.getGameTime() + 20;
+        var spot = machine.freightSpot(level);
+        var names = spot == null ? java.util.List.<String>of() : NamedCargoTrack.names(level, spot);
+        Component track = spot == null ? Component.empty() : names.isEmpty() ? Component.translatable("menu.trainmod.cargo_status_unnamed")
+            : Component.translatable("menu.trainmod.cargo_status_track", String.join(", ", names));
+        var report = new Placement(containerId, Component.translatable(machine.placementStatus(level, spot)), track);
+        if (!report.equals(placement) && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, Placement.TYPE.id())) {
+            placement = report;
+            PacketDistributor.sendToPlayer(player, report);
+        }
+    }
+
+    void receivePlacement(Placement placement) { this.placement = placement; }
+
+    @Nullable Placement placement() { return placement; }
 
     boolean whitelist() { return mode.get() != 0; }
 

@@ -2,12 +2,12 @@ package org.ja4.trainmod;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -35,7 +35,7 @@ final class TrackLocationSections {
                 var start = RailRouting.physical(level, sign.key());
                 if (!isStraight(level, start)) continue;
                 labels = new ArrayList<>();
-                for (var key : section(level, start)) names.put(key, labels);
+                for (var key : survey(level, start, null)) names.put(key, labels);
             }
             if (labels.stream().noneMatch(label -> label.text().equals(sign.name())))
                 labels.add(new Name(sign.name(), sign.id()));
@@ -43,8 +43,8 @@ final class TrackLocationSections {
         return names;
     }
 
-    private static Set<RailRouting.Key> section(ServerLevel level, RailNetwork.Rail start) {
-        var visited = new HashSet<RailRouting.Key>();
+    static Set<RailRouting.Key> survey(ServerLevel level, RailNetwork.Rail start, @Nullable Set<Long> unloaded) {
+        var visited = new java.util.LinkedHashSet<RailRouting.Key>();
         visited.add(RailRouting.Key.of(start));
         Vec3 heading = heading(start);
         for (boolean end : new boolean[]{false, true}) {
@@ -52,7 +52,14 @@ final class TrackLocationSections {
             boolean exit = end;
             while (visited.size() < RailRouting.MAX_RAILS) {
                 var connections = RailNetwork.physicalConnections(level, rail, exit);
-                if (connections.size() != 1) break;
+                if (connections.size() != 1) {
+                    if (connections.isEmpty() && unloaded != null) {
+                        for (var cell : RailNetwork.portCells(rail.end(exit))) {
+                            if (!level.isLoaded(cell)) unloaded.add(ChunkPos.containing(cell).pack());
+                        }
+                    }
+                    break;
+                }
                 var next = connections.getFirst();
                 rail = next.rail();
                 if (!isStraight(level, rail) || Math.abs(heading(rail).dot(heading)) < 0.99999

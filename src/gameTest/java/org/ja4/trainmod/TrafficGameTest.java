@@ -383,6 +383,58 @@ final class TrafficGameTest {
         });
     }
 
+    static void signalInsideTurnout(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 142, 12));
+        var kind = TrackGeometry.Kind.TURNOUT_PARALLEL;
+        RailwayGameTests.piece(level, root, kind, 0, true);
+        CatenaryPowerGameTest.straightLine(level, root, -12, -1);
+        CatenaryPowerGameTest.straightLine(level, root.east(3), kind.parallelRun() + 1, kind.parallelRun() + 12);
+        var branch = RailRouting.physical(level, new RailRouting.Key(root, 1));
+        double signalDistance = branch.path().length - 0.5;
+        var ctc = TrafficControl.get(level);
+        var tower = ctc.place(root.west(4));
+        var stand = root.west();
+        var signal = root.east(4).south(kind.parallelRun());
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        test.assertTrue(ctc.pair(level, stand, tower, root, 0, 0, 0)
+            && ctc.pair(level, signal, tower, root, 1, 1, signalDistance), "Pair the stand and an exit signal on the turnout itself");
+
+        var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.north(7));
+        var flatcar = RailwayGameTests.vehicle(level, TrainVehicle.Kind.FLATCAR, root.north(4));
+        var operator = test.makeMockServerPlayerInLevel();
+        RailwayAdditionsGameTest.couple(operator, engine, 1, flatcar, -1);
+        test.assertTrue(engine.loadedTrain(level).contains(flatcar), "The flatcar leads on the approach to the turnout");
+        var destination = root.east(3).south(kind.parallelRun() + 9);
+        var path = RailRouting.findForService(level, flatcar.cursor(),
+            List.of(new RailRouting.Goal(new RailRouting.Key(destination, 0), 0.5, 0))).path();
+        test.assertTrue(path != null && !TrafficControl.approachPoints(level,
+            new RailRouting.Span(branch, 0, signalDistance, 1)).isEmpty() && TrafficControl.approachPoints(level,
+            new RailRouting.Span(branch, signalDistance, branch.path().length, 1)).isEmpty(),
+            "The route needs the points on the approach to the signal, and its reservation starts past the blades");
+        ctc.prepareServiceRoute(level, engine, path, false);
+        var turn = path.spans().stream().filter(span -> span.rail().root().equals(root)).findFirst().orElseThrow();
+        test.assertTrue(ctc.aspect(signal) == TrafficControl.Aspect.CLEAR
+            && level.getBlockState(root).getValue(BlockStateProperties.POWERED) && ctc.pointInterlocked(root)
+            && ctc.canFollow(level, engine, turn),
+            "Automatic dispatch clears the in-span signal and locks the branch alignment on its approach");
+
+        var terminal = station(test, destination, "Sage siding");
+        engine.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
+        engine.installService(new Timetable.Route(level.dimension().identifier(), List.of(terminal, terminal), false, "Branch service"), 0);
+        engine.toggleTrolley(level, operator);
+        level.getServer().getPlayerList().remove(operator);
+        test.succeedWhen(() -> {
+            test.assertTrue(engine.trafficSpeed() == 0 && flatcar.position().distanceToSqr(TrackGeometry.origin(destination)) < .0001,
+                "The automatic train shoves through the diverging points and stops on the branch. " + engine.trolleyDriverStatus());
+            engine.discard();
+            flatcar.discard();
+        });
+    }
+
     static void earlyDispatch(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(12, 15, 1));

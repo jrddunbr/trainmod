@@ -15,21 +15,26 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 final class RailwayConsoleScreen extends Screen {
     private static final Component TIMETABLE_NAME = Component.translatable("gui.trainmod.timetable_name");
+    private static final int FREIGHT_ROW_HEIGHT = 21;
     private static final int TIMETABLE_COLUMNS_TOP = 60;
     private static final int TIMETABLE_ROWS_TOP = 79;
 
+    private record FreightCaption(String label, String text, int x, int y, int width, int color) {}
     private record Caption(String text, int x, int y, int color) {}
     private record BoardControl(int node, ScreenRectangle bounds, Button button) {}
     private record InterlockingBlock(String name, ScreenRectangle bounds) {}
 
     private final String token;
     private RailwayConsole.Page page;
+    private final List<FreightCaption> freightCaptions = new ArrayList<>();
+    private final List<Integer> freightHeadings = new ArrayList<>();
     private final List<Track> tracks = new ArrayList<>();
     private final List<BoardControl> boardControls = new ArrayList<>();
     private final List<InterlockingBlock> interlockingBlocks = new ArrayList<>();
@@ -41,6 +46,8 @@ final class RailwayConsoleScreen extends Screen {
     private Point[] devicePoints = new Point[0];
     private boolean[] connected = new boolean[0];
     private int listPage;
+    private int freightOffset;
+    private int pickerOffset;
     private int refresh;
     private int left;
     private int top;
@@ -60,12 +67,26 @@ final class RailwayConsoleScreen extends Screen {
         if (gui.screen() instanceof RailwayConsoleScreen screen && screen.token.equals(view.token())) {
             var updated = RailwayConsole.decode(view);
             var focused = screen.field != null && screen.field.isFocused();
+            boolean enteringFreightForm = updated.freight() != null && updated.freight().submit() != null
+                && (screen.page.freight() == null || screen.page.freight().submit() == null);
             var focusedDevice = screen.boardControls.stream().filter(control -> control.button == screen.getFocused())
                 .map(control -> screen.page.nodes().get(control.node)).findFirst();
+            if (updated.freight() != null && updated.freight().nearby() != null
+                && (screen.page.freight() == null || !java.util.Objects.equals(screen.page.field(), updated.field())
+                    || !java.util.Objects.equals(freightFilter(screen.page), freightFilter(updated)))) screen.pickerOffset = 0;
+            if (!java.util.Objects.equals(screen.page.title(), updated.title())
+                || (screen.page.field() == null) != (updated.field() == null)) {
+                if (updated.freight() != null) screen.field = null;
+            }
+            if (updated.freight() != null && updated.freight().submit() == null
+                && screen.page.freight() != null && screen.page.freight().submit() == null
+                && updated.freight().rows().stream().filter(row -> row.depth() == 0).count()
+                    > screen.page.freight().rows().stream().filter(row -> row.depth() == 0).count())
+                screen.freightOffset = updated.freight().rows().size();
             screen.page = updated;
             if (updated.editor() != null || updated.trackSaveOptions()) screen.field = null;
             screen.rebuildWidgets();
-            if (focused && screen.field != null) screen.setInitialFocus(screen.field);
+            if ((focused || enteringFreightForm) && screen.field != null) screen.setInitialFocus(screen.field);
             else focusedDevice.ifPresent(device -> screen.boardControls.stream().filter(control -> {
                 var node = updated.nodes().get(control.node);
                 return control.button.isActive() && node.signal() == device.signal() && node.name().equals(device.name());
@@ -74,6 +95,10 @@ final class RailwayConsoleScreen extends Screen {
         } else {
             gui.setScreen(new RailwayConsoleScreen(view));
         }
+    }
+
+    private static String freightFilter(RailwayConsole.Page page) {
+        return page.freight() == null || page.freight().nearby() == null ? "" : page.freight().nearby().label();
     }
 
     @Override
@@ -98,10 +123,12 @@ final class RailwayConsoleScreen extends Screen {
 
     @Override
     protected void init() {
-        span = Math.min(page.board() ? 620 : page.editor() != null ? 480 : page.trackSaveOptions() ? 430 : 350, width - 16);
+        span = Math.min(page.board() ? 620 : page.editor() != null || page.freight() != null ? 480 : page.trackSaveOptions() ? 430 : 350, width - 16);
         panelHeight = Math.min(page.board() ? 360 : 270, height - 16);
         left = (width - span) / 2;
         top = (height - panelHeight) / 2;
+        freightCaptions.clear();
+        freightHeadings.clear();
         tracks.clear();
         boardControls.clear();
         interlockingBlocks.clear();
@@ -116,12 +143,76 @@ final class RailwayConsoleScreen extends Screen {
             board(existing);
         } else if (page.editor() != null) {
             timetable(page.editor(), existing);
+        } else if (page.freight() != null) {
+            freight(page.freight(), existing);
         } else if (page.survey() != null && page.survey().editable()) {
             surveyEditor(existingMilepost, existingLine);
         } else {
             list(existing);
         }
         button("Done", left + span - 60, top + panelHeight - 25, 52, 18, this::onClose);
+    }
+
+    private void freight(RailwayConsole.FreightEditor editor, String existing) {
+        int right = left + span - 12;
+        int footerY = top + panelHeight - 25;
+        int startY = top + 40;
+        boolean picker = editor.nearby() != null;
+        if (editor.submit() != null) {
+            int end = right;
+            if (picker) end = freightControl(editor.nearby(), end, startY, 106) - 4;
+            end = freightControl(editor.submit(), end, startY, 78) - 4;
+            if (end - left < 70) end = left + 78;
+            field = new EditBox(font, left + 12, startY, end - left - 12, 18, Component.literal(editor.submit().label()));
+            field.setMaxLength(48);
+            field.setValue(existing == null ? page.field() : existing);
+            if (picker) field.setHint(Component.literal("Name, equipment or X Y Z"));
+            addRenderableWidget(field);
+            startY += 24;
+        }
+        int visible = Math.max(1, (footerY - startY - 3) / FREIGHT_ROW_HEIGHT);
+        int max = Math.max(0, editor.rows().size() - visible);
+        int offset = Math.clamp(picker ? pickerOffset : freightOffset, 0, max);
+        if (picker) pickerOffset = offset;
+        else if (editor.submit() == null) freightOffset = offset;
+        for (int index = offset; index < Math.min(editor.rows().size(), offset + visible); index++) {
+            var row = editor.rows().get(index);
+            int y = startY + (index - offset) * FREIGHT_ROW_HEIGHT;
+            int x = left + 15 + 13 * row.depth();
+            int end = right - 2;
+            for (var control : row.controls().reversed()) end = freightControl(control, end, y + 1, 99) - 3;
+            String prefix = row.depth() == 0 ? "" : "• ";
+            String label = prefix + row.label();
+            int available = Math.max(0, end - x - 6);
+            var visibleLabel = font.width(label) <= available ? label : font.plainSubstrByWidth(label, Math.max(0, available - 7)) + "…";
+            freightCaptions.add(new FreightCaption(label, visibleLabel, x, y + 6, available, row.depth() == 0 ? 0xfff2e5c8 : 0xffc5d5d8));
+            if (row.depth() == 0) freightHeadings.add(y);
+        }
+        int x = left + 12;
+        for (var control : editor.footer()) {
+            int buttonWidth = Math.min(60, font.width(control.label()) + 10);
+            action(control.label(), x, footerY, buttonWidth, 18, control.action());
+            x += buttonWidth + 4;
+        }
+        if (max > 0) {
+            int arrows = Math.max(x, right - 96);
+            if (arrows + 37 <= right - 52) {
+                button("‹", arrows, footerY, 17, 18, () -> scrollFreight(-1)).active = offset > 0;
+                button("›", arrows + 19, footerY, 17, 18, () -> scrollFreight(1)).active = offset < max;
+            }
+        }
+    }
+
+    private int freightControl(RailwayConsole.Choice choice, int right, int y, int limit) {
+        int buttonWidth = Math.min(limit, font.width(choice.label()) + 10);
+        action(choice.label(), right - buttonWidth, y, buttonWidth, 18, choice.action());
+        return right - buttonWidth;
+    }
+
+    private void scrollFreight(int delta) {
+        if (page.freight().nearby() != null) pickerOffset += delta;
+        else freightOffset += delta;
+        rebuildWidgets();
     }
 
     private void timetable(RailwayConsole.Editor editor, String existing) {
@@ -301,7 +392,22 @@ final class RailwayConsoleScreen extends Screen {
     }
 
     @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (page.freight() != null && page.freight().submit() != null && field != null && field.isFocused()
+            && (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER)) {
+            send(page.freight().submit().action());
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (page.freight() != null && !page.freight().rows().isEmpty() && vertical != 0
+            && x >= left && x < left + span && y >= top && y < top + panelHeight) {
+            scrollFreight(vertical > 0 ? -1 : 1);
+            return true;
+        }
         if (!inGraph(x, y) || overflowX == 0 && overflowY == 0) return super.mouseScrolled(x, y, horizontal, vertical);
         if (overflowY == 0) horizontal += vertical;
         else scrollY = Math.clamp(scrollY - (int) Math.round(vertical * 20), 0, overflowY);
@@ -626,6 +732,14 @@ final class RailwayConsoleScreen extends Screen {
             scrollbar(graphics, false, scrollY, overflowY);
             if (!hover.isEmpty()) graphics.text(font, font.plainSubstrByWidth(hover, span - 24),
                 graphLeft() + 4, graphBottom() + 1, 0xfff1e6c8);
+        } else if (page.freight() != null) {
+            for (int y : freightHeadings) graphics.fill(left + 11, y, left + span - 11, y + 20, 0xff263840);
+            for (var caption : freightCaptions) {
+                graphics.text(font, caption.text(), caption.x(), caption.y(), caption.color());
+                if (!caption.text().equals(caption.label()) && mouseX >= caption.x() && mouseX < caption.x() + caption.width()
+                    && mouseY >= caption.y() - 4 && mouseY < caption.y() + 13)
+                    graphics.setTooltipForNextFrame(font, Component.literal(caption.label()), mouseX, mouseY);
+            }
         } else if (page.editor() != null) {
             var editor = page.editor();
             int column = (span - 24) / 2;

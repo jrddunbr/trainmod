@@ -43,10 +43,27 @@ final class RailwayConsole {
             return new Node(label, color, next, anchor, signal, interlocking, x, z, local, name, interlockingId, travelX, travelZ);
         }
     }
+    record FreightRow(String label, int depth, List<Choice> controls) {
+        FreightRow offset(int sequence) {
+            return new FreightRow(label, depth, controls.stream().map(choice -> offsetChoice(choice, sequence)).toList());
+        }
+    }
+    record FreightEditor(List<FreightRow> rows, List<Choice> footer, Choice submit, Choice nearby) {
+        FreightEditor offset(int sequence) {
+            return new FreightEditor(rows.stream().map(row -> row.offset(sequence)).toList(),
+                footer.stream().map(choice -> offsetChoice(choice, sequence)).toList(),
+                offsetChoice(submit, sequence), offsetChoice(nearby, sequence));
+        }
+    }
+
+    private static Choice offsetChoice(Choice choice, int sequence) {
+        return choice == null ? null : new Choice(choice.label(), choice.action() + sequence);
+    }
+
     record Survey(String milepost, String line, boolean editable) {}
     record Page(String title, String note, String field, List<Choice> choices, List<Node> nodes,
                 List<TrafficDiagram.Edge> edges, boolean refresh, boolean board, Editor editor, Survey survey,
-                boolean trackSaveOptions) {}
+                boolean trackSaveOptions, FreightEditor freight) {}
     record View(String token, String data) implements CustomPacketPayload {
         static final Type<View> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Trainmod.ID, "railway_view"));
         @Override public Type<View> type() { return TYPE; }
@@ -82,6 +99,7 @@ final class RailwayConsole {
         String field;
         boolean refresh;
         Editor editor;
+        FreightEditor freight;
         Survey survey;
         boolean trackSaveOptions;
         BoardActions boardActions;
@@ -150,7 +168,8 @@ final class RailwayConsole {
         var choices = builder.choices.stream().map(choice -> new Choice(choice.label, session.sequence + choice.action)).toList();
         var nodes = builder.nodes.stream().map(node -> node.withAction(node.action >= 0 ? session.sequence + node.action : -1)).toList();
         var page = new Page(builder.title, builder.note, builder.field, choices, nodes, builder.edges, builder.refresh, builder.boardActions != null,
-            builder.editor == null ? null : builder.editor.offset(session.sequence), builder.survey, builder.trackSaveOptions);
+            builder.editor == null ? null : builder.editor.offset(session.sequence), builder.survey, builder.trackSaveOptions,
+            builder.freight == null ? null : builder.freight.offset(session.sequence));
         PacketDistributor.sendToPlayer(player, new View(session.token, JSON.toJson(page)));
     }
 
@@ -375,6 +394,249 @@ final class RailwayConsole {
         }
     }
 
+    private static final class FreightDraft {
+        final List<FreightStepDraft> steps = new ArrayList<>();
+        String name = "";
+        boolean loop = true;
+        FreightStepDraft picker;
+        FreightStepDraft editingWait;
+        boolean renaming;
+        boolean nearby;
+        String query = "";
+        String error = "";
+
+        FreightDraft(FreightSchedule.Route original) {
+            if (original == null) return;
+            name = original.name();
+            loop = original.loop();
+            original.steps().forEach(value -> steps.add(new FreightStepDraft(value)));
+        }
+    }
+
+    private static final class FreightStepDraft {
+        final List<FreightSchedule.Site> sites = new ArrayList<>();
+        boolean loading;
+        boolean rotating;
+        boolean condition;
+        boolean depart;
+        int seconds = 15;
+
+        FreightStepDraft(boolean loading) { this.loading = loading; }
+
+        FreightStepDraft(FreightSchedule.Step value) {
+            this(value.loading());
+            rotating = value.roundRobin();
+            condition = value.waitFor() != FreightSchedule.Wait.TIMED;
+            depart = value.departOnTimeout();
+            seconds = value.seconds();
+            sites.addAll(value.sites());
+        }
+
+        FreightSchedule.Step saved() {
+            var wait = !condition ? FreightSchedule.Wait.TIMED : loading ? FreightSchedule.Wait.FULL : FreightSchedule.Wait.EMPTY;
+            return new FreightSchedule.Step(loading, rotating, wait, seconds, depart, sites);
+        }
+    }
+
+    static void freightSchedule(ServerPlayer player, InteractionHand hand) {
+        var level = player.level();
+        var stack = player.getItemInHand(hand);
+        var original = stack.get(Trainmod.FREIGHT_ROUTE.get());
+        var draft = new FreightDraft(original != null && original.dimension().equals(level.dimension().identifier()) ? original : null);
+        open(player, () -> player.level() == level && player.getItemInHand(hand) == stack,
+            () -> freightPage(player, stack, draft));
+    }
+
+    private static Builder freightPage(ServerPlayer player, ItemStack stack, FreightDraft draft) {
+        if (draft.picker != null) return freightPicker(player, draft);
+        var page = new Builder("Freight Schedule");
+        page.note = draft.error;
+        if (draft.renaming) {
+            page.field = draft.name;
+            page.freight = new FreightEditor(List.of(), List.of(freightChoice(page, "Back", ignored -> draft.renaming = false)),
+                freightChoice(page, "Apply name", name -> {
+                    draft.name = Timetable.cleanName(name);
+                    draft.renaming = false;
+                }), null);
+            return page;
+        }
+        if (draft.editingWait != null) return freightWait(page, draft);
+        var level = player.level();
+        var footer = new ArrayList<Choice>();
+        footer.add(freightChoice(page, "Save", ignored -> {
+            var route = new FreightSchedule.Route(level.dimension().identifier(), draft.name, draft.loop,
+                draft.steps.stream().map(FreightStepDraft::saved).toList());
+            if (!route.usable(level)) {
+                draft.error = "Add a destination to each step. Passenger station signs require a timed wait.";
+                return;
+            }
+            stack.set(Trainmod.FREIGHT_ROUTE.get(), route);
+            draft.name = route.name();
+            draft.error = "";
+            player.sendOverlayMessage(Component.literal("Freight schedule saved"));
+        }));
+        footer.add(freightChoice(page, "+ Pickup", ignored -> addFreightStep(draft, true)));
+        footer.add(freightChoice(page, "+ Dropoff", ignored -> addFreightStep(draft, false)));
+        var rows = new ArrayList<FreightRow>();
+        String name = draft.name.isBlank() || draft.name.equals(page.title) ? "Schedule settings" : draft.name;
+        rows.add(new FreightRow(name, 0, List.of(
+            freightChoice(page, "Rename", ignored -> draft.renaming = true),
+            freightChoice(page, draft.loop ? "Loop" : "Run once", ignored -> draft.loop = !draft.loop))));
+        var named = TrackLocationSections.index(level, StationDestinations.get(level).cabDestinations());
+        for (int index = 0; index < draft.steps.size(); index++) {
+            appendFreightStep(level, page, draft, rows, index, named);
+        }
+        page.freight = new FreightEditor(rows, footer, null, null);
+        return page;
+    }
+
+    private static void appendFreightStep(net.minecraft.server.level.ServerLevel level, Builder page, FreightDraft draft,
+                                          List<FreightRow> rows, int index, java.util.Map<RailRouting.Key, List<TrackLocationSections.Name>> named) {
+        var step = draft.steps.get(index);
+        var order = new ArrayList<Choice>();
+        freightOrder(page, draft.steps, index, order);
+        order.add(freightChoice(page, "Remove", ignored -> draft.steps.remove(index)));
+        rows.add(new FreightRow((index + 1) + ". " + (step.loading ? "Pickup" : "Dropoff"), 0, order));
+        rows.add(new FreightRow("Site selection", 1, List.of(
+            freightChoice(page, step.rotating ? "Round-robin" : "Priority order", ignored -> step.rotating = !step.rotating))));
+        rows.add(new FreightRow(step.condition && step.seconds == 0 ? "Wait · Unlimited"
+            : (step.condition ? "Wait · " + step.seconds + " s timeout" : "Wait · " + step.seconds + " s per car"), 1, List.of(
+            freightChoice(page, !step.condition ? "Timed" : step.loading ? "Until full" : "Until empty", ignored -> {
+                step.condition = !step.condition;
+                if (!step.condition && step.seconds == 0) step.seconds = 15;
+            }), freightChoice(page, "Set time", ignored -> {
+                draft.error = "";
+                draft.editingWait = step;
+            }))));
+        if (step.condition && step.seconds > 0)
+            rows.add(new FreightRow("On timeout", 1, List.of(
+                freightChoice(page, step.depart ? "Depart" : "Hold", ignored -> step.depart = !step.depart))));
+        var add = step.sites.size() >= FreightSchedule.MAX_SITES ? List.<Choice>of()
+            : List.of(freightChoice(page, "+ Add site", ignored -> {
+                draft.picker = step;
+                draft.query = "";
+                draft.nearby = false;
+                draft.error = "";
+            }));
+        rows.add(new FreightRow(step.sites.isEmpty() ? "No destinations" : "Destinations", 1, add));
+        for (int siteIndex = 0; siteIndex < step.sites.size(); siteIndex++) {
+            int at = siteIndex;
+            var site = step.sites.get(at);
+            var controls = new ArrayList<Choice>();
+            controls.add(freightChoice(page, site.redstone() ? "Needs redstone" : "Always eligible",
+                ignored -> step.sites.set(at, new FreightSchedule.Site(site.pos(), site.sign(), !site.redstone()))));
+            freightOrder(page, step.sites, at, controls);
+            controls.add(freightChoice(page, "×", ignored -> step.sites.remove(at)));
+            String name = site.sign().isEmpty() && level.isLoaded(site.pos())
+                && level.getBlockEntity(site.pos()) instanceof CargoStation.Machine machine ? FreightLocations.label(level, machine, named) : site.name(level);
+            rows.add(new FreightRow(name, 2, controls));
+        }
+    }
+
+    private static <T> void freightOrder(Builder page, List<T> list, int index, List<Choice> controls) {
+        if (index > 0) controls.add(freightChoice(page, "↑", ignored -> java.util.Collections.swap(list, index, index - 1)));
+        if (index + 1 < list.size()) controls.add(freightChoice(page, "↓", ignored -> java.util.Collections.swap(list, index, index + 1)));
+    }
+
+    private static Builder freightWait(Builder page, FreightDraft draft) {
+        var step = draft.editingWait;
+        page.note = !draft.error.isEmpty() ? draft.error : step.condition ? "Timeout in seconds. Zero waits indefinitely."
+            : "Seconds to wait at each car.";
+        page.field = Integer.toString(step.seconds);
+        page.freight = new FreightEditor(List.of(), List.of(freightChoice(page, "Back", ignored -> {
+            draft.editingWait = null;
+            draft.error = "";
+        })), freightChoice(page, "Apply", input -> {
+            try {
+                int seconds = Integer.parseInt(input.trim());
+                if (seconds >= (step.condition ? 0 : 1) && seconds <= FreightSchedule.MAX_WAIT_SECONDS) {
+                    step.seconds = seconds;
+                    draft.editingWait = null;
+                    draft.error = "";
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            draft.error = "Enter a whole number from " + (step.condition ? 0 : 1) + " to " + FreightSchedule.MAX_WAIT_SECONDS + ".";
+        }), null);
+        return page;
+    }
+
+    private static Builder freightPicker(ServerPlayer player, FreightDraft draft) {
+        var level = player.level();
+        var step = draft.picker;
+        var page = new Builder(step.loading ? "Choose a pickup site" : "Choose a dropoff site");
+        page.field = draft.query;
+        var sites = FreightLocations.find(player, step.loading, !step.condition, draft.nearby, draft.query, step.sites);
+        page.note = !draft.error.isEmpty() ? draft.error : sites.isEmpty() ? "No matching locations."
+            : sites.size() == FreightLocations.MAX_RESULTS ? "Showing the nearest matches. Search to narrow the list."
+            : draft.nearby ? "Equipment within 5 blocks" : step.condition ? "Cargo equipment and named tracks" : "Cargo equipment and named stops";
+        var rows = new ArrayList<FreightRow>();
+        for (var location : sites) {
+            var site = location.site();
+            rows.add(new FreightRow(location.label(), 1, List.of(freightChoice(page, "Add", ignored -> {
+                if (!FreightLocations.available(player, site, step.loading, !step.condition, draft.nearby)) {
+                    draft.error = "That location is no longer available.";
+                    return;
+                }
+                step.sites.add(site);
+                draft.picker = null;
+                draft.error = "";
+            }))));
+        }
+        var back = freightChoice(page, "Back", ignored -> {
+            draft.picker = null;
+            draft.error = "";
+        });
+        page.freight = new FreightEditor(rows, List.of(back), freightChoice(page, "Search", input -> {
+            draft.query = input.strip();
+            draft.error = "";
+        }), freightChoice(page, draft.nearby ? "Show all sites" : "Within 5 blocks", input -> {
+            draft.query = input.strip();
+            draft.nearby = !draft.nearby;
+            draft.error = "";
+        }));
+        return page;
+    }
+
+    private static Choice freightChoice(Builder page, String label, Consumer<String> action) {
+        return new Choice(label, page.action(action));
+    }
+
+    private static void addFreightStep(FreightDraft draft, boolean loading) {
+        if (draft.steps.size() >= FreightSchedule.MAX_STEPS) return;
+        draft.steps.add(new FreightStepDraft(loading));
+        draft.error = "";
+    }
+
+    static void installFreight(ServerPlayer player, TrainVehicle car, InteractionHand hand) {
+        var route = player.getItemInHand(hand).get(Trainmod.FREIGHT_ROUTE.get());
+        if (route == null || !route.usable(player.level())) {
+            player.sendOverlayMessage(Component.literal("Set up a freight schedule for this dimension first"));
+            return;
+        }
+        if (!canChooseDestination(player, car) || Math.abs(car.trafficSpeed()) > 0.001) {
+            player.sendOverlayMessage(Component.literal("Put the stopped locomotive in manual mode before installing a schedule"));
+            return;
+        }
+        car.installService(route);
+        roadService(player, car);
+    }
+
+    static void roadService(ServerPlayer player, TrainVehicle car) {
+        var level = player.level();
+        open(player, () -> player.level() == level && car.isAlive() && player.distanceToSqr(car) <= 64, () -> {
+            var page = new Builder("Locomotive service");
+            page.note = car.serviceName().isEmpty() ? "Install a timetable or freight schedule." : car.serviceName() + " · " + car.trolleyDriverStatus();
+            page.refresh = true;
+            if (!car.trolleyAutomatic() && !car.serviceName().isEmpty())
+                page.choice("Start automatic service", ignored -> car.toggleTrolley(level, player));
+            if (car.hasAssignedRoadCrew())
+                page.choice("Switch to manual", ignored -> car.releaseServiceCrew(level, player));
+            return page;
+        });
+    }
+
     static void ticket(ServerPlayer player, BlockPos pos) {
         var level = player.level();
         open(player, () -> player.level() == level && near(player, pos) && level.getBlockState(pos).is(Trainmod.TICKET_BOOTH.get()), () -> {
@@ -398,8 +660,9 @@ final class RailwayConsole {
         var route = Timetable.ensureNamed(level, stack).withReturn();
         var pager = new Pager();
         open(player, () -> player.level() == level && car.isAlive() && player.distanceToSqr(car) <= 64
-            && player.getItemInHand(hand) == stack && !car.inAutomaticService(level), () -> {
-                var page = new Builder("Motor coach timetable");
+            && player.getItemInHand(hand) == stack && !car.inAutomaticService(level)
+            && (!car.roadLocomotive() || Math.abs(car.trafficSpeed()) <= 0.001), () -> {
+                var page = new Builder(car.roadLocomotive() ? "Locomotive timetable" : "Motor coach timetable");
                 page.note = "Choose the station where this run begins.";
                 int size = route.stops().size() - 1;
                 for (int i = pager.start(); i < pager.end(size); i++) {
@@ -407,7 +670,8 @@ final class RailwayConsole {
                     var stop = StationDestinations.get(level).byId(route.stops().get(i));
                     if (stop != null) page.choice((i + 1) + ". " + stop.name(), ignored -> {
                         car.installService(route, stopIndex);
-                        player.sendOverlayMessage(Component.literal("Timetable installed. Use the cab lever to start service."));
+                        if (car.roadLocomotive()) roadService(player, car);
+                        else player.sendOverlayMessage(Component.literal("Timetable installed. Use the cab lever to start service."));
                     });
                 }
                 if (pager.index > 0) page.choices.add(new Choice("‹ Previous stops", pager.back(page)));
@@ -493,7 +757,7 @@ final class RailwayConsole {
         });
     }
 
-    private static BlockPos parseCoordinates(String text) {
+    static BlockPos parseCoordinates(String text) {
         var parts = text.strip().split("[,\\s]+");
         if (parts.length != 3) return null;
         try {

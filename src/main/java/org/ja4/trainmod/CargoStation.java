@@ -852,6 +852,68 @@ final class CargoStation extends BaseEntityBlock {
             return null;
         }
 
+        RailNetwork.@Nullable Position freightSpot(ServerLevel level) {
+            if (crate()) return SideCargoTransfer.freightSpot(level, worldPosition);
+            var track = kind.dock() ? dockTrack(level) : center();
+            if (track == null || !level.isLoaded(track)) return null;
+            var rail = RailNetwork.railAt(level, track);
+            if (rail == null || !rail.levelStraight()) return null;
+            return new RailNetwork.Position(rail, rail.project(TrackGeometry.origin(track)), 1);
+        }
+
+        boolean canSpot(ServerLevel level, RailNetwork.Position spot, TrainVehicle car) {
+            return kind.accepts(car) && (!crate() || SideCargoTransfer.besideTrack(level, worldPosition, spot, car.stockLength()));
+        }
+
+        String placementStatus(ServerLevel level, RailNetwork.@Nullable Position spot) {
+            if (spot == null) return "menu.trainmod.cargo_status_no_track";
+            if (crate()) {
+                if (!SideCargoTransfer.besideTrack(level, worldPosition, spot,
+                    Math.min(TrainVehicle.Kind.FLATCAR.length, TrainVehicle.Kind.BOXCAR.length)))
+                    return "menu.trainmod.cargo_status_platform";
+                if (requiresPower && !level.hasNeighborSignal(worldPosition)) return "menu.trainmod.cargo_status_redstone";
+                if (!SideCargoTransfer.besideTrack(level, worldPosition, spot, TrainVehicle.Kind.LONG_FLATCAR.length))
+                    return "menu.trainmod.cargo_status_short";
+            } else if (!kind.dock() && !completeStation(level)) {
+                return "menu.trainmod.cargo_status_incomplete";
+            }
+            return loading ? "menu.trainmod.cargo_status_load" : "menu.trainmod.cargo_status_unload";
+        }
+
+        boolean canTransferAt(ServerLevel level) {
+            return crate() || kind.dock() || completeStation(level);
+        }
+
+        private boolean completeStation(ServerLevel level) {
+            var center = center();
+            var facing = facing();
+            var station = (CargoStation) getBlockState().getBlock();
+            for (int part = 0; part < kind.frameParts(modern()); part++) {
+                var state = getBlockState().setValue(PART, part);
+                var pos = station.offset(state).from(center, facing, 1);
+                if (!level.isLoaded(pos) || level.getBlockState(pos) != state) return false;
+            }
+            for (int slot = 0; slot < kind.trackCount(); slot++) {
+                if (slot >= CRADLE_TRACK && (rails & 1 << slot) == 0) continue;
+                var cell = center.relative(facing, TRACK_OFFSETS.get(slot));
+                if (!level.isLoaded(cell) || !straight(level, cell, facing)) return false;
+            }
+            return true;
+        }
+
+        boolean freightDone(TrainVehicle car, FreightSchedule.Wait wait) {
+            if (wait == FreightSchedule.Wait.TIMED) return false;
+            if (kind.fluid) {
+                var contents = car.tank.getResource(0);
+                return wait == FreightSchedule.Wait.EMPTY ? contents.isEmpty() || !permits(contents)
+                    : permits(contents) && car.tank.getAmountAsInt(0) >= CAR_TANK_CAPACITY;
+            }
+            if (wait == FreightSchedule.Wait.EMPTY)
+                return car.cargo.getItems().stream().noneMatch(stack -> !stack.isEmpty() && permits(ItemResource.of(stack)));
+            return car.cargo.getItems().stream().allMatch(stack -> !stack.isEmpty()
+                && stack.getCount() >= Math.min(stack.getMaxStackSize(), car.cargo.getMaxStackSize(stack)));
+        }
+
         private void transferAtTrack(ServerLevel level, BlockPos center, Direction facing) {
             var point = TrackGeometry.origin(center);
             boolean rotary = kind == Kind.ROTARY_UNLOADER;

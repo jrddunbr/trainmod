@@ -1,12 +1,14 @@
 package org.ja4.trainmod;
 
 import com.mojang.serialization.Codec;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -20,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 final class TrolleyOperation {
     private static final int DWELL = 15 * 20;
     private static final double LOOK_AHEAD = 24;
+    private static final int MAX_FREIGHT_SURVEY_CHUNKS = 96;
     private static final double RESTRICTED_SPEED_LOOK_AHEAD = 16;
     private static final double SERVICE_BRAKE = 0.0045;
     private static final double BRAKE_RELEASE_SPEED = 0.025;
@@ -56,13 +59,16 @@ final class TrolleyOperation {
     }
 
     private Timetable.@Nullable Route route;
+    private @Nullable FreightRun freight;
     private int next;
     private int dwell;
+    private int freightProbe;
     private String stationName = "";
     private boolean departed;
     private boolean arrivalChimed;
     private boolean running;
     private boolean automatic;
+    private boolean crewAssigned;
     private final Map<UUID, UUID> riders = new HashMap<>();
     private final Set<Long> searchingChunks = new LinkedHashSet<>();
     private long nextSearch;
@@ -71,10 +77,14 @@ final class TrolleyOperation {
     private Set<Long> returnChunks = Set.of();
     private boolean changedEnds;
     private List<RailRouting.Goal> berths;
+    private List<RailRouting.Goal> rearBerths;
     private int travel = 1;
     private String status = "";
 
     void install(Timetable.Route route, int start) {
+        freight = null;
+        crewAssigned = true;
+        status = "";
         this.route = route.named().from(start);
         next = 0;
         dwell = 0;
@@ -84,14 +94,36 @@ final class TrolleyOperation {
         path = null;
         resetReversal();
         berths = null;
+        rearBerths = null;
         searchingChunks.clear();
     }
 
+    void install(FreightSchedule.Route schedule) {
+        route = null;
+        freight = new FreightRun(schedule);
+        crewAssigned = true;
+        status = "";
+    }
+
+    boolean crewAssigned() { return crewAssigned; }
+
+    boolean passengerService() { return route != null; }
+
+    String serviceName() { return freight != null ? freight.route.name() : route == null ? "" : route.name(); }
+
+    String freightDestination(ServerLevel level) {
+        return freight != null && !freight.finished() && freight.site >= 0 ? freight.selected().name(level) : "";
+    }
+
     boolean start(ServerLevel level, TrainVehicle trolley) {
-        if (route == null || !route.closed() || !route.belongsTo(level)) return false;
+        if (freight == null ? route == null || !route.closed() || !route.belongsTo(level) : !freight.route.usable(level))
+            return false;
+        if (freight != null) freight.restart(trolley.loadedTrain(level).stream().map(TrainVehicle::getUUID).toList());
+        TrafficControl.get(level).cancelCabApproach(level, trolley);
         next = 0;
         running = true;
         automatic = true;
+        crewAssigned = true;
         dwell = 0;
         departed = false;
         arrivalChimed = false;
@@ -99,12 +131,15 @@ final class TrolleyOperation {
         path = null;
         resetReversal();
         berths = null;
+        rearBerths = null;
         status = "Preparing to depart";
         nextSearch = 0;
+        freightProbe = 0;
         searchingChunks.clear();
         riders.clear();
         for (var car : trolley.loadedTrain(level)) for (var passenger : List.copyOf(car.getPassengers()))
-            if (passenger instanceof Player player && !car.hasGoldenRide(player)) player.stopRiding();
+            if (passenger instanceof Player player && (freight != null ? car == trolley : !car.hasGoldenRide(player) || car == trolley && trolley.roadLocomotive()))
+                player.stopRiding();
         updateTickets(level, trolley, Set.of());
         return true;
     }
@@ -118,8 +153,10 @@ final class TrolleyOperation {
     boolean reversing() { return travel < 0; }
 
     void switchToManual(ServerLevel level, TrainVehicle trolley) {
-        stop(level, trolley, "Service ended");
+        if (automatic) stop(level, trolley, "Service ended");
+        else status = "Manual driving";
         automatic = false;
+        crewAssigned = false;
     }
 
     void stop(ServerLevel level, TrainVehicle trolley, String why) {
@@ -129,8 +166,10 @@ final class TrolleyOperation {
         path = null;
         resetReversal();
         berths = null;
+        rearBerths = null;
         searchingChunks.clear();
-        unload(level, trolley, why);
+        if (passengerService()) unload(level, trolley, why);
+        TrafficControl.get(level).cancelCabApproach(level, trolley);
         TrolleyTickets.update(level, trolley.getUUID(), Set.of());
     }
 
@@ -184,7 +223,8 @@ final class TrolleyOperation {
             int seconds = (dwell + 19) / 20;
             return "Stopped at " + stationName + " for " + seconds + (seconds == 1 ? " more second" : " more seconds");
         }
-        return status.isEmpty() ? "Preparing the motor coach" : status;
+        if (!running && crewAssigned && status.isEmpty() && !serviceName().isEmpty()) return "Ready to start " + serviceName();
+        return status.isEmpty() ? "Preparing the train" : status;
     }
 
     void held(String reason) { if (running && dwell == 0) status = reason; }
@@ -192,6 +232,7 @@ final class TrolleyOperation {
     Movement movement(ServerLevel level, TrainVehicle trolley, RailNetwork.Position front,
                       RailNetwork.@Nullable Position rear, double trainLength) {
         if (!running) return Movement.STOP;
+        if (freight != null) return rear == null ? Movement.STOP : freightMovement(level, trolley, front, rear, trainLength, freight);
         if (dwell > 0) {
             dwell--;
             return Movement.STOP;
@@ -209,7 +250,9 @@ final class TrolleyOperation {
         if (berths == null) {
             // Recheck the platform after the station's chunk loads.
             if (level.isLoaded(station.sign())) {
-                berths = StationDestinations.berths(level, station, trolley.kind.length, trainLength);
+                berths = StationDestinations.berths(level, station, trolley.automaticEndLength(level, 1), trainLength);
+                rearBerths = trolley.roadLocomotive()
+                    ? StationDestinations.berths(level, station, trolley.automaticEndLength(level, -1), trainLength) : berths;
                 path = null;
                 nextSearch = 0;
             }
@@ -229,8 +272,11 @@ final class TrolleyOperation {
             }
             return Movement.STOP;
         }
-        if (reverseAt == null && trolley.trafficSpeed() == 0 && (atGoal(level, cursor, goals)
-            || canChangeDirection && (atGoal(level, front, goals) || atGoal(level, rear, goals)))) {
+        var frontGoals = goals;
+        var rearGoals = rearBerths == null ? goals : rearBerths;
+        if (reverseAt == null && trolley.trafficSpeed() == 0
+            && ((canChangeDirection || travel > 0) && atGoal(level, front, frontGoals)
+                || (canChangeDirection || travel < 0) && atGoal(level, rear, rearGoals))) {
             arrive(level, trolley, station);
             return Movement.STOP;
         }
@@ -244,16 +290,22 @@ final class TrolleyOperation {
             double reversalLength = rear != null && reverseAt == null && !changedEnds ? trainLength : 0;
             var dispatch = TrafficControl.get(level);
             var occupied = dispatch.occupiedRoutes(level, trolley);
-            var plan = dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, occupied);
+            var plan = trolley.roadLocomotive() && rear != null
+                ? dispatch.planFromEitherEnd(level, trolley, front, rear, travel, canChangeDirection,
+                    reverseAt == null ? frontGoals : routeGoals, reverseAt == null ? rearGoals : routeGoals, reversalLength, occupied)
+                : dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, occupied);
             var result = plan.search();
             if (result.path() == null && !occupied.isEmpty()) {
                 // A train with no clear alternative can still approach its next signal and wait for traffic.
-                plan = dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, List.of());
+                plan = trolley.roadLocomotive() && rear != null
+                    ? dispatch.planFromEitherEnd(level, trolley, front, rear, travel, canChangeDirection,
+                        reverseAt == null ? frontGoals : routeGoals, reverseAt == null ? rearGoals : routeGoals, reversalLength, List.of())
+                    : dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, List.of());
                 result = plan.search();
             }
             if (result.path() == null && remaining == null && trolley.trafficSpeed() == 0) {
-                var recovered = dispatch.recoverServiceAlignment(level, trolley, front, rear, travel, canChangeDirection,
-                    routeGoals, reversalLength);
+                var recovered = trolley.roadLocomotive() ? null : dispatch.recoverServiceAlignment(level, trolley, front, rear, travel,
+                    canChangeDirection, routeGoals, reversalLength);
                 if (recovered != null) {
                     plan = recovered;
                     result = recovered.search();
@@ -271,7 +323,8 @@ final class TrolleyOperation {
                     path = null;
                     return Movement.STOP;
                 }
-                if (dispatch.serviceRouteExists(level, front, rear, travel, canChangeDirection, routeGoals, reversalLength, trolley.kind.length)) {
+                if (dispatch.serviceRouteExists(level, trolley, front, rear, travel, canChangeDirection,
+                    reverseAt == null ? frontGoals : routeGoals, reverseAt == null ? rearGoals : routeGoals, reversalLength)) {
                     status = "Waiting for dispatch to line a route to " + station.name();
                     return Movement.STOP;
                 }
@@ -307,9 +360,312 @@ final class TrolleyOperation {
         return movement;
     }
 
+    private record FreightBerth(FreightSchedule.Site site, CargoStation.@Nullable Machine machine,
+                                RailNetwork.Position marker, List<TrainVehicle> cars) {
+        TrainVehicle car(int index) { return cars.get(index); }
+    }
+
+    private @Nullable FreightBerth freightBerth(ServerLevel level, FreightSchedule.Site site, FreightSchedule.Step step,
+                                               List<TrainVehicle> consist, TrainVehicle engine, @Nullable BlockPos equipment) {
+        if (equipment == null && site.sign().isPresent()) {
+            var stop = freightStop(level, site);
+            if (step.waitFor() != FreightSchedule.Wait.TIMED || stop == null) return null;
+            var rail = RailRouting.physical(level, stop.key());
+            return rail == null ? null : new FreightBerth(site, null,
+                new RailNetwork.Position(rail, stop.distance(), 1), List.of(engine));
+        }
+        if (!(level.getBlockEntity(equipment == null ? site.pos() : equipment) instanceof CargoStation.Machine machine)) return null;
+        return freightBerth(level, site, step, consist, machine);
+    }
+
+    private @Nullable FreightBerth freightBerth(ServerLevel level, FreightSchedule.Site site, FreightSchedule.Step step,
+                                               List<TrainVehicle> consist, CargoStation.Machine machine) {
+        if (machine.loading() != step.loading() || !machine.canTransferAt(level)) return null;
+        var spot = machine.freightSpot(level);
+        if (spot == null) return null;
+        var cars = consist.stream().filter(car -> machine.canSpot(level, spot, car)).toList();
+        return cars.isEmpty() ? null : new FreightBerth(site, machine, spot, cars);
+    }
+
+    private static StationDestinations.@Nullable Stop freightStop(ServerLevel level, FreightSchedule.Site site) {
+        var stop = StationDestinations.get(level).at(site.pos());
+        return stop != null && site.sign().filter(stop.id()::equals).isPresent() ? stop : null;
+    }
+
+    private Movement freightMovement(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                     RailNetwork.Position rear, double length, FreightRun run) {
+        if (!run.route.dimension().equals(level.dimension().identifier()) || run.finished()) {
+            stop(level, train, run.finished() ? "Freight service finished" : "Freight schedule belongs to another dimension");
+            return Movement.STOP;
+        }
+        if (TrolleyTickets.restoring(level, train.getUUID())) return Movement.STOP;
+        var cars = train.loadedTrain(level);
+        if (!run.consist.equals(cars.stream().map(TrainVehicle::getUUID).toList())) {
+            stopAndReleaseControl(level, train, "Freight consist changed. Check the train before restarting.");
+            return Movement.STOP;
+        }
+        var now = level.getGameTime();
+        if (run.site >= 0 && run.selected().sign().isPresent() && !run.resolved && !run.committed) run.resetVisit();
+        if (run.site < 0) {
+            if (now < nextSearch) return Movement.STOP;
+            nextSearch = now + 10;
+            var plan = selectFreightSite(level, train, front, rear, length, run, cars);
+            if (plan == null) return Movement.STOP;
+            acceptFreightPath(level, train, plan, run);
+        }
+        var site = run.selected();
+        if (!run.committed && (run.abandoning || level.isLoaded(site.pos()) && site.redstone() && !level.hasNeighborSignal(site.pos()))) {
+            run.abandoning = true;
+            status = "Service request withdrawn at " + site.name(level);
+            if (train.trafficSpeed() != 0) {
+                var remaining = remainder(travel > 0 ? front : rear);
+                if (remaining == null) return Movement.STOP;
+                var authority = movementAuthority(level, train, authority(level, train, remaining), remaining.length());
+                return new Movement(travel, authority.distance(), 0);
+            }
+            run.resetVisit();
+            clearFreightPath(level, train);
+            nextSearch = 0;
+            return Movement.STOP;
+        }
+        if (!level.isLoaded(site.pos()) || run.machine != null && !level.isLoaded(run.machine)) {
+            var chunks = freightChunks(site);
+            if (run.machine != null) chunks.add(ChunkPos.containing(run.machine).pack());
+            updateTickets(level, train, chunks);
+            status = "Checking freight berth " + site.name(level);
+            return Movement.STOP;
+        }
+        var berth = freightBerth(level, site, run.current(), cars, train, run.machine);
+        if (berth == null || run.spot >= berth.cars().size()) {
+            if (run.committed) {
+                status = "Freight berth changed. Check " + site.name(level);
+            } else {
+                run.abandoning = true;
+            }
+            return Movement.STOP;
+        }
+        if (reverseAt != null && atGoal(level, travel > 0 ? front : rear, List.of(reverseAt))) {
+            if (train.trafficSpeed() == 0) {
+                TrafficControl.get(level).changeServiceEnds(level, train);
+                travel = -travel;
+                changedEnds = true;
+                reverseAt = null;
+                path = null;
+                nextSearch = 0;
+            }
+            return Movement.STOP;
+        }
+        var car = berth.car(run.spot);
+        var position = car.cursor();
+        boolean atSpot = position != null && position.point().distanceToSqr(berth.marker.point()) < STOP_TOLERANCE * STOP_TOLERANCE;
+        if (reverseAt == null && train.trafficSpeed() == 0 && atSpot) {
+            run.committed = true;
+            workFreightBerth(level, train, run, berth, car);
+            return Movement.STOP;
+        }
+        if (run.elapsed >= 0) {
+            status = "Freight car no longer aligned at " + site.name(level);
+            return Movement.STOP;
+        }
+        var remaining = remainder(travel > 0 ? front : rear);
+        if (remaining == null && now >= nextSearch) {
+            nextSearch = now + 10;
+            var dispatch = TrafficControl.get(level);
+            var plan = freightPlan(level, train, front, rear, length, berth, run.spot, dispatch.occupiedRoutes(level, train));
+            if (plan.search().path() == null && plan.search().unloaded().isEmpty())
+                plan = freightPlan(level, train, front, rear, length, berth, run.spot, List.of());
+            if (plan.search().path() == null) {
+                var chunks = freightChunks(site);
+                addSearchChunks(chunks, plan.search().unloaded());
+                updateTickets(level, train, chunks);
+                status = "Waiting for a route to " + site.name(level);
+                return Movement.STOP;
+            }
+            acceptFreightPath(level, train, plan, run);
+            remaining = plan.search().path();
+        }
+        if (remaining == null) return Movement.STOP;
+        status = "Heading to " + site.name(level);
+        var authority = authority(level, train, remaining);
+        TrafficControl.get(level).prepareServiceRoute(level, train, authority, changedEnds);
+        return movementAuthority(level, train, authority, remaining.length());
+    }
+
+    private TrafficControl.@Nullable ServicePlan selectFreightSite(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                                                  RailNetwork.Position rear, double length, FreightRun run,
+                                                                  List<TrainVehicle> cars) {
+        var occupied = TrafficControl.get(level).occupiedRoutes(level, train);
+        String missingEquipment = "";
+        boolean noCars = false;
+        for (; freightProbe < run.current().sites().size(); freightProbe++) {
+            int candidate = run.candidate(freightProbe);
+            var site = run.current().sites().get(candidate);
+            var chunks = freightChunks(site);
+            if (surveyFreight(level, train, chunks)) return null;
+            if (level.isLoaded(site.pos()) && (!site.redstone() || level.hasNeighborSignal(site.pos()))) {
+                var berths = new ArrayList<FreightBerth>();
+                var stop = freightStop(level, site);
+                if (stop != null && stop.trackLocation()) {
+                    var rail = RailRouting.physical(level, stop.key());
+                    if (rail == null) continue;
+                    var survey = NamedCargoTrack.survey(level, stop, rail);
+                    boolean siteNeedsCar = cars.size() == 1 && survey.machines().stream()
+                        .anyMatch(machine -> machine.loading() == run.current().loading());
+                    noCars |= siteNeedsCar;
+                    for (var machine : survey.machines()) {
+                        var berth = freightBerth(level, site, run.current(), cars, machine);
+                        if (berth != null) berths.add(berth);
+                    }
+                    if (berths.isEmpty() && !siteNeedsCar && surveyFreight(level, train, survey.unloaded())) return null;
+                    if (survey.machines().isEmpty()) {
+                        var marker = freightBerth(level, site, run.current(), cars, train, null);
+                        if (marker != null) berths.add(marker);
+                    }
+                    if (berths.isEmpty()) missingEquipment = stop.name();
+                } else {
+                    if (cars.size() == 1 && site.sign().isEmpty()
+                        && level.getBlockEntity(site.pos()) instanceof CargoStation.Machine machine
+                        && machine.loading() == run.current().loading()) noCars = true;
+                    var berth = freightBerth(level, site, run.current(), cars, train, null);
+                    if (berth != null) berths.add(berth);
+                }
+                for (var berth : berths) {
+                    if (surveyFreight(level, train, freightLeadChunks(berth, length))) return null;
+                    var plan = freightPlan(level, train, front, rear, length, berth, 0, occupied);
+                    if (plan.search().path() != null) {
+                        run.site = candidate;
+                        run.machine = berth.machine == null ? null : berth.machine.getBlockPos();
+                        run.resolved = true;
+                        freightProbe = 0;
+                        searchingChunks.clear();
+                        return plan;
+                    }
+                    if (surveyFreight(level, train, plan.search().unloaded())) return null;
+                }
+            }
+            searchingChunks.clear();
+        }
+        freightProbe = 0;
+        updateTickets(level, train, Set.of());
+        if (noCars) {
+            stopAndReleaseControl(level, train, "No freight car coupled. Couple a car, then start service again.");
+        } else {
+            status = missingEquipment.isEmpty() ? "Waiting for an available " + (run.current().loading() ? "pickup" : "dropoff") + " site"
+                : "Waiting for a compatible " + (run.current().loading() ? "loader" : "unloader") + " on " + missingEquipment;
+        }
+        return null;
+    }
+
+    void stopForConsistChange(ServerLevel level, TrainVehicle train) {
+        stopAndReleaseControl(level, train, "Train consist changed. Start service again.");
+    }
+
+    private void stopAndReleaseControl(ServerLevel level, TrainVehicle train, String reason) {
+        stop(level, train, reason);
+        automatic = false;
+    }
+
+    private boolean surveyFreight(ServerLevel level, TrainVehicle train, Set<Long> chunks) {
+        for (long chunk : chunks) {
+            if (searchingChunks.size() >= MAX_FREIGHT_SURVEY_CHUNKS) break;
+            if (!level.areEntitiesLoaded(chunk)) searchingChunks.add(chunk);
+        }
+        if (searchingChunks.stream().allMatch(level::areEntitiesLoaded)) return false;
+        updateTickets(level, train, searchingChunks);
+        status = "Checking track and freight requests";
+        return true;
+    }
+
+    private static Set<Long> freightLeadChunks(FreightBerth berth, double length) {
+        var chunks = freightChunks(berth.site);
+        if (berth.machine != null) chunks.add(ChunkPos.containing(berth.machine.getBlockPos()).pack());
+        var direction = berth.marker.tangent();
+        for (int offset = 8; offset < length + 12; offset += 8) {
+            for (int sign : new int[]{1, -1}) {
+                var point = berth.marker.point().add(direction.scale(offset * sign));
+                chunks.add(ChunkPos.pack(net.minecraft.util.Mth.floor(point.x) >> 4, net.minecraft.util.Mth.floor(point.z) >> 4));
+            }
+        }
+        return chunks;
+    }
+
+    private TrafficControl.ServicePlan freightPlan(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                                  RailNetwork.Position rear, double length, FreightBerth berth, int index,
+                                                  List<RailOccupancy.Range> occupied) {
+        var car = berth.car(index);
+        var ahead = reverseAt == null ? train.freightGoals(level, berth.marker, car, 1) : List.of(reverseAt);
+        var behind = reverseAt == null ? train.freightGoals(level, berth.marker, car, -1) : List.of(reverseAt);
+        return TrafficControl.get(level).planFromEitherEnd(level, train, front, rear, travel, train.trafficSpeed() == 0 && !changedEnds && reverseAt == null,
+            ahead, behind, reverseAt == null && !changedEnds ? length : 0, occupied);
+    }
+
+    private void workFreightBerth(ServerLevel level, TrainVehicle train, FreightRun run, FreightBerth berth, TrainVehicle car) {
+        var step = run.current();
+        int limit = step.seconds() * 20;
+        if (!car.stationaryForTransfer(level)) return;
+        if (run.elapsed < limit) run.elapsed = Math.max(0, run.elapsed) + 1;
+        boolean complete = step.waitFor() == FreightSchedule.Wait.TIMED ? run.elapsed >= limit
+            : berth.machine != null && berth.machine.freightDone(car, step.waitFor());
+        boolean timedOut = limit > 0 && run.elapsed >= limit;
+        status = "Servicing " + berth.site.name(level) + " · car " + (run.spot + 1) + "/" + berth.cars.size();
+        if (berth.machine != null && car.rotaryAt(berth.machine.getBlockPos())) return;
+        if (!complete && !(timedOut && step.departOnTimeout())) {
+            if (timedOut) status = "Freight wait timed out at " + berth.site.name(level);
+            return;
+        }
+        if (++run.spot == berth.cars.size()) run.completeVisit();
+        run.elapsed = -1;
+        clearFreightPath(level, train);
+        nextSearch = 0;
+    }
+
+    private void acceptFreightPath(ServerLevel level, TrainVehicle train, TrafficControl.ServicePlan plan, FreightRun run) {
+        if (travel != plan.direction() && departed) TrafficControl.get(level).changeServiceEnds(level, train);
+        travel = plan.direction();
+        path = plan.search().path();
+        var berth = freightBerth(level, run.selected(), run.current(), train.loadedTrain(level), train, run.machine);
+        var chunks = berth == null ? freightChunks(run.selected()) : freightLeadChunks(berth, train.consistLength(level));
+        addSearchChunks(chunks, path.chunks());
+        if (plan.search().afterReversal() != null) {
+            var last = path.spans().getLast();
+            reverseAt = new RailRouting.Goal(last.key(), last.to(), last.direction());
+            addSearchChunks(chunks, plan.search().afterReversal().chunks());
+        }
+        updateTickets(level, train, chunks);
+    }
+
+    private void clearFreightPath(ServerLevel level, TrainVehicle train) {
+        TrafficControl.get(level).changeServiceEnds(level, train);
+        path = null;
+        resetReversal();
+        departed = false;
+        searchingChunks.clear();
+        if (freight != null && freight.site >= 0) {
+            var berth = freightBerth(level, freight.selected(), freight.current(), train.loadedTrain(level), train, freight.machine);
+            updateTickets(level, train, berth == null ? freightChunks(freight.selected()) : freightLeadChunks(berth, train.consistLength(level)));
+        } else updateTickets(level, train, Set.of());
+    }
+
+    private static Set<Long> freightChunks(FreightSchedule.Site site) {
+        Set<Long> chunks = new LinkedHashSet<>();
+        int x = site.pos().getX() >> 4;
+        int z = site.pos().getZ() >> 4;
+        chunks.add(ChunkPos.pack(x, z));
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) chunks.add(ChunkPos.pack(x + dx, z + dz));
+        return chunks;
+    }
+
+    private static void addSearchChunks(Set<Long> requested, Set<Long> more) {
+        for (long chunk : more) {
+            if (requested.size() >= TrolleyTickets.MAX_CHUNKS) return;
+            requested.add(chunk);
+        }
+    }
+
     private RailRouting.Path authority(ServerLevel level, TrainVehicle trolley, RailRouting.Path leg) {
         // The stopping point is at the cab center. The route also needs room for the nose beyond it.
-        return reverseAt == null ? leg : RailRouting.continueLined(level, leg, trolley.kind.length / 2 + 0.15);
+        return reverseAt == null && !trolley.roadLocomotive() ? leg
+            : RailRouting.continueLined(level, leg, trolley.automaticEndLength(level, travel) / 2 + 0.15);
     }
 
     private void resetReversal() {
@@ -327,6 +683,7 @@ final class TrolleyOperation {
 
     private void arrive(ServerLevel level, TrainVehicle trolley, StationDestinations.Stop station) {
         stationName = station.name();
+        if (trolley.roadLocomotive()) TrafficControl.get(level).changeServiceEnds(level, trolley);
         boolean finalStop = ++next >= route.stops().size();
         for (var car : trolley.loadedTrain(level)) for (var passenger : List.copyOf(car.getPassengers())) {
             if (station.id().equals(riders.get(passenger.getUUID()))) passenger.stopRiding();
@@ -341,6 +698,7 @@ final class TrolleyOperation {
         path = null;
         resetReversal();
         berths = null;
+        rearBerths = null;
         nextSearch = 0;
         dwell = DWELL;
         status = "Stopped at " + station.name();
@@ -373,7 +731,7 @@ final class TrolleyOperation {
                                        double stopDistance) {
         double distance = 0;
         double speedLimit = TrainVehicle.TROLLEY_TOP_SPEED;
-        double nose = trolley.kind.length / 2;
+        double nose = trolley.automaticEndLength(level, travel) / 2;
         var traffic = TrafficControl.get(level);
         var work = TrackProtection.activeWork(level);
         var own = trolley.loadedTrain(level);
@@ -476,6 +834,19 @@ final class TrolleyOperation {
     }
 
     void load(ValueInput input) {
+        var schedule = input.read("FreightSchedule", FreightSchedule.Route.CODEC).orElse(null);
+        if (schedule != null && !schedule.steps().isEmpty()) {
+            freight = new FreightRun(schedule);
+            freight.load(input);
+            running = input.getBooleanOr("ServiceRunning", false);
+            automatic = input.getBooleanOr("Automatic", running);
+            crewAssigned = input.getBooleanOr("CrewAssigned", true);
+            travel = input.getBooleanOr("Reversing", false) ? -1 : 1;
+            status = input.getStringOr("ServiceStatus", "");
+            reverseAt = input.read("TimetableReverseAt", RailRouting.Goal.CODEC).orElse(null);
+            changedEnds = input.getBooleanOr("TimetableChangedEnds", false);
+            return;
+        }
         var saved = input.read("Timetable", Timetable.Route.CODEC).orElse(null);
         if (saved == null || saved.stops().isEmpty()) return;
         saved = saved.named();
@@ -486,6 +857,7 @@ final class TrolleyOperation {
         next = Math.clamp(savedNext, 0, route.stops().size());
         if (running && route.loop() && next == route.stops().size()) next = 1;
         automatic = input.getBooleanOr("Automatic", running);
+        crewAssigned = input.getBooleanOr("CrewAssigned", true);
         dwell = Math.clamp(input.getIntOr("Dwell", 0), 0, DWELL);
         stationName = input.getStringOr("StationName", "the station");
         status = input.getStringOr("ServiceStatus", "");
@@ -498,11 +870,13 @@ final class TrolleyOperation {
     }
 
     void save(ValueOutput output) {
-        if (route == null) return;
-        output.store("Timetable", Timetable.Route.CODEC, route);
+        if (route == null && freight == null) return;
+        if (freight != null) freight.save(output);
+        else output.store("Timetable", Timetable.Route.CODEC, route);
         output.putInt("NextStop", next);
         output.putBoolean("ServiceRunning", running);
         output.putBoolean("Automatic", automatic);
+        output.putBoolean("CrewAssigned", crewAssigned);
         output.putInt("Dwell", dwell);
         output.putString("StationName", stationName);
         output.putString("ServiceStatus", status);

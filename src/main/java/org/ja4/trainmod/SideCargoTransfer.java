@@ -20,7 +20,7 @@ final class SideCargoTransfer {
         double best = Double.POSITIVE_INFINITY;
         for (var car : level.getEntitiesOfClass(TrainVehicle.class, bounds, accepts)) {
             double distance = car.position().distanceToSqr(origin);
-            if (distance < best && car.stationaryForTransfer(level) && besideTrack(level, crate, car)) {
+            if (distance < best && car.stationaryForTransfer(level) && besideTrack(level, crate, car.cursor(), car.stockLength())) {
                 nearest = car;
                 best = distance;
             }
@@ -28,8 +28,24 @@ final class SideCargoTransfer {
         return nearest;
     }
 
-    private static boolean besideTrack(ServerLevel level, BlockPos crate, TrainVehicle car) {
-        var cursor = car.cursor();
+    static RailNetwork.@Nullable Position freightSpot(ServerLevel level, BlockPos crate) {
+        for (int reach = 1; reach <= REACH; reach++) {
+            for (int height : new int[]{0, -1, 1}) {
+                for (Direction across : Direction.Plane.HORIZONTAL) {
+                    var cell = crate.relative(across, reach).above(height);
+                    if (!level.isLoaded(cell)) continue;
+                    var rail = RailNetwork.railAt(level, cell);
+                    if (rail == null || !rail.levelStraight()) continue;
+                    double at = rail.project(TrackGeometry.origin(cell));
+                    if (Math.abs(rail.path().tangent(at).dot(Vec3.atLowerCornerOf(across.getUnitVec3i()))) < 0.001)
+                        return new RailNetwork.Position(rail, at, 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    static boolean besideTrack(ServerLevel level, BlockPos crate, RailNetwork.@Nullable Position cursor, double stockLength) {
         if (cursor == null || !cursor.rail().levelStraight()) return false;
         var tangent = cursor.tangent();
         if (Math.max(Math.abs(tangent.x), Math.abs(tangent.z)) < 0.999) return false;
@@ -42,9 +58,10 @@ final class SideCargoTransfer {
         if (across == 0 || Math.abs(across) > REACH) return false;
         if (across < 0) towardCrate = towardCrate.getOpposite();
         var axis = along.getAxis();
-        double center = axis.choose(car.getX(), car.getY(), car.getZ());
+        var point = cursor.point();
+        double center = axis.choose(point.x, point.y, point.z);
         double crateCenter = axis.choose(crate.getX(), crate.getY(), crate.getZ()) + 0.5;
-        double halfLength = car.stockLength() / 2;
+        double halfLength = stockLength / 2;
         if (Math.abs(center - crateCenter) > halfLength + 1) return false;
         int first = (int) Math.floor(center - halfLength + 1e-6);
         int last = (int) Math.floor(center + halfLength - 1e-6);

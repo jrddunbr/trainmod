@@ -285,6 +285,9 @@ final class TrainVehicle extends VehicleEntity {
     private static final EntityDataAccessor<Optional<Component>> TIMETABLE_NEXT_STOP =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.OPTIONAL_COMPONENT);
     private final @Nullable TrolleyOperation trolley;
+    private static final double CONDUCTOR_HIP_HEIGHT = 12.0 / 16;
+    private static final Vec3 RS3_CONDUCTOR_SEAT = new Vec3(0, 0.72, -0.04);
+    private static final Vec3 P5A_CONDUCTOR_SEAT = new Vec3(-0.23, 0.68, 1.81);
     private static final String CREW_TAG = "trainmod_trolley_driver";
     private static final List<String> CREW_NAMES = List.of("Arthur", "Clara", "Edwin", "Elsie", "Frank", "Helen", "Walter", "Ruth");
     private @Nullable UUID destination;
@@ -454,7 +457,7 @@ final class TrainVehicle extends VehicleEntity {
             default -> new VehicleFuel();
         };
         coachDeck = kind.openCoach() ? new CoachDeck(kind) : null;
-        trolley = kind == Kind.TROLLEY ? new TrolleyOperation() : null;
+        trolley = kind == Kind.TROLLEY || roadLocomotive() ? new TrolleyOperation() : null;
         cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
         supplies = inventory(switch (kind) {
@@ -845,11 +848,13 @@ final class TrainVehicle extends VehicleEntity {
     @Override
     protected boolean canAddPassenger(Entity passenger) {
         if (trolley != null && passenger instanceof RailwayCrew)
-            return passenger.getType() == Trainmod.CONDUCTOR.get() && trolleyDriver() == null;
+            return passenger.getType() == Trainmod.CONDUCTOR.get() && trolleyDriver() == null
+                && (!roadLocomotive() || getPassengers().isEmpty());
         if (passenger instanceof Player player && level() instanceof ServerLevel server) {
+            if (roadLocomotive() && trolleyAutomatic()) return false;
             var service = automaticTrolley(server);
-            if (service != null && !ticketBoarding && !hasGoldenRide(player) && !service.trolley.authorizedRider(player.getUUID())) return false;
-            if (trolley != null) return service != null ? entityData.get(REAR_SEAT) < 0 : getPassengers().size() < 2;
+            if (service != null && service.trolley.passengerService() && !ticketBoarding && !hasGoldenRide(player) && !service.trolley.authorizedRider(player.getUUID())) return false;
+            if (kind == Kind.TROLLEY) return service != null ? entityData.get(REAR_SEAT) < 0 : getPassengers().size() < 2;
         }
         if (treecuttersCrew != null) return passenger instanceof TreecuttersWorker && getPassengers().isEmpty();
         return passenger instanceof Player && (hasDriverSeat() && getPassengers().isEmpty()
@@ -858,12 +863,12 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public LivingEntity getControllingPassenger() {
-        if (trolley != null) {
+        if (kind == Kind.TROLLEY) {
             if (ticketedConsist() || trolleyAutomatic()) return null;
             return getPassengers().stream().filter(entity -> entity instanceof Player && entity.getId() == entityData.get(FRONT_SEAT))
                 .map(Player.class::cast).findFirst().orElse(null);
         }
-        return hasDriverSeat() && getFirstPassenger() instanceof Player player ? player : null;
+        return !trolleyAutomatic() && hasDriverSeat() && getFirstPassenger() instanceof Player player ? player : null;
     }
 
     private boolean hasDriverSeat() {
@@ -954,10 +959,14 @@ final class TrainVehicle extends VehicleEntity {
             double height = kind.openCoach() ? VehicleModels.COACH_SEAT_TOP / 16 : 0.37;
             if (trolley != null && passenger instanceof RailwayCrew conductor) {
                 // The seated humanoid's hips sit 12 model pixels above its ride origin.
-                height -= 12.0 / 16 * conductor.getScale();
+                height -= CONDUCTOR_HIP_HEIGHT * conductor.getScale();
             }
             return facing().scale(stockLength() * (front ? VehicleModels.PASSENGER_SEAT_OFFSET
                 : -VehicleModels.PASSENGER_SEAT_OFFSET)).add(0, height, 0);
+        }
+        if (roadLocomotive() && passenger instanceof RailwayCrew conductor) {
+            var seat = roadConductorSeat().add(0, -CONDUCTOR_HIP_HEIGHT * conductor.getScale(), 0);
+            return currentFrame(position()).world(seat).subtract(position());
         }
         return switch (kind) {
             case LOCOMOTIVE, ELECTRIC_SHUNTER -> new Vec3(0, 0.55, 0);
@@ -1103,7 +1112,11 @@ final class TrainVehicle extends VehicleEntity {
         }
         int clickedEnd = control == null ? -1 : control.couplerEnd();
         var crew = trolley != null && control == null ? trolleyDriver() : null;
-        if ((kind.powered || kind == Kind.TENDER) && held.is(Items.COMPASS) && player instanceof ServerPlayer server) {
+        if (roadLocomotive() && held.is(Trainmod.FREIGHT_SCHEDULE.get()) && player instanceof ServerPlayer server) {
+            RailwayConsole.installFreight(server, this, hand);
+        } else if (roadLocomotive() && held.is(Items.CLOCK) && player instanceof ServerPlayer server) {
+            RailwayConsole.roadService(server, this);
+        } else if ((kind.powered || kind == Kind.TENDER) && held.is(Items.COMPASS) && player instanceof ServerPlayer server) {
             TrainVehicle engine = kind == Kind.TENDER ? directSteamEngine(level) : this;
             if (engine != null) RailwayConsole.destination(server, engine);
         } else if (held.is(Trainmod.COUPLER.get())) {
@@ -1117,10 +1130,12 @@ final class TrainVehicle extends VehicleEntity {
             boardTender(level, player, secondary);
         } else if (!secondary && clickedEnd >= 0 && links[clickedEnd] != null) {
             releaseCoupler(level, player, clickedEnd);
-        } else if (trolley != null && control == VehicleHitboxes.Component.TROLLEY_LEVER) {
+        } else if (kind == Kind.TROLLEY && control == VehicleHitboxes.Component.TROLLEY_LEVER) {
             toggleTrolley(level, player);
-        } else if (crew != null && Math.abs(local.z - stockLength() * VehicleModels.PASSENGER_SEAT_OFFSET) < 0.40
-            && local.y > VehicleModels.COACH_SEAT_TOP / 16 + 0.45) {
+        } else if (crew != null && (roadLocomotive()
+            ? held.isEmpty() && Math.abs(local.z - roadConductorSeat().z) < 0.55 && local.y >= 0.85
+            : Math.abs(local.z - stockLength() * VehicleModels.PASSENGER_SEAT_OFFSET) < 0.40
+                && local.y > VehicleModels.COACH_SEAT_TOP / 16 + 0.45)) {
             speakAsDriver(level, player, crew);
         } else if (kind.openCoach() && control == null) {
             boardPassenger(level, player, local.z, secondary);
@@ -1234,7 +1249,7 @@ final class TrainVehicle extends VehicleEntity {
     private void boardPassenger(ServerLevel level, Player player, double along, boolean sneaking) {
         var service = automaticTrolley(level);
         boardFront = along >= 0;
-        if (service != null) {
+        if (service != null && service.trolley.passengerService()) {
             if (!service.trolleyRunning()) {
                 player.sendOverlayMessage(Component.literal(service.trolley.status().isBlank()
                     ? "Service ended. Set the cab lever to manual to prepare another run." : service.trolley.status()));
@@ -1245,7 +1260,7 @@ final class TrainVehicle extends VehicleEntity {
             if (sneaking && player.getVehicle() == this) sneakBoarders.put(player.getUUID(), tickCount + 3);
             return;
         }
-        if (trolley != null && entityData.get(boardFront ? FRONT_SEAT : REAR_SEAT) >= 0) {
+        if (kind == Kind.TROLLEY && entityData.get(boardFront ? FRONT_SEAT : REAR_SEAT) >= 0) {
             message(player, "passenger_car_full");
             return;
         }
@@ -1287,7 +1302,7 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void openStockMenu(Player player) {
-        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new StockMenu(id, inv, supplies),
+        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new Rs3Menu(id, inv, supplies, this),
             inventoryTitle(Component.translatable("menu.trainmod.locomotive"))));
     }
 
@@ -1370,9 +1385,10 @@ final class TrainVehicle extends VehicleEntity {
             if (kind.powered) {
                 boreCutThisTick = false;
                 if (kind.overhead()) {
-                    float change = (playerAboard() || trolley != null && ticketedConsist()) ? 0.16f : -0.16f;
+                    float change = (playerAboard() || trolleyAutomatic() || kind == Kind.TROLLEY && ticketedConsist()) ? 0.16f : -0.16f;
                     pantographsRaised = Math.clamp(pantographsRaised + change, 0, 1);
                 }
+                if (!trolleyAutomatic() && roadLocomotive()) seatAssignedConductor(level);
                 if (trolleyAutomatic()) driveTrolley(level);
                 else if (trolley == null || !ticketedConsist()) driveIfSelected(level);
                 if (kind == Kind.TUNNEL_BORE) entityData.set(BORE_CUTTING, boreCutThisTick && speed > 0);
@@ -1554,9 +1570,21 @@ final class TrainVehicle extends VehicleEntity {
     }
 
 
+    boolean roadLocomotive() { return kind == Kind.PRR_P5A || kind == Kind.LOCOMOTIVE; }
+
+    private Vec3 roadConductorSeat() { return kind == Kind.PRR_P5A ? P5A_CONDUCTOR_SEAT : RS3_CONDUCTOR_SEAT; }
+
     boolean trolleyAutomatic() { return trolley != null && trolley.automatic(); }
 
     boolean inAutomaticService(ServerLevel level) { return automaticTrolley(level) != null; }
+
+    String serviceName() { return trolley == null ? "" : trolley.serviceName(); }
+
+    void installService(FreightSchedule.Route route) {
+        if (!roadLocomotive()) return;
+        trolley.install(route);
+        seatInstalledConductor();
+    }
 
     boolean trolleyRunning() { return trolley != null && trolley.running(); }
 
@@ -1568,14 +1596,30 @@ final class TrainVehicle extends VehicleEntity {
 
     Optional<Component> nextTimetableStop() { return entityData.get(TIMETABLE_NEXT_STOP); }
 
-    void installService(Timetable.Route route, int first) { if (trolley != null) trolley.install(route, first); }
+    void installService(Timetable.Route route, int first) {
+        if (trolley == null) return;
+        trolley.install(route, first);
+        if (roadLocomotive()) seatInstalledConductor();
+    }
+
+    private void seatInstalledConductor() {
+        if (!(level() instanceof ServerLevel level) || !trolley.crewAssigned()) return;
+        if (getFirstPassenger() instanceof Player rider) rider.stopRiding();
+        seatAssignedConductor(level);
+    }
+
+    boolean hasAssignedRoadCrew() { return roadLocomotive() && trolley.crewAssigned(); }
+
+    private void seatAssignedConductor(ServerLevel level) {
+        if (hasAssignedRoadCrew() && getPassengers().isEmpty() && isAlive()) placeCrew(level, this, null);
+    }
 
     private @Nullable TrainVehicle timetableCoach(ServerLevel level, @Nullable TrainVehicle active) {
         if (active != null) return active;
-        if (trolley != null && trolley.installedRoute() != null) return this;
+        if (trolley != null && !trolley.serviceName().isEmpty()) return this;
         if (links[0] == null && links[1] == null) return null;
         for (var car : loadedTrain(level)) {
-            if (car.trolley != null && car.trolley.installedRoute() != null) return car;
+            if (car.trolley != null && !car.trolley.serviceName().isEmpty()) return car;
         }
         return null;
     }
@@ -1604,32 +1648,50 @@ final class TrainVehicle extends VehicleEntity {
         return loadedTrain(level).stream().filter(TrainVehicle::trolleyAutomatic).findFirst().orElse(null);
     }
 
-    private void toggleTrolley(ServerLevel level, Player player) {
+    void toggleTrolley(ServerLevel level, Player player) {
         var service = automaticTrolley(level);
         if (Math.abs(service == null ? speed : service.speed) > 0.001) {
-            player.sendOverlayMessage(Component.literal("Stop the motor coach before changing modes"));
+            player.sendOverlayMessage(Component.literal("Stop the train before changing modes"));
             return;
         }
         if (service != null) {
-            service.trolley.switchToManual(level, service);
-            for (var car : service.loadedTrain(level)) {
-                car.entityData.set(TICKETED, false);
-                var driver = car.trolleyDriver();
-                if (driver != null) driver.discard();
-            }
-            player.sendOverlayMessage(Component.literal("Manual driving"));
+            service.releaseServiceCrew(level, player);
         } else {
+            if (roadLocomotive() && (!consistLoaded(level) || loadedTrain(level).stream().anyMatch(car ->
+                car != this && car.kind.powered || Math.abs(car.speed) > 0.001))) {
+                player.sendOverlayMessage(Component.literal("Automatic service needs a stopped train with one locomotive"));
+                return;
+            }
             boolean started = trolley.start(level, this);
-            player.sendOverlayMessage(Component.literal(started ? "Automatic service started" : "Install a timetable first"));
+            if (started && roadLocomotive()) seatAssignedConductor(level);
+            player.sendOverlayMessage(Component.literal(started ? "Automatic service started" : "Install a timetable or freight schedule first"));
         }
     }
 
+    void releaseServiceCrew(ServerLevel level, Player player) {
+        if (Math.abs(speed) > 0.001) {
+            player.sendOverlayMessage(Component.literal("Stop the train before changing modes"));
+            return;
+        }
+        boolean wasAutomatic = trolley.automatic();
+        trolley.switchToManual(level, this);
+        var crewCars = wasAutomatic ? loadedTrain(level) : List.of(this);
+        for (var car : crewCars) {
+            car.entityData.set(TICKETED, false);
+            var driver = car.trolleyDriver();
+            if (driver != null) driver.discard();
+        }
+        player.sendOverlayMessage(Component.literal("Manual driving"));
+    }
+
     private void updatePassengerService(ServerLevel level) {
-        if (!kind.passengerCar()) return;
+        if (!kind.passengerCar() && (tickCount % 5 != 0
+            || !(roadLocomotive() || kind.freight() || kind == Kind.TANK_CAR || kind == Kind.WELL_CAR))) return;
         var service = automaticTrolley(level);
-        entityData.set(TICKETED, service != null);
         if (tickCount % 5 == 0) updateTimetableDisplay(level, service);
-        if (service == null) return;
+        if (!kind.passengerCar()) return;
+        entityData.set(TICKETED, service != null && service.trolley.passengerService());
+        if (service == null || !service.trolley.passengerService()) return;
         for (var passenger : List.copyOf(getPassengers())) {
             if (passenger instanceof Player player && !hasGoldenRide(player)
                 && !service.trolley.authorizedRider(player.getUUID())) player.stopRiding();
@@ -1640,11 +1702,13 @@ final class TrainVehicle extends VehicleEntity {
     private void updateTimetableDisplay(ServerLevel level, @Nullable TrainVehicle service) {
         var coach = timetableCoach(level, service);
         var route = coach == null ? null : coach.trolley.installedRoute();
-        entityData.set(TIMETABLE_NAME, route == null ? "" : route.name());
-        var next = route == null ? null : service == null ? route.stops().getFirst() : service.trolley.destination();
-        var station = next == null ? null : StationDestinations.get(level).byId(next);
-        entityData.set(TIMETABLE_NEXT_STOP, next == null ? Optional.empty() : Optional.of(station == null
-            ? Component.translatable("tooltip.trainmod.timetable_unavailable_stop") : Component.literal(station.name())));
+        entityData.set(TIMETABLE_NAME, coach == null ? "" : coach.trolley.serviceName());
+        var next = service == null ? route == null ? null : route.stops().getFirst() : service.trolley.destination();
+        var station = next == null ? null : StationDestinations.get(level).cabById(next);
+        String freight = service == null ? "" : service.trolley.freightDestination(level);
+        entityData.set(TIMETABLE_NEXT_STOP, !freight.isEmpty() ? Optional.of(Component.literal(freight))
+            : next == null ? Optional.empty() : Optional.of(station == null
+                ? Component.translatable("tooltip.trainmod.timetable_unavailable_stop") : Component.literal(station.name())));
     }
 
     boolean startTicketedRide(Player player) {
@@ -1678,7 +1742,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private boolean startGoldenRide(Player player) {
         boolean alreadyRiding = player.getVehicle() == this;
-        if (trolley != null && (alreadyRiding ? entityData.get(FRONT_SEAT) == player.getId() : entityData.get(REAR_SEAT) >= 0))
+        if (kind == Kind.TROLLEY && (alreadyRiding ? entityData.get(FRONT_SEAT) == player.getId() : entityData.get(REAR_SEAT) >= 0))
             return false;
         goldenRiders.add(player.getUUID());
         boardFront = false;
@@ -1704,7 +1768,9 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void speakAsDriver(ServerLevel level, Player player, Entity driver) {
+        if (driver != trolleyDriver()) return;
         var service = automaticTrolley(level);
+        if (service == null && roadLocomotive() && trolley.crewAssigned()) service = this;
         if (service != null) player.sendSystemMessage(driver.getName().copy().append(": " + service.trolley.driverStatus()));
     }
 
@@ -1715,21 +1781,31 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private void driveTrolley(ServerLevel level) {
+        if (roadLocomotive()) seatAssignedConductor(level);
         var train = consist(level);
-        var front = cursor();
-        if (train == null || front == null) {
-            trolley.held("Waiting for the coach and its train");
+        var engine = cursor();
+        if (train == null || engine == null) {
+            trolley.held("Waiting for the complete train");
             speed = 0;
             return;
         }
         var last = train.getLast();
-        TrainVehicle opposite = last.vehicle != this && last.vehicle.trolley != null && last.movement < 0 ? last.vehicle : null;
+        TrainVehicle opposite = kind == Kind.TROLLEY && last.vehicle != this
+            && last.vehicle.kind == Kind.TROLLEY && last.movement < 0 ? last.vehicle : null;
+        var front = roadLocomotive() ? automaticLead(train, 1) : engine;
+        var rear = roadLocomotive() ? automaticLead(train, -1) : opposite == null ? null : opposite.cursor();
+        if (front == null || roadLocomotive() && rear == null) {
+            trolley.held("Waiting for the train to be on track");
+            speed = 0;
+            return;
+        }
         double length = train.stream().mapToDouble(member -> member.vehicle.stockLength()).sum();
-        var movement = trolley.movement(level, this, front, opposite == null ? null : opposite.cursor(), length);
+        var movement = trolley.movement(level, this, front, rear, length);
         var cab = trolley.reversing() && opposite != null ? opposite : this;
-        var driver = placeCrew(level, cab, opposite);
+        var driver = trolley.running() ? placeCrew(level, cab, opposite) : cab.trolleyDriver();
         if (train.stream().anyMatch(member -> member.vehicle.heldOnTrack())) {
-            trolley.held("Waiting for a handbrake to be released");
+            if (train.stream().noneMatch(member -> member.vehicle.rotaryStation != null))
+                trolley.held("Waiting for a handbrake or turntable to be released");
             speed = 0;
             return;
         }
@@ -1737,16 +1813,17 @@ final class TrainVehicle extends VehicleEntity {
         if (driver == null) trolley.held("Waiting for a driver");
         boolean drawingPower = next != 0 && driver != null && Math.abs(next) >= Math.abs(speed);
         try (var energy = drawingPower ? Transaction.openRoot() : null) {
-            if (drawingPower && cab.traction(level, cab, 1, energy) == null) {
-                trolley.held("Waiting for live overhead power");
+            var draw = drawingPower ? cab.traction(level, cab, 1, energy) : null;
+            if (drawingPower && draw == null) {
+                trolley.held(cab.kind == Kind.LOCOMOTIVE ? "Waiting for diesel fuel" : "Waiting for live overhead power");
                 next = movement.nextSpeed(speed, false);
-                drawingPower = false;
             }
             speed = Math.abs(next) < 1e-5 ? 0 : next;
             if (speed == 0) return;
-            var lead = cab == this ? front : opposite.cursor();
-            if (lead == null || TrafficControl.get(level).wouldPassStop(level, this, lead,
-                cab == this ? speed : Math.abs(speed), cab.stockLength() / 2)) {
+            int direction = speed < 0 ? -1 : 1;
+            var lead = direction < 0 ? rear : front;
+            double nose = roadLocomotive() ? train.get(leadingMember(train, direction)).vehicle.stockLength() / 2 : cab.stockLength() / 2;
+            if (lead == null || TrafficControl.get(level).wouldPassStop(level, this, lead, Math.abs(speed), nose)) {
                 trolley.held("Waiting at Stop");
                 speed = 0;
                 return;
@@ -1758,10 +1835,47 @@ final class TrainVehicle extends VehicleEntity {
                 return;
             }
             if (moveConsist(level, null, train, Set.of())) {
-                if (drawingPower) energy.commit();
+                if (draw != null) {
+                    energy.commit();
+                    cab.consumeTraction(level, draw);
+                }
                 trolley.moved(level, movement);
             } else trolley.held("Waiting for clearance ahead");
         }
+    }
+
+    private static RailNetwork.@Nullable Position automaticLead(List<Member> train, int direction) {
+        var member = train.get(leadingMember(train, direction));
+        var position = member.vehicle.cursor();
+        if (position == null || direction * member.movement > 0) return position;
+        return new RailNetwork.Position(position.rail(), position.distance(), -position.forward());
+    }
+
+    double automaticEndLength(ServerLevel level, int direction) {
+        var train = roadLocomotive() ? consist(level) : null;
+        return train == null ? stockLength() : train.get(leadingMember(train, direction)).vehicle.stockLength();
+    }
+
+    List<RailRouting.Goal> freightGoals(ServerLevel level, RailNetwork.Position spot, TrainVehicle car, int direction) {
+        var train = consist(level);
+        if (train == null) return List.of();
+        double[] offsets = new double[train.size()];
+        int carIndex = 0;
+        for (int i = 1; i < train.size(); i++) {
+            var member = train.get(i);
+            var parent = train.get(member.parent);
+            double separation = (member.vehicle.stockLength() + parent.vehicle.stockLength()) / 2;
+            offsets[i] = offsets[member.parent] + (member.parentEnd == 0 ? 1 : -1) * parent.movement * separation;
+            if (member.vehicle == car) carIndex = i;
+        }
+        var goals = new ArrayList<RailRouting.Goal>();
+        double offset = Math.abs(offsets[leadingMember(train, direction)] - offsets[carIndex]);
+        for (int heading : new int[]{1, -1}) {
+            var start = new RailNetwork.Position(spot.rail(), spot.distance(), heading);
+            var at = RailNetwork.advance(level, start, offset);
+            if (at != null) goals.add(new RailRouting.Goal(RailRouting.Key.of(at.rail()), at.distance(), at.forward()));
+        }
+        return goals;
     }
 
     private @Nullable Entity placeCrew(ServerLevel level, TrainVehicle cab, @Nullable TrainVehicle opposite) {
@@ -1799,10 +1913,10 @@ final class TrainVehicle extends VehicleEntity {
     private static boolean validTrolleyCoupling(List<Member> first, TrainVehicle a, int endA,
                                                 List<Member> second, TrainVehicle b, int endB) {
         var cars = java.util.stream.Stream.concat(first.stream(), second.stream()).map(Member::vehicle).toList();
-        long cabs = cars.stream().filter(car -> car.trolley != null).count();
+        long cabs = cars.stream().filter(car -> car.kind == Kind.TROLLEY).count();
         return cabs == 0 || cabs <= 2 && cars.size() - cabs <= 3
-            && (a.trolley == null || endA == 1) && (b.trolley == null || endB == 1)
-            && cars.stream().noneMatch(car -> car.trolleyAutomatic() || car.trolley == null && car.kind.powered);
+            && (a.kind != Kind.TROLLEY || endA == 1) && (b.kind != Kind.TROLLEY || endB == 1)
+            && cars.stream().noneMatch(car -> car.kind != Kind.TROLLEY && car.kind.powered);
     }
 
     Set<BlockPos> occupiedRailRoots() {
@@ -1840,11 +1954,12 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     String trafficDestinationLabel(ServerLevel level) {
+        var freight = trolleyAutomatic() ? trolley.freightDestination(level) : "";
         var stationId = trolleyAutomatic() ? trolley.terminus() : destination;
         var station = stationId == null ? null : trolleyAutomatic()
             ? StationDestinations.get(level).byId(stationId) : StationDestinations.get(level).cabById(stationId);
         var number = railcarIdentity().<Component>map(RailcarIdentity::label).orElseGet(this::getDisplayName);
-        String heading = station != null ? station.name()
+        String heading = !freight.isEmpty() ? freight : station != null ? station.name()
             : !trolleyAutomatic() && trackDestination != null
                 ? "Track at " + trackDestination.cell().toShortString() : "No destination set";
         return number.getString() + " · " + heading;
@@ -1860,10 +1975,21 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean passedSignal(TrafficControl.Device signal) {
+        if (roadLocomotive() && trolleyAutomatic() && level() instanceof ServerLevel level) {
+            var train = consist(level);
+            if (train != null) {
+                var lead = train.get(leadingMember(train, trolley.reversing() ? -1 : 1)).vehicle;
+                return lead.passedSignalAtVehicle(signal);
+            }
+        }
         if (trolleyAutomatic() && trolley.reversing() && level() instanceof ServerLevel server) {
-            var opposite = trailingConsist(server).stream().filter(car -> car.trolley != null).findFirst().orElse(null);
+            var opposite = trailingConsist(server).stream().filter(car -> car.kind == Kind.TROLLEY).findFirst().orElse(null);
             if (opposite != null) return opposite.passedSignal(signal);
         }
+        return passedSignalAtVehicle(signal);
+    }
+
+    private boolean passedSignalAtVehicle(TrafficControl.Device signal) {
         var position = cursor();
         if (position == null || !(level() instanceof ServerLevel server)) return false;
         var physical = RailRouting.physical(server, signal.key());
@@ -2585,7 +2711,7 @@ final class TrainVehicle extends VehicleEntity {
             double movement = Math.max(0, impact.travel) * (impact.incomingEnd == 0 ? 1 : -1) * member.movement;
             member.vehicle.runAlongRail(level, this, positions.get(i), movement);
         }
-        impact.incoming.linkPair(impact.incomingEnd, impact.waiting, impact.waitingEnd);
+        impact.incoming.linkPair(level, impact.incomingEnd, impact.waiting, impact.waitingEnd);
         Vec3 joint = impact.incoming.couplerTip(impact.incomingEnd).lerp(impact.waiting.couplerTip(impact.waitingEnd), 0.5);
         for (ServerPlayer player : level.getPlayers(player ->
                 player.distanceToSqr(joint) <= COUPLING_NOTICE_RADIUS * COUPLING_NOTICE_RADIUS)) {
@@ -2604,9 +2730,10 @@ final class TrainVehicle extends VehicleEntity {
 
     private Impact impact(ServerLevel level, TrainVehicle incoming, int end, TrainVehicle waiting, RailNetwork.Position from,
                           RailNetwork.Position to, Vec3 heading, int incomingCount, boolean driven) {
-        // A tender can be walked onto a steam engine at less than the usual impact speed.
         boolean tenderApproach = !driven && incoming.kind.tender() && waiting.kind.steam();
-        if (!driven && waiting.kind.powered && !tenderApproach) return null;
+        boolean freightCar = incoming.kind.freight() || incoming.kind == Kind.TANK_CAR || incoming.kind == Kind.WELL_CAR;
+        boolean handCoupling = !driven && freightCar && waiting.roadLocomotive() && waiting.stationaryForTransfer(level);
+        if (!driven && waiting.kind.powered && !tenderApproach && !handCoupling) return null;
         var fixed = waiting.cursor();
         if (fixed == null) return null;
         Vec3 separation = fixed.point().subtract(from.point());
@@ -2626,7 +2753,7 @@ final class TrainVehicle extends VehicleEntity {
         if (waitingConsist == null || waitingConsist.size() + incomingCount > MAX_CONSIST_VEHICLES) return null;
         double waitingSpeed = waitingConsist.stream().mapToDouble(member -> member.vehicle.speed * member.movement).sum();
         double closingSpeed = Math.abs(speed) + (waitingEnd == 0 ? waitingSpeed : -waitingSpeed);
-        return closingSpeed > (tenderApproach ? 0 : ONE_MPH)
+        return closingSpeed > (tenderApproach || handCoupling ? 0 : ONE_MPH)
             ? new Impact(incoming, end, waiting, waitingEnd, contact, waitingConsist, travel) : null;
     }
 
@@ -3023,7 +3150,7 @@ final class TrainVehicle extends VehicleEntity {
             return;
         }
         for (int i = 0; i < moving.size(); i++) moving.get(i).vehicle.moveToRail(positions.get(i));
-        linkPair(ends.own, other, ends.other);
+        linkPair(level, ends.own, other, ends.other);
         data.remove("vehicle");
         TrackBuilder.save(tool, data);
         message(player, "coupled");
@@ -3068,15 +3195,21 @@ final class TrainVehicle extends VehicleEntity {
 
     private void releaseCoupler(ServerLevel level, Player player, int end) {
         if (links[end] != null && level.getEntity(links[end]) instanceof TrainVehicle car && car.rotaryStation != null) return;
-        if (automaticTrolley(level) != null) {
-            player.sendOverlayMessage(Component.literal("Switch the motor coach to manual before uncoupling"));
-            return;
-        }
+        stopServiceForConsistChange(level);
         unlink(level, end);
         message(player, "uncoupled");
     }
 
-    private void linkPair(int end, TrainVehicle other, int otherEnd) {
+    private void stopServiceForConsistChange(ServerLevel level) {
+        var service = automaticTrolley(level);
+        if (service == null) return;
+        for (var car : service.loadedTrain(level)) car.speed = 0;
+        service.trolley.stopForConsistChange(level, service);
+    }
+
+    private void linkPair(ServerLevel level, int end, TrainVehicle other, int otherEnd) {
+        stopServiceForConsistChange(level);
+        other.stopServiceForConsistChange(level);
         links[end] = other.getUUID();
         other.links[otherEnd] = getUUID();
         syncCoupler(end, other);
@@ -3085,6 +3218,21 @@ final class TrainVehicle extends VehicleEntity {
 
     private Vec3 couplerTip(int end) {
         return position().add(couplerOffset(end, getYRot(), getXRot(), entityData.get(BANK)));
+    }
+
+    Vec3 couplerTip(int end, float partial) {
+        if (!level().isClientSide()) return couplerTip(end);
+        float yaw = net.minecraft.util.Mth.rotLerp(partial, yRotO, getYRot());
+        float pitch = net.minecraft.util.Mth.lerp(partial, xRotO, getXRot());
+        return getPosition(partial).add(couplerOffset(end, yaw, pitch, renderBank(partial)));
+    }
+
+    @Nullable Vec3 couplerSpan(int end, float partial) {
+        if (!(level().getEntity(coupledId(end)) instanceof TrainVehicle other)) return null;
+        int otherEnd = other.coupledId(0) == getId() ? 0 : 1;
+        if (other.coupledId(otherEnd) != getId()) return null;
+        Vec3 span = other.couplerTip(otherEnd, partial).subtract(couplerTip(end, partial));
+        return span.lengthSqr() > 0.0001 && span.lengthSqr() < 4 ? span.scale(0.5) : null;
     }
 
     Vec3 couplerOffset(int end, float yaw, float pitch, double bank) {
@@ -3317,24 +3465,6 @@ final class TrainVehicle extends VehicleEntity {
 
     private static void message(Player player, String key) {
         player.sendOverlayMessage(Component.translatable("message.trainmod." + key));
-    }
-
-    private static final class StockMenu extends ChestMenu {
-        StockMenu(int id, Inventory player, SimpleContainer items) {
-            super(MenuType.GENERIC_9x1, id, player, items, items.getContainerSize() / 9);
-        }
-
-        @Override
-        protected Slot addSlot(Slot slot) {
-            if (!(slot.container instanceof SimpleContainer)) return super.addSlot(slot);
-            return super.addSlot(new Slot(slot.container, slot.getContainerSlot(), slot.x, slot.y) {
-                @Override
-                public boolean mayPlace(ItemStack stack) { return stack.is(VehicleFuel.DIESEL); }
-
-                @Override
-                public int getMaxStackSize(ItemStack stack) { return 1; }
-            });
-        }
     }
 
     private static final class SupplyMenu extends ChestMenu {

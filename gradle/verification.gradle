@@ -1,12 +1,19 @@
 def logs = layout.projectDirectory.dir('logs')
-def gameTestDirectory = layout.projectDirectory.dir('run/game-test')
-def gameTestReport = logs.file('game-test.xml').asFile
-def gameTests = providers.gradleProperty('gameTests').orElse('trainmod:*')
+def freightAe2 = providers.gradleProperty('freightAe2').isPresent()
+def gameTestDirectory = layout.projectDirectory.dir(freightAe2 ? 'run/game-test-freight-ae2' : 'run/game-test')
+def freightAe2Jars = files('run/mods/appliedenergistics2-26.3.2-alpha.jar', 'run/mods/guideme-26.3.7-alpha.jar')
+if (freightAe2) {
+    sourceSets.gameTest.java.srcDir('src/ae2GameTest/java')
+    sourceSets.gameTest.compileClasspath += freightAe2Jars
+}
+def gameTestReport = logs.file(freightAe2 ? 'game-test-freight-ae2.xml' : 'game-test.xml').asFile
+def gameTests = providers.gradleProperty('gameTests').orElse(freightAe2 ? 'trainmod:freight_schedule_ae2' : 'trainmod:*')
 def gameTestRepeats = providers.gradleProperty('gameTestRepeats').orElse('1')
 // This seed starts Minecraft's test grid near the origin. Keep random placement available for stress runs.
 def gameTestSeed = providers.gradleProperty('gameTestSeed').orElse('218543447249456')
 
 neoForge.runs.named('gameTestServer') {
+    if (freightAe2) gameDirectory = gameTestDirectory
     programArguments.addAll(gameTests.zip(gameTestRepeats) { selector, repeats ->
         ['--tests', selector, '--repeatCount', repeats, '--report', gameTestReport.absolutePath]
     })
@@ -17,6 +24,7 @@ def clientModes = [
     drive: 'TRAINMOD CLIENT SMOKE PASSED: forward and reverse',
     survey: 'TRAINMOD SURVEY CLIENT PASSED pairing, carry, and equipment names',
     traffic: 'TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board',
+    freight: 'TRAINMOD FREIGHT CLIENT PASSED schedule editing and round-robin configuration',
     p5a: 'TRAINMOD P5A CLIENT PASSED speed keys, gauge, and overhead traction',
     wheelAudio: 'TRAINMOD WHEEL AUDIO CLIENT PASSED',
     additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
@@ -56,6 +64,7 @@ neoForge.runs.register('verificationClient') {
         if (mode == 'drive') return ['trainmod.clientSmoke': 'true']
         if (mode == 'survey') return ['trainmod.clientSurveySmoke': 'true']
         if (mode == 'traffic') return ['trainmod.clientTrafficSmoke': 'true']
+        if (mode == 'freight') return ['trainmod.clientFreightSmoke': 'true']
         if (mode == 'p5a') return ['trainmod.clientP5aSmoke': 'true']
         if (mode == 'wheelAudio') return ['trainmod.clientWheelAudioSmoke': 'true']
         return ['trainmod.clientAdditionsSmoke': mode]
@@ -81,11 +90,23 @@ def publishRunLog = { runTask, runDirectory, fileName ->
 }
 
 def runGameTestServer = tasks.named('runGameTestServer')
+if (freightAe2) {
+    def stageFreightAe2 = tasks.register('stageFreightAe2', Sync) {
+        from freightAe2Jars
+        into gameTestDirectory.dir('mods')
+        doFirst {
+            freightAe2Jars.each { jar ->
+                if (!jar.isFile()) throw new GradleException("AE2 freight GameTest requires ${jar}")
+            }
+        }
+    }
+    runGameTestServer.configure { dependsOn stageFreightAe2 }
+}
 runGameTestServer.configure {
     mustRunAfter tasks.named('build')
     doFirst { project.delete(gameTestReport) }
 }
-publishRunLog(runGameTestServer, gameTestDirectory, 'game-test.log')
+publishRunLog(runGameTestServer, gameTestDirectory, freightAe2 ? 'game-test-freight-ae2.log' : 'game-test.log')
 
 tasks.register('verifyTrainmod') {
     group = 'verification'

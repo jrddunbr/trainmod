@@ -327,6 +327,12 @@ final class CargoStationGameTest {
         car.cargo.setItem(1, new ItemStack(Items.GRAVEL, 16));
         test.runAfterDelay(12, () -> {
             test.assertTrue(first.buffer.isEmpty() && second.buffer.isEmpty(), "A partially aligned platform edge cannot unload the car");
+            var edge = track.west().north();
+            var intact = level.getBlockState(edge);
+            level.setBlockAndUpdate(edge, Blocks.AIR.defaultBlockState());
+            test.assertTrue(first.placementStatus(level, first.freightSpot(level)).equals("menu.trainmod.cargo_status_platform"),
+                "The placement status identifies a gap at the crate's own spotting point");
+            level.setBlockAndUpdate(edge, intact);
             level.setBlockAndUpdate(track.west().south(2), stoneEdge);
         });
         test.runAfterDelay(24, () -> {

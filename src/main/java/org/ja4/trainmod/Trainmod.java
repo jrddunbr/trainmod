@@ -163,6 +163,8 @@ public final class Trainmod {
         MENUS.register("rail_extruder", () -> new MenuType<>(RailExtruderMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BallastRegulatorMenu>> BALLAST_REGULATOR_MENU =
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<Rs3Menu>> RS3_MENU =
+        MENUS.register("rs3", () -> new MenuType<>(Rs3Menu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BatteryShunterMenu>> BATTERY_SHUNTER_MENU =
         MENUS.register("battery_shunter", () -> new MenuType<>(BatteryShunterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<TankCarMenu>> TANK_CAR_MENU =
@@ -262,6 +264,10 @@ public final class Trainmod {
         ITEMS.registerItem("timetable", Timetable::new, p -> p.stacksTo(1));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Timetable.Route>> TIMETABLE_ROUTE =
         DATA_COMPONENTS.registerComponentType("timetable", builder -> builder.persistent(Timetable.Route.CODEC));
+    static final DeferredItem<FreightSchedule> FREIGHT_SCHEDULE =
+        ITEMS.registerItem("freight_schedule", FreightSchedule::new, p -> p.stacksTo(1));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<FreightSchedule.Route>> FREIGHT_ROUTE =
+        DATA_COMPONENTS.registerComponentType("freight_schedule", builder -> builder.persistent(FreightSchedule.Route.CODEC));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Timetable.Ticket>> DESTINATION_TICKET =
         DATA_COMPONENTS.registerComponentType("ticket_destination", builder -> builder.persistent(Timetable.Ticket.CODEC));
 
@@ -461,6 +467,7 @@ public final class Trainmod {
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
         bus.addListener(CargoStation::registerCapabilities);
+        bus.addListener(CargoStationMenu::register);
         bus.addListener(SteamSupplyStation::registerCapabilities);
         bus.addListener(BatteryPack::registerCapabilities);
         bus.addListener(TransformerBank::registerCapabilities);

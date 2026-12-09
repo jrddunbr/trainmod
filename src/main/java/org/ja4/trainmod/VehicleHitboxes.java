@@ -149,6 +149,15 @@ final class VehicleHitboxes {
     }
 
     static AABB bounds(TrainVehicle car, Target target, float partial) {
+        int end = target.component.couplerEnd();
+        if (end >= 0) {
+            Vec3 span = car.couplerSpan(end, partial);
+            if (span == null) return target.box;
+            var frame = car.level().isClientSide() ? car.renderFrame(partial) : car.currentFrame(car.position());
+            Vec3 joint = frame.local(car.couplerTip(end, partial).add(span));
+            double radius = target.box.getYsize() / 2;
+            return target.box.minmax(AABB.ofSize(joint, radius * 2, radius * 2, radius * 2));
+        }
         float progress = switch (target.component) {
             case LEFT_DOOR -> car.doorProgress(true, partial);
             case RIGHT_DOOR -> car.doorProgress(false, partial);

@@ -96,7 +96,7 @@ final class RailRouting {
     private record Entry(Key rail, int direction, boolean changedEnds) {}
     private record Step(RailNetwork.Rail rail, int direction, double entry, double cost, @Nullable Step previous,
                         @Nullable Path beforeReversal) {}
-    private record TrainLength(double total, double cab) {}
+    private record TrainLength(double total, double front, double rear, List<Goal> reverseGoals) {}
     private record Restrictions(Map<BlockPos, List<RailOccupancy.Range>> occupied, Map<BlockPos, List<RailOccupancy.Range>> work) {
         boolean clear(ServerLevel level, Step step, double to, double distance) {
             var active = work.get(step.rail.root());
@@ -137,10 +137,11 @@ final class RailRouting {
         return find(level, start, goals, true, true, null, null, occupiedRoutes);
     }
 
-    static Search planService(ServerLevel level, RailNetwork.Position start, List<Goal> goals, double trainLength,
-                              double cabLength, List<RailOccupancy.Range> occupiedRoutes, java.util.function.Predicate<Span> permitted) {
+    static Search planService(ServerLevel level, RailNetwork.Position start, List<Goal> goals, List<Goal> reverseGoals,
+                              double trainLength, double frontLength, double rearLength, List<RailOccupancy.Range> occupiedRoutes,
+                              java.util.function.Predicate<Span> permitted) {
         return find(level, start, goals, true, true, null,
-            trainLength > 0 ? new TrainLength(trainLength, cabLength) : null, occupiedRoutes, permitted);
+            trainLength > 0 ? new TrainLength(trainLength, frontLength, rearLength, reverseGoals) : null, occupiedRoutes, permitted);
     }
 
     static Search findWithReversal(ServerLevel level, RailNetwork.Position start, List<Goal> goals, double trainLength, double cabLength) {
@@ -149,7 +150,7 @@ final class RailRouting {
 
     static Search findWithReversal(ServerLevel level, RailNetwork.Position start, List<Goal> goals, double trainLength, double cabLength,
                                    List<RailOccupancy.Range> occupiedRoutes) {
-        return find(level, start, goals, true, true, null, new TrainLength(trainLength, cabLength), occupiedRoutes);
+        return find(level, start, goals, true, true, null, new TrainLength(trainLength, cabLength, cabLength, goals), occupiedRoutes);
     }
 
     static @Nullable Path findForCab(ServerLevel level, RailNetwork.Position start, Goal goal, @Nullable BlockPos destination) {
@@ -210,7 +211,8 @@ final class RailRouting {
                 if (best.getOrDefault(entry, Double.POSITIVE_INFINITY) <= step.cost) continue;
                 best.put(entry, step.cost);
             }
-            for (var goal : goals) if (entry.rail.equals(goal.rail) && (goal.direction == 0 || goal.direction == step.direction)
+            var destinations = step.beforeReversal == null || reversingTrain == null ? goals : reversingTrain.reverseGoals;
+            for (var goal : destinations) if (entry.rail.equals(goal.rail) && (goal.direction == 0 || goal.direction == step.direction)
                 && (goal.distance - step.entry) * step.direction >= -1e-5
                 && usable(level, step, goal.distance, forService, respectSigns, destination, restrictions)
                 && (permitted == null || permitted.test(new Span(step.rail, step.entry, goal.distance, step.direction)))) {
@@ -264,8 +266,8 @@ final class RailRouting {
     private static @Nullable Step reverseBeyondPoints(ServerLevel level, Step turnout, RailNetwork.@Nullable Position lead, TrainLength train,
                                                        Restrictions restrictions, Set<Long> unloaded) {
         double clearance = 0.35;
-        double rearOffset = train.cab / 2 + clearance;
-        double frontOffset = train.total - train.cab / 2 + clearance;
+        double rearOffset = train.rear / 2 + clearance;
+        double frontOffset = train.total - train.front / 2 + clearance;
         double noseOffset = train.total + clearance + 0.15;
         double walked = 0;
         RailNetwork.Position rear = null;

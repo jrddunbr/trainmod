@@ -12,8 +12,8 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
     private Button power;
 
     CargoStationScreen(CargoStationMenu menu, Inventory inventory, Component title) {
-        super(menu, inventory, title, 176, 186 + menu.extraBufferHeight());
-        inventoryLabelY = 94 + menu.extraBufferHeight();
+        super(menu, inventory, title, 176, 186 + menu.extraBufferHeight() + CargoStationMenu.PLACEMENT_HEIGHT);
+        inventoryLabelY = 94 + menu.extraBufferHeight() + CargoStationMenu.PLACEMENT_HEIGHT;
     }
 
     @Override
@@ -87,5 +87,21 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
             : Component.translatable("menu.trainmod.cargo_item_buffer");
         int x = menu.crate() ? 137 - font.width(buffer) / 2 : menu.dock() ? 104 : 8;
         graphics.text(font, buffer, x, menu.fluid() ? 76 : 63, 0xff404040, false);
+        int placementY = CargoStationMenu.PLACEMENT_ROW + menu.extraBufferHeight();
+        var placement = menu.placement();
+        if (placement != null) {
+            placementLine(graphics, placement.status(), placementY, mouseX, mouseY);
+            placementLine(graphics, placement.track(), placementY + 11, mouseX, mouseY);
+        }
+    }
+
+    private void placementLine(GuiGraphicsExtractor graphics, Component content, int y, int mouseX, int mouseY) {
+        String text = content.getString();
+        int available = imageWidth - 16;
+        boolean clipped = font.width(text) > available;
+        graphics.text(font, clipped ? font.plainSubstrByWidth(text, available - font.width("…")) + "…" : text,
+            8, y, 0xff404040, false);
+        if (clipped && mouseX >= leftPos + 8 && mouseX < leftPos + imageWidth - 8 && mouseY >= topPos + y && mouseY < topPos + y + 9)
+            graphics.setTooltipForNextFrame(font, content, mouseX, mouseY);
     }
 }

@@ -608,9 +608,11 @@ final class VehicleModels {
         int brunswick = 0x333c31;
         int recessedGreen = 0x222c24;
         int roof = 0x463732;
-        int glass = 0x456269;
-        var shell = box(brunswick, -14.6f, 8.2f, -18.35f, 29.2f, 15.7f, 36.7f);
-        carLettering(shell, -16.7f, 16.7f, Legend.SIDE_NUMBER, true);
+        box(brunswick, -14.6f, 8.2f, -18.35f, 29.2f, 3.0f, 36.7f);
+        box(brunswick, -14.6f, 11.2f, -13.6f, 29.2f, 12.7f, 27.2f);
+        box(brunswick, -14.6f, 21.8f, -18.35f, 29.2f, 2.1f, 36.7f);
+        carLettering(new Box(brunswick, -14.6f, 8.2f, -18.35f, 29.2f, 15.7f, 36.7f),
+            -16.7f, 16.7f, Legend.SIDE_NUMBER, true);
         box(roof, -14.1f, 23.9f, -18.35f, 28.2f, 1.8f, 36.7f);
         box(roof, -11.8f, 25.7f, -16.9f, 23.6f, 0.85f, 33.8f);
         box(roof, -7, 26.55f, -15.7f, 14, 0.73f, 31.4f);
@@ -622,17 +624,12 @@ final class VehicleModels {
             box(STEEL, -7.8f, 26.1f, shoe - 1.25f, 15.6f, 0.95f, 2.5f);
             float truckCenter = end * (P5a.OUTER_AXLE + 11.6f) / 2;
             box(recessedGreen, -10.3f, 2, truckCenter - 3.6f, 20.6f, 3.9f, 7.2f);
+            p5aCab(brunswick, end);
             box(recessedGreen, -3, 16.15f, face, 6, 7.3f, 0.32f);
             for (int side : new int[]{-1, 1}) {
-                float x = side < 0 ? -11.5f : 4.45f;
-                box(WHEEL, x, 17.6f, face, 7.05f, 4.7f, 0.38f);
-                box(glass, x + 0.5f, 18.05f, face + (end < 0 ? -0.02f : 0.38f), 6.05f, 3.75f, 0.04f);
                 float sill = side < 0 ? -15.25f : 14.6f;
                 box(GOLD, sill, 11.3f, end * 8.4f - 8.4f, 0.65f, 0.37f, 16.8f);
                 box(GOLD, sill, 11.95f, end * 8.4f - 8.4f, 0.65f, 0.20f, 16.8f);
-                float sideWindow = end < 0 ? -16.75f : 13.6f;
-                box(WHEEL, sill, 17.65f, sideWindow, 0.65f, 4.5f, 3.15f);
-                box(glass, side < 0 ? sill - 0.05f : sill + 0.65f, 18.05f, sideWindow + 0.32f, 0.05f, 3.7f, 2.5f);
                 for (int vent = 0; vent < 5; vent++) {
                     float z = end * 7.35f + (vent - 2) * 0.63f;
                     box(recessedGreen, sill, 21.35f, z, 0.65f, 1.9f, 0.31f);
@@ -644,6 +641,23 @@ final class VehicleModels {
             p5aWheel(end * 11.6f, 2.05f);
         }
         for (float axle : new float[]{-6.3f, 0, 6.3f}) p5aWheel(axle, 4.1f);
+    }
+
+    private void p5aCab(int paint, int end) {
+        float sideStart = end < 0 ? -18.35f : 13.6f;
+        float sideWindow = end < 0 ? -16.45f : 13.93f;
+        float front = end < 0 ? -18.35f : 17.85f;
+        box(paint, -14.6f, 11.2f, front, 29.2f, 6.85f, 0.5f);
+        box(paint, -4.95f, 18.05f, front, 9.9f, 3.75f, 0.5f);
+        for (float side : new float[]{-14.6f, 11.0f}) box(paint, side, 18.05f, front, 3.6f, 3.75f, 0.5f);
+        for (float side : new float[]{-14.6f, 13.9f}) {
+            box(paint, side, 11.2f, sideStart, 0.7f, 6.85f, 4.75f);
+            box(WHEEL, side, 18.05f, sideStart, 0.7f, 3.75f, sideWindow - sideStart);
+            float afterWindow = sideWindow + 2.5f;
+            box(WHEEL, side, 18.05f, afterWindow, 0.7f, 3.75f, sideStart + 4.75f - afterWindow);
+        }
+        // Put the seat below the side window so the conductor is visible from the trackside.
+        box(STEEL, -10, 10.5f, end * 15.05f - 1.5f, 5, 0.38f, 3);
     }
 
     private void p5aWheel(float axle, float radius) {

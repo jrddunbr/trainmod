@@ -1284,6 +1284,8 @@ public final class TrainAssets {
         loot("ctc_board", "trainmod:ctc_board");
         trafficSignal("searchlight_signal", false, textures);
         trafficSignal("color_position_signal", true, textures);
+        write("assets/trainmod/items/freight_schedule.json", Map.of("model",
+            Map.of("type", "minecraft:model", "model", "minecraft:item/writable_book")));
         write("assets/trainmod/items/timetable.json", Map.of("model",
             Map.of("type", "minecraft:model", "model", "minecraft:item/writable_book")));
         model("ctc_config_terminal", textures, List.of(cube(3, 1, 6, 13, 13, 10, "iron"),
@@ -1861,6 +1863,7 @@ public final class TrainAssets {
 
     private void recipes() throws IOException {
         shapeless("trolley", 1, "trainmod:open_passenger_car", "minecraft:copper_block", "minecraft:redstone", "minecraft:lever");
+        shapeless("freight_schedule", 1, "minecraft:book", "minecraft:paper", "minecraft:compass");
         shapeless("timetable", 1, "minecraft:book", "minecraft:paper", "minecraft:ink_sac");
         shapeless("interlocking_sign", 1, "trainmod:station_sign", "minecraft:iron_nugget");
         shapeless("track_location_sign", 1, "minecraft:birch_sign", "minecraft:iron_nugget");

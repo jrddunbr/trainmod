@@ -1017,12 +1017,7 @@ final class TrafficControl extends SavedData {
 
     void prepareServiceRoute(ServerLevel level, TrainVehicle train, RailRouting.Path path, boolean changedEnds) {
         reserveAhead(level, train, path);
-        double distance = 0;
-        for (var span : path.spans()) {
-            if (distance >= 12 || nextSignal(level, span, null) != null) break;
-            if (!alignLocal(level, train, span, changedEnds).isEmpty()) break;
-            distance += span.length();
-        }
+        alignLocalApproach(level, train, path, changedEnds, null);
     }
 
     ServicePlan planService(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
@@ -1077,11 +1072,27 @@ final class TrafficControl extends SavedData {
         if (!eitherCab) {
             var start = direction > 0 ? front : rear;
             return new ServicePlan(direction, start == null ? new RailRouting.Search(null, Set.of())
-                : servicePath(level, train, start, goals, trainLength, occupied, releasablePoints));
+                : servicePath(level, train, start, goals, goals, trainLength, train.automaticEndLength(level, direction),
+                    train.automaticEndLength(level, -direction), occupied, releasablePoints));
         }
-        var forward = servicePath(level, train, front, goals, trainLength, occupied, releasablePoints);
+        var forward = servicePath(level, train, front, goals, goals, trainLength,
+            train.automaticEndLength(level, 1), train.automaticEndLength(level, -1), occupied, releasablePoints);
         if (rear == null) return new ServicePlan(1, forward);
-        var reverse = servicePath(level, train, rear, goals, trainLength, occupied, releasablePoints);
+        var reverse = servicePath(level, train, rear, goals, goals, trainLength,
+            train.automaticEndLength(level, -1), train.automaticEndLength(level, 1), occupied, releasablePoints);
+        if (forward.path() == null && reverse.path() == null) return new ServicePlan(direction, combineUnloaded(forward, reverse));
+        return reverse.length() + 1e-5 < forward.length() ? new ServicePlan(-1, reverse) : new ServicePlan(1, forward);
+    }
+
+    ServicePlan planFromEitherEnd(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.Position rear,
+                            int direction, boolean eitherEnd, List<RailRouting.Goal> frontGoals,
+                            List<RailRouting.Goal> rearGoals, double reversalLength, List<RailOccupancy.Range> occupied) {
+        double frontLength = train.automaticEndLength(level, 1);
+        double rearLength = train.automaticEndLength(level, -1);
+        var forward = eitherEnd || direction > 0 ? servicePath(level, train, front, frontGoals, rearGoals,
+            reversalLength, frontLength, rearLength, occupied, Set.of()) : new RailRouting.Search(null, Set.of());
+        var reverse = eitherEnd || direction < 0 ? servicePath(level, train, rear, rearGoals, frontGoals,
+            reversalLength, rearLength, frontLength, occupied, Set.of()) : new RailRouting.Search(null, Set.of());
         if (forward.path() == null && reverse.path() == null) return new ServicePlan(direction, combineUnloaded(forward, reverse));
         return reverse.length() + 1e-5 < forward.length() ? new ServicePlan(-1, reverse) : new ServicePlan(1, forward);
     }
@@ -1093,9 +1104,10 @@ final class TrafficControl extends SavedData {
     }
 
     private RailRouting.Search servicePath(ServerLevel level, TrainVehicle train, RailNetwork.Position start,
-                                          List<RailRouting.Goal> goals, double trainLength, List<RailOccupancy.Range> occupied,
+                                          List<RailRouting.Goal> goals, List<RailRouting.Goal> reverseGoals, double trainLength,
+                                          double frontLength, double rearLength, List<RailOccupancy.Range> occupied,
                                           Set<BlockPos> releasablePoints) {
-        return RailRouting.planService(level, start, goals, trainLength, train.stockLength(), occupied, span -> {
+        return RailRouting.planService(level, start, goals, reverseGoals, trainLength, frontLength, rearLength, occupied, span -> {
             var footprint = List.of(RailOccupancy.exactRange(level, span));
             if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
                 && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
@@ -1109,12 +1121,15 @@ final class TrafficControl extends SavedData {
         });
     }
 
-    boolean serviceRouteExists(ServerLevel level, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
-                               int direction, boolean eitherCab, List<RailRouting.Goal> goals, double trainLength, double cabLength) {
-        if ((eitherCab || direction > 0) && RailRouting.planService(level, front, goals, trainLength, cabLength,
-            List.of(), span -> true).path() != null) return true;
-        return (eitherCab || direction < 0) && rear != null && RailRouting.planService(level, rear, goals, trainLength, cabLength,
-            List.of(), span -> true).path() != null;
+    boolean serviceRouteExists(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,
+                               int direction, boolean eitherEnd, List<RailRouting.Goal> frontGoals,
+                               List<RailRouting.Goal> rearGoals, double reversalLength) {
+        double frontLength = train.automaticEndLength(level, 1);
+        double rearLength = train.automaticEndLength(level, -1);
+        if ((eitherEnd || direction > 0) && RailRouting.planService(level, front, frontGoals, rearGoals,
+            reversalLength, frontLength, rearLength, List.of(), span -> true).path() != null) return true;
+        return (eitherEnd || direction < 0) && rear != null && RailRouting.planService(level, rear, rearGoals, frontGoals,
+            reversalLength, rearLength, frontLength, List.of(), span -> true).path() != null;
     }
 
     boolean canFollow(ServerLevel level, TrainVehicle train, RailRouting.Span span) {
@@ -1161,19 +1176,32 @@ final class TrafficControl extends SavedData {
 
     CabRoute reserveCabRoute(ServerLevel level, TrainVehicle train, RailRouting.Path path) {
         Set<BlockPos> approaches = new HashSet<>();
-        var work = TrackProtection.activeWork(level);
-        double distance = 0;
-        for (var span : path.spans()) {
-            if (distance > 12 || nextSignal(level, span, null) != null || closed(level, span, work)) break;
-            var required = approachPoints(level, span);
-            if (!alignLocal(level, train, span, required, false).isEmpty()) return new CabRoute(Set.of(), Set.copyOf(approaches));
-            if (required.keySet().stream().anyMatch(this::holdsPoint)) approaches.add(span.rail().root());
-            distance += span.length();
-        }
-        // The train may stop within a signal block. Reserve its exit lead before clearing the entry.
+        if (!alignLocalApproach(level, train, path, false, approaches)) return new CabRoute(Set.of(), Set.copyOf(approaches));
+        // A cab may stop within a signal block. Reserve its exit lead before clearing the entry.
         var authority = RailRouting.continueLined(level, path, MAX_AUTHORITY);
         return new CabRoute(reserveAhead(level, train, authority, Math.min(DISPATCH_LOOKAHEAD, path.length())),
             Set.copyOf(approaches));
+    }
+
+    private boolean alignLocalApproach(ServerLevel level, TrainVehicle train, RailRouting.Path path,
+                                       boolean changedEnds, @Nullable Set<BlockPos> approaches) {
+        var work = TrackProtection.activeWork(level);
+        double distance = 0;
+        for (var span : path.spans()) {
+            if (distance >= 12) break;
+            var signal = nextSignal(level, span, null);
+            // A signal can be inside a turnout span. Only the track beyond that head belongs to its reservation.
+            var before = signal == null ? span : new RailRouting.Span(span.rail(), span.from(), signal.distance(), span.direction());
+            if (before.length() > 1e-5) {
+                if (closed(level, before, work)) break;
+                var required = approachPoints(level, before);
+                if (!alignLocal(level, train, before, required, changedEnds).isEmpty()) return false;
+                if (approaches != null && required.keySet().stream().anyMatch(this::holdsPoint)) approaches.add(span.rail().root());
+            }
+            if (signal != null) break;
+            distance += span.length();
+        }
+        return true;
     }
 
     private Set<UUID> reserveAhead(ServerLevel level, TrainVehicle train, RailRouting.Path path, double requestDistance) {

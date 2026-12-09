@@ -157,6 +157,7 @@ public final class TrainClient {
         event.register(Trainmod.ROTARY_UNLOADER_MENU.get(), CargoStationScreen::new);
         event.register(Trainmod.SIDE_CARGO_MENU.get(), CargoStationScreen::new);
         event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
+        event.register(Trainmod.RS3_MENU.get(), Rs3Screen::new);
         event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
         event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
         event.register(Trainmod.TANK_CAR_MENU.get(), TankCarScreen::new);
@@ -188,6 +189,10 @@ public final class TrainClient {
             }
         });
         event.register(DetectorAnnouncement.TYPE, (report, context) -> DetectorAudio.receive(Minecraft.getInstance(), report));
+        event.register(CargoStationMenu.Placement.TYPE, (placement, context) -> {
+            if (context.player().containerMenu instanceof CargoStationMenu menu && menu.containerId == placement.menu())
+                menu.receivePlacement(placement);
+        });
         event.register(RailwayConsole.View.TYPE, (view, context) -> RailwayConsoleScreen.receive(view));
         event.register(RosterMenu.Page.TYPE, (page, context) -> {
             if (Minecraft.getInstance().gui.screen() instanceof RosterScreen screen && screen.getMenu().containerId == page.menuId()) {
@@ -609,23 +614,13 @@ public final class TrainClient {
             }
             for (int end = 0; end < 2; end++) {
                 state.couplerVectors[end] = null;
-                if (!(entity instanceof TrainVehicle train)
-                    || !(entity.level().getEntity(train.coupledId(end)) instanceof TrainVehicle other)) continue;
-                int otherEnd = other.coupledId(0) == train.getId() ? 0 : 1;
-                if (other.coupledId(otherEnd) != train.getId()) continue;
-                Vec3 tip = couplerTip(train, end, partial);
-                Vec3 span = couplerTip(other, otherEnd, partial).subtract(tip);
-                if (span.lengthSqr() > 0.0001 && span.lengthSqr() < 4) {
-                    state.couplerTips[end] = tip.subtract(state.x, state.y, state.z);
-                    state.couplerVectors[end] = span.scale(0.5);
+                if (!(entity instanceof TrainVehicle train)) continue;
+                Vec3 span = train.couplerSpan(end, partial);
+                if (span != null) {
+                    state.couplerTips[end] = train.couplerTip(end, partial).subtract(state.x, state.y, state.z);
+                    state.couplerVectors[end] = span;
                 }
             }
-        }
-
-        private static Vec3 couplerTip(TrainVehicle vehicle, int end, float partial) {
-            float yaw = Mth.rotLerp(partial, vehicle.yRotO, vehicle.getYRot());
-            float pitch = Mth.lerp(partial, vehicle.xRotO, vehicle.getXRot());
-            return vehicle.getPosition(partial).add(vehicle.couplerOffset(end, yaw, pitch, vehicle.renderBank(partial)));
         }
 
         @Override
