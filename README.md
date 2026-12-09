@@ -36,7 +36,7 @@ Craft a **Rail Extruder** at a crafting table. Put a furnace between two pistons
 
 Right-click the extruder and load iron ingots. One ingot rolls into **16 individual rails** in 40 ticks (2 seconds at 20 TPS), using **400 FE** at 10 FE per tick. The extruder accepts Forge Energy from any face and buffers 4,000 FE. Hoppers can feed ingots from the top or sides and collect rails from below. With JEI installed, search the uses of an iron ingot, the recipe for Extruded Rail, or click the extruder’s progress bar to open the Rail Extruder recipe. For packs without power producers, set `railExtruderRequiresPower = false` in `config/trainmod-synced.toml`.
 
-One plank of any type yields one **bundle of four ties** in the stonecutter. In the crafting grid, place two planks diagonally to make two bundles. One gravel yields **two ballast blocks** in either workstation. Two extruded rails and one tie bundle yield **four single-block straights**. The other track recipes each yield one kit. Sizes in the ingredient column refer to completed Trainmod track kits.
+One plank of any type yields one **bundle of four ties** in the stonecutter. In the crafting grid, place two planks diagonally to make two bundles. The stonecutter turns one cobblestone into one gravel. One gravel yields **one ballast block** in either workstation. Two extruded rails and one tie bundle yield **four single-block straights**. The other track recipes each yield one kit. Sizes in the ingredient column refer to completed Trainmod track kits.
 
 | Track kit | Ingredients |
 |---|---|

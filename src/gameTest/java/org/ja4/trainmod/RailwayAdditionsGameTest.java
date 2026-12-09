@@ -9,11 +9,14 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -30,6 +33,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
+import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -124,12 +128,18 @@ final class RailwayAdditionsGameTest {
         var gravel = new ItemStack(Items.GRAVEL);
         var crafted = CraftingInput.of(1, 1, List.of(gravel));
         var craftedBallast = recipes.getRecipeFor(RecipeType.CRAFTING, crafted, level).orElseThrow().value().assemble(crafted);
-        test.assertTrue(craftedBallast.is(Trainmod.BALLAST.get().asItem()) && craftedBallast.getCount() == 2,
-            "One gravel crafts two ballast");
+        test.assertTrue(craftedBallast.is(Trainmod.BALLAST.get().asItem()) && craftedBallast.getCount() == 1,
+            "One gravel crafts one ballast block");
         var cut = new SingleRecipeInput(gravel);
         var cutBallast = recipes.getRecipeFor(RecipeType.STONECUTTING, cut, level).orElseThrow().value().assemble(cut);
-        test.assertTrue(cutBallast.is(Trainmod.BALLAST.get().asItem()) && cutBallast.getCount() == 2,
-            "The stonecutter also yields two ballast");
+        test.assertTrue(cutBallast.is(Trainmod.BALLAST.get().asItem()) && cutBallast.getCount() == 1,
+            "The stonecutter turns one gravel into one ballast block");
+        var cobblestone = new SingleRecipeInput(new ItemStack(Items.COBBLESTONE));
+        var gravelRecipeId = ResourceKey.create(Registries.RECIPE, Identifier.fromNamespaceAndPath(Trainmod.ID, "gravel_stonecutter"));
+        var gravelRecipe = recipes.byKey(gravelRecipeId).orElseThrow().value();
+        test.assertTrue(gravelRecipe instanceof StonecutterRecipe cutter
+            && cutter.matches(cobblestone, level) && cutter.assemble(cobblestone).is(Items.GRAVEL)
+            && cutter.assemble(cobblestone).getCount() == 1, "The stonecutter turns one cobblestone into one gravel");
 
         var fuel = new VehicleFuel();
         var diesel = new SimpleContainer(9);

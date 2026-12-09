@@ -1879,7 +1879,7 @@ public final class TrainAssets {
 
         recipe("railroad_watch", 1, List.of(" G ", "GRG", " G "), Map.of("R", "redstone", "G", "gold_nugget"));
         shapeless("roster", 1, "minecraft:writable_book", "trainmod:railroad_watch");
-        shapeless("ballast", 2, "minecraft:gravel");
+        shapeless("ballast", 1, "minecraft:gravel");
         shapeless("present", 1, "minecraft:paper", "minecraft:red_wool", "minecraft:gold_nugget");
         shapeless("christmas_tree", 1, "minecraft:spruce_sapling", "minecraft:spruce_leaves", "minecraft:red_dye", "minecraft:gold_nugget");
         recipe("sleigh", 1, List.of("R R", "PPP", "I I"), Map.of("R", "red_wool", "P", "#minecraft:planks", "I", "iron_ingot"));
@@ -1887,7 +1887,8 @@ public final class TrainAssets {
         shapeless("wreath_crate", 1, "trainmod:wreath", "trainmod:wreath", "trainmod:wreath", "trainmod:wreath",
             "minecraft:spruce_planks");
         shapeless("unpack_wreath_crate", "wreath", 4, "trainmod:wreath_crate");
-        stonecutting("ballast", 2, "minecraft:gravel");
+        stonecutting("gravel", "minecraft:gravel", 1, "minecraft:cobblestone");
+        stonecutting("ballast", 1, "minecraft:gravel");
         stonecutting("nether_ballast", 2, "minecraft:netherrack");
         write("data/trainmod/tags/item/diesel_buckets.json", Map.of("values",
             List.of(Map.of("id", "#" + VehicleFuel.EXTERNAL_DIESEL.location(), "required", false), "trainmod:diesel_bucket")));
@@ -2028,8 +2029,12 @@ public final class TrainAssets {
     }
 
     private void stonecutting(String id, int count, String ingredient) throws IOException {
+        stonecutting(id, "trainmod:" + id, count, ingredient);
+    }
+
+    private void stonecutting(String id, String result, int count, String ingredient) throws IOException {
         write("data/trainmod/recipe/" + id + "_stonecutter.json", Map.of("type", "minecraft:stonecutting",
-            "ingredient", ingredient, "result", Map.of("id", "trainmod:" + id, "count", count)));
+            "ingredient", ingredient, "result", Map.of("id", result, "count", count)));
     }
 
     private void recipe(String id, int count, List<String> pattern, Map<String, String> ingredients) throws IOException {
