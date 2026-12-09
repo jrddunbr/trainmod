@@ -130,6 +130,7 @@ final class RailwayGameTests {
         new Case("turnout_redstone", RailwayGameTests::turnoutRedstone),
         new Case("turnout_track_upgrade", RailwayGameTests::turnoutTrackUpgrade),
         new Case("fuel_and_legacy_stock", RailwayAdditionsGameTest::fuelAndLegacyStock),
+        new Case("n6b_caboose_workstations", RailwayAdditionsGameTest::cabooseWorkstations, 300),
         new Case("railcar_identity", RailwayAdditionsGameTest::railcarIdentity),
         new Case("railroad_roster", RailwayAdditionsGameTest::railroadRoster),
         new Case("track_manufacturing", RailwayAdditionsGameTest::trackManufacturing),

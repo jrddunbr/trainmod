@@ -26,6 +26,7 @@ final class FreightModelsTest {
             boolean steam = kind.steam();
             var expectedIdentity = switch (kind) {
                 case STEAM_LOCOMOTIVE, MODEL_60 -> VehicleModels.Legend.CAB_IDENTITY;
+                case N6B_CABOOSE -> VehicleModels.Legend.NUMBER;
                 case CUSTOM -> throw new AssertionError("Expected a built-in railcar");
                 case LOCOMOTIVE, TENDER, MODEL_60_TENDER, ELECTRIC_SHUNTER, BATTERY_SHUNTER, PRR_P5A, TANK_CAR -> VehicleModels.Legend.SIDE_NUMBER;
                 case GONDOLA, BOXCAR, BALLAST_CAR, TUNNEL_BORE -> VehicleModels.Legend.STACKED_IDENTITY;
@@ -41,7 +42,12 @@ final class FreightModelsTest {
                     continue;
                 }
                 var name = side.stream().filter(surface -> surface.legend().isName()).findFirst().orElseThrow();
-                assertTrue((name.center().z - identity.center().z) * direction.getStepX() > 0, kind.id());
+                if (kind == TrainVehicle.Kind.N6B_CABOOSE) {
+                    assertEquals(name.center().z, identity.center().z, 0.00001, kind.id());
+                    assertTrue(name.center().y > identity.center().y, kind.id());
+                } else {
+                    assertTrue((name.center().z - identity.center().z) * direction.getStepX() > 0, kind.id());
+                }
                 if (kind != TrainVehicle.Kind.LOCOMOTIVE && kind != TrainVehicle.Kind.ELECTRIC_SHUNTER) {
                     assertEquals(0, name.center().z, 0.00001, kind.id());
                 }

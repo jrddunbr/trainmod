@@ -1941,6 +1941,8 @@ public final class TrainAssets {
         recipe("locomotive", 1, List.of(" F ", "IBI", "MMM"), Map.of("F", "furnace", "I", "iron_ingot", "B", "iron_block", "M", "minecart"));
         recipe("flatcar", 1, List.of("PPP", "IMI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "M", "minecart"));
         recipe("long_flatcar", 1, List.of("PPP", "IFI"), Map.of("P", "spruce_planks", "I", "iron_ingot", "F", "trainmod:flatcar"));
+        recipe("n6b_caboose", 1, List.of("PPP", "CFS", " L "), Map.of("P", "spruce_planks", "C", "crafting_table",
+            "F", "furnace", "S", "stonecutter", "L", "trainmod:flatcar"));
         recipe("open_passenger_car", 1, List.of("SSS", "FPF", " L "), Map.of(
             "S", "spruce_slab", "F", "spruce_fence", "P", "spruce_stairs", "L", "trainmod:long_flatcar"));
         recipe("station_platform", 4, List.of("SWS", "DDD"),

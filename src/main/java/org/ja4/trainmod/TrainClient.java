@@ -161,6 +161,7 @@ public final class TrainClient {
         event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
         event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
         event.register(Trainmod.TANK_CAR_MENU.get(), TankCarScreen::new);
+        event.register(Trainmod.CABOOSE_MENU.get(), CabooseScreen::new);
         event.register(Trainmod.MODEL_60_TENDER_MENU.get(), TenderScreen::new);
         event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
     }

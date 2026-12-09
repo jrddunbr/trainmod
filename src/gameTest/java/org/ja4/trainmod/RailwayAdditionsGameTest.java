@@ -22,6 +22,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.FurnaceMenu;
+import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
@@ -52,6 +54,65 @@ import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 
 final class RailwayAdditionsGameTest {
+    static void cabooseWorkstations(GameTestHelper test) {
+        var level = test.getLevel();
+        var track = test.absolutePos(new BlockPos(5, 3, 5));
+        RailwayGameTests.straight(level, track, 0);
+        var trackState = level.getBlockState(track);
+        var kind = TrainVehicle.Kind.N6B_CABOOSE;
+        var car = RailwayGameTests.vehicle(level, kind, track);
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(car.position().add(1, 0, 0));
+            var side = new Vec3(0.42, 0.6, 0);
+            car.interact(player, InteractionHand.MAIN_HAND, side);
+            test.assertTrue(player.containerMenu instanceof CabooseMenu storage && storage.getContainer().getContainerSize() == 9,
+                "Right-clicking the cabin opens nine storage slots");
+            var storage = (CabooseMenu) player.containerMenu;
+            storage.getSlot(8).setByPlayer(new ItemStack(Items.BREAD));
+            storage.clickMenuButton(player, CabooseMenu.CRAFTING);
+            var crafting = (CraftingMenu) player.containerMenu;
+            crafting.getInputGridSlots().getFirst().setByPlayer(new ItemStack(Items.OAK_LOG));
+            test.assertTrue(crafting.getResultSlot().getItem().is(Items.OAK_PLANKS), "The onboard crafting grid uses vanilla recipes");
+
+            car.interact(player, InteractionHand.MAIN_HAND, side);
+            player.containerMenu.clickMenuButton(player, CabooseMenu.STONECUTTER);
+            var stonecutter = (StonecutterMenu) player.containerMenu;
+            stonecutter.getSlot(0).setByPlayer(new ItemStack(Items.GRAVEL));
+            test.assertTrue(stonecutter.clickMenuButton(player, 0) && stonecutter.getSlot(1).getItem().is(Trainmod.BALLAST.get().asItem()),
+                "The onboard stonecutter can select and cut ballast");
+
+            car.interact(player, InteractionHand.MAIN_HAND, side);
+            player.containerMenu.clickMenuButton(player, CabooseMenu.FURNACE);
+            var furnace = (FurnaceMenu) player.containerMenu;
+            furnace.getSlot(FurnaceMenu.INGREDIENT_SLOT).setByPlayer(new ItemStack(Items.RAW_IRON));
+            furnace.getSlot(FurnaceMenu.FUEL_SLOT).setByPlayer(new ItemStack(Items.COAL));
+            player.closeContainer();
+            for (int tick = 0; tick < 80; tick++) car.tick();
+            test.assertTrue(furnace.isLit() && furnace.getBurnProgress() > 0, "The furnace runs while the menu is closed");
+
+            var saved = vehicleData(level, car);
+            car.remove(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+            var restored = RailwayGameTests.vehicle(level, kind, track);
+            restored.readAdditionalSaveData(saved);
+            restored.interact(player, InteractionHand.MAIN_HAND, side);
+            test.assertTrue(player.containerMenu.getSlot(8).getItem().is(Items.BREAD), "Storage survives a save and reload");
+            player.containerMenu.clickMenuButton(player, CabooseMenu.FURNACE);
+            var reloadedFurnace = (FurnaceMenu) player.containerMenu;
+            test.assertTrue(reloadedFurnace.isLit() && reloadedFurnace.getBurnProgress() > 0, "Reload preserves cooking progress and burn time");
+            for (int tick = 0; tick < 130; tick++) restored.tick();
+            test.assertTrue(reloadedFurnace.getResultSlot().getItem().is(Items.IRON_INGOT) && level.getBlockState(track) == trackState,
+                "The restored furnace finishes the recipe without changing the track block");
+            restored.destroy(level, Trainmod.VEHICLE_ITEMS.get(kind).get());
+            test.assertTrue(!reloadedFurnace.stillValid(player) && reloadedFurnace.getResultSlot().getItem().isEmpty()
+                && restored.cargo.isEmpty(), "Breaking the caboose closes access and empties its inventories");
+        } finally {
+            player.closeContainer();
+            player.discard();
+        }
+        test.succeed();
+    }
+
     static void fuelAndLegacyStock(GameTestHelper test) {
         ServerLevel level = test.getLevel();
         var dieselInput = CraftingInput.of(2, 1, List.of(new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.COAL)));

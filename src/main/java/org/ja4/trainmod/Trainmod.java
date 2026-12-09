@@ -163,6 +163,8 @@ public final class Trainmod {
         MENUS.register("rail_extruder", () -> new MenuType<>(RailExtruderMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BallastRegulatorMenu>> BALLAST_REGULATOR_MENU =
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<CabooseMenu>> CABOOSE_MENU =
+        MENUS.register("caboose", () -> new MenuType<>(CabooseMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<Rs3Menu>> RS3_MENU =
         MENUS.register("rs3", () -> new MenuType<>(Rs3Menu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BatteryShunterMenu>> BATTERY_SHUNTER_MENU =

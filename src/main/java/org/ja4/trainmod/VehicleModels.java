@@ -283,7 +283,7 @@ final class VehicleModels {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.TANK_CAR || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
-                || kind == TrainVehicle.Kind.BRIDGE_CAR
+                || kind == TrainVehicle.Kind.BRIDGE_CAR || kind == TrainVehicle.Kind.N6B_CABOOSE
                 || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
@@ -296,6 +296,7 @@ final class VehicleModels {
             case BOXCAR -> model.boxcar();
             case WELL_CAR -> model.wellCar();
             case TANK_CAR -> model.tankCar();
+            case N6B_CABOOSE -> model.n6bCaboose();
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
             case STEAM_LOCOMOTIVE -> model.steam();
@@ -309,6 +310,82 @@ final class VehicleModels {
             case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
         }
         return model;
+    }
+
+    private void n6bCaboose() {
+        int roof = 0x303033;
+        int sidingGroove = 0x74382f;
+        int sash = 0x572e29;
+        int glass = 0x455059;
+        int grabIron = 0xceaa51;
+        box(STEEL, -15, 5.5f, -19, 30, 1.3f, 38);
+        box(sidingGroove, -14.45f, 6.8f, -14.5f, 28.9f, 9.3f, 29);
+        for (int side : new int[]{-1, 1}) {
+            float wallX = side < 0 ? -15 : 14.45f;
+            float trimX = side < 0 ? -15.35f : 15;
+            // Raised board faces leave narrow vertical seams in the wall.
+            for (int board = 0; board < 29; board++) {
+                float z = -14.5f + board;
+                box(FREIGHT_RED, wallX, 6.8f, z, 0.55f, 9.3f, 0.91f);
+            }
+            for (float z : new float[]{-11.75f, 6.25f}) {
+                box(sash, trimX, 11.1f, z, 0.35f, 3.9f, 4.4f);
+                box(glass, trimX + side * 0.13f, 11.55f, z + 0.38f, 0.35f, 2.95f, 3.64f);
+                box(sash, trimX + side * 0.23f, 12.85f, z + 0.38f, 0.35f, 0.2f, 3.64f);
+            }
+            for (float z : new float[]{-13.65f, 13.1f}) {
+                box(grabIron, trimX, 8, z, 0.65f, 3.5f, 0.36f);
+            }
+            var face = side < 0 ? Direction.WEST : Direction.EAST;
+            sideLettering(face, side * 15, 12.9f, -6, 6, 2.8f, Legend.RAILROAD);
+            sideLettering(face, side * 15, 10, -4, 4, 2.5f, Legend.NUMBER);
+        }
+
+        for (int end : new int[]{-1, 1}) {
+            float doorZ = end < 0 ? -14.85f : 14.5f;
+            float railingZ = end < 0 ? -18.55f : 18.15f;
+            float stairZ = end < 0 ? -18.5f : 14.8f;
+            box(FREIGHT_RED, -14.7f, 6.8f, doorZ, 29.4f, 9.3f, 0.35f);
+            box(sash, -4.6f, 6.8f, doorZ + end * 0.25f, 9.2f, 8.6f, 0.45f);
+            box(FREIGHT_RED, -3.8f, 7.1f, doorZ + end * 0.45f, 7.6f, 7.85f, 0.35f);
+            box(glass, -2.8f, 11.25f, doorZ + end * 0.65f, 5.6f, 3.1f, 0.35f);
+            for (float x : new float[]{-14.5f, 9}) {
+                box(STEEL, x, 3.3f, stairZ, 5.5f, 0.6f, 3.7f);
+                box(STEEL, x, 4.7f, stairZ, 5.5f, 0.6f, 3.7f);
+            }
+            box(STEEL, -14.5f, 10.35f, railingZ, 29, 0.36f, 0.4f);
+            for (float x : new float[]{-14.5f, -6, 6, 14}) {
+                box(STEEL, x, 6.8f, railingZ, 0.5f, 3.9f, 0.4f);
+            }
+            float ladderX = end < 0 ? -13.2f : 8.5f;
+            box(STEEL, ladderX, 6.8f, railingZ, 0.48f, 10.8f, 0.52f);
+            box(STEEL, ladderX + 4.35f, 6.8f, railingZ, 0.48f, 10.8f, 0.52f);
+            for (int y = 8; y <= 17; y += 2) {
+                box(grabIron, ladderX + 0.48f, y, railingZ, 3.87f, 0.32f, 0.52f);
+            }
+            box(0xb04d3d, end < 0 ? 10 : -12, 14.25f, doorZ + end * 0.65f, 1.8f, 1.2f, 0.6f);
+        }
+
+        box(roof, -16, 16.1f, -16.05f, 32, 0.55f, 32.1f);
+        box(roof, -12, 16.65f, -16, 24, 0.43f, 32);
+        box(roof, -7, 17.08f, -15.95f, 14, 0.45f, 31.9f);
+        box(FLOOR, -2.25f, 17.53f, -16, 4.5f, 0.22f, 32);
+        // The cupola is offset toward the ladder end and narrows toward its roof.
+        box(FREIGHT_RED, -11.4f, 16.65f, -10.5f, 22.8f, 2.1f, 9.5f);
+        box(FREIGHT_RED, -10.6f, 18.75f, -10.45f, 21.2f, 1.25f, 9.4f);
+        box(sash, -9.8f, 20, -10.4f, 19.6f, 1.35f, 9.3f);
+        for (float x : new float[]{-9.98f, 9.8f}) {
+            box(glass, x, 20.12f, -9.8f, 0.18f, 1.05f, 3.7f);
+            box(glass, x, 20.12f, -5.6f, 0.18f, 1.05f, 3.8f);
+        }
+        for (float z : new float[]{-10.58f, -1.1f}) {
+            box(glass, -7.9f, 20.12f, z, 7.15f, 1.05f, 0.18f);
+            box(glass, 0.75f, 20.12f, z, 7.15f, 1.05f, 0.18f);
+        }
+        box(roof, -11, 21.35f, -11, 22, 0.55f, 10.6f);
+        box(roof, -7, 21.9f, -10.9f, 14, 0.45f, 10.4f);
+        box(STEEL, 7.2f, 17.05f, 8.6f, 1.65f, 2.8f, 1.45f);
+        box(roof, 6.8f, 19.85f, 8.25f, 2.45f, 0.4f, 2.15f);
     }
 
     private void wellCar() {

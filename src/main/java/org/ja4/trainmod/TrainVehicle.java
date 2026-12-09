@@ -94,6 +94,7 @@ final class TrainVehicle extends VehicleEntity {
         BRIDGE_CAR(1.24f, 3.25f, 0.90f, false),
         TANK_CAR(1.125f, 3.35f, 0.90f, false),
         WELL_CAR(0.64f, 4.8f, 1.12f, false),
+        N6B_CABOOSE(1.40625f, 2.50f, 0.90f, false),
         CUSTOM(1.0f, 2.5f, 0.90f, false);
 
         static final List<Kind> BUILT_INS = java.util.Arrays.stream(values()).filter(kind -> kind != CUSTOM).toList();
@@ -158,6 +159,7 @@ final class TrainVehicle extends VehicleEntity {
             return switch (this) {
                 case TUNNEL_BORE -> 54;
                 case LONG_FLATCAR -> 36;
+                case N6B_CABOOSE -> 9;
                 case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR, BRIDGE_CAR -> 27;
                 default -> 0;
             };
@@ -421,6 +423,7 @@ final class TrainVehicle extends VehicleEntity {
     private final Supplier<Item> dropItem;
     private @Nullable CompoundTag customState;
     private final @Nullable WellCargo wellCargo;
+    private final @Nullable CabooseFurnace cabooseFurnace;
     private boolean behaviorInLevel;
 
     TrainVehicle(EntityType<?> type, Level level, Kind kind) {
@@ -441,6 +444,7 @@ final class TrainVehicle extends VehicleEntity {
         this.customDefinition = definition;
         this.customShape = shape;
         this.dropItem = dropItem;
+        cabooseFurnace = kind == Kind.N6B_CABOOSE && !level.isClientSide() ? new CabooseFurnace(this) : null;
         wellCargo = kind == Kind.WELL_CAR ? new WellCargo() : null;
         tank = kind == Kind.TANK_CAR ? new FluidStacksResourceHandler(1, CargoStation.CAR_TANK_CAPACITY) : null;
         if (kind.overhead()) {
@@ -1152,18 +1156,15 @@ final class TrainVehicle extends VehicleEntity {
             else catenaryCrew.stop();
             message(player, working ? "crane_on" : "crane_off");
         } else if (control == VehicleHitboxes.Component.CRAFTING_TABLE) {
-            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new CraftingMenu(id, inv,
-                ContainerLevelAccess.create(level, blockPosition())) {
-                @Override
-                public boolean stillValid(Player player) {
-                    return isAlive() && player.level() == level && player.distanceToSqr(TrainVehicle.this) <= 64;
-                }
-            }, Component.translatable("container.crafting")));
+            openCraftingMenu(player, ContainerLevelAccess.create(level, blockPosition()));
         } else if (control == VehicleHitboxes.Component.HANDBRAKE) {
             boolean set = !handbrakeApplied();
             entityData.set(HANDBRAKE, set);
             if (set) speed = 0;
             message(player, set ? "brake_set" : "brake_released");
+        } else if (cabooseFurnace != null) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new CabooseMenu(id, inv, this),
+                Component.translatable("menu.trainmod.caboose_storage")));
         } else if (control == null && customBehavior != null && customState != null && isAlive()
             && player instanceof ServerPlayer server
             && server.getEyePosition().closerThan(position().add(hit), server.entityInteractionRange() + 0.25)
@@ -1194,6 +1195,21 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return InteractionResult.SUCCESS;
+    }
+
+    boolean workbenchInRange(Player player) {
+        return isAlive() && player.level() == level() && player.distanceToSqr(this) <= 64;
+    }
+
+    void openCraftingMenu(Player player, ContainerLevelAccess access) {
+        player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new CraftingMenu(id, inv, access) {
+            @Override
+            public boolean stillValid(Player player) { return workbenchInRange(player); }
+        }, Component.translatable("container.crafting")));
+    }
+
+    void openCabooseFurnace(Player player) {
+        if (cabooseFurnace != null) player.openMenu(cabooseFurnace);
     }
 
     private boolean openInventory(Player player, ItemStack held, double along) {
@@ -1361,6 +1377,7 @@ final class TrainVehicle extends VehicleEntity {
             setDamage(getDamage() - 1);
         }
         if (level() instanceof ServerLevel level) {
+            if (cabooseFurnace != null) cabooseFurnace.tick(level);
             if (rotaryStation != null && level.isLoaded(rotaryStation)
                 && (!(level.getBlockEntity(rotaryStation) instanceof CargoStation.Machine machine) || !machine.holds(getUUID()))) {
                 endRotary(level);
@@ -3324,6 +3341,7 @@ final class TrainVehicle extends VehicleEntity {
             unlink(level, 0);
             unlink(level, 1);
             if (level.getGameRules().get(GameRules.ENTITY_DROPS)) {
+                if (cabooseFurnace != null && !isRemoved()) cabooseFurnace.dropContents(level);
                 if (wellCargo != null) {
                     for (var container : wellCargo.stacks()) {
                         if (!container.isEmpty()) spawnAtLocation(level, container.copy());
@@ -3344,6 +3362,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void readAdditionalSaveData(ValueInput input) {
+        if (cabooseFurnace != null) input.child("CabooseFurnace").ifPresent(cabooseFurnace::loadWithComponents);
         if (customState != null) customState = input.read(RAILCAR_STATE, CompoundTag.CODEC).orElseGet(CompoundTag::new);
         rotaryStation = input.read("RotaryStation", BlockPos.CODEC).orElse(null);
         if (tank != null) input.child("Tank").ifPresent(tank::deserialize);
@@ -3404,6 +3423,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
+        if (cabooseFurnace != null) cabooseFurnace.saveWithoutMetadata(output.child("CabooseFurnace"));
         if (customState != null && !customState.isEmpty()) output.store(RAILCAR_STATE, CompoundTag.CODEC, customState);
         if (tank != null) tank.serialize(output.child("Tank"));
         if (rotaryStation != null) output.store("RotaryStation", BlockPos.CODEC, rotaryStation);
