@@ -781,21 +781,33 @@ final class CatenaryPowerGameTest {
     }
 
     static void p5aSpeedControl(GameTestHelper test) {
+        var authority = new TrolleyOperation.Movement(1, 1024, TrainVehicle.TROLLEY_TOP_SPEED);
+        double automaticSpeed = authority.nextSpeed(0, true);
+        test.assertTrue(Math.abs(automaticSpeed - 0.68 * 0.0067 * (0.56 * 2 / 3)) < 1e-9,
+            "Automatic service starts with its original acceleration");
+        for (int tick = 1; tick < 100; tick++) automaticSpeed = authority.nextSpeed(automaticSpeed, true);
+        test.assertTrue(automaticSpeed > 0.56 * 2 / 3 && automaticSpeed < TrainVehicle.TROLLEY_TOP_SPEED,
+            "Automatic service continues accelerating past its former line speed");
+        for (int tick = 100; tick < 240; tick++) automaticSpeed = authority.nextSpeed(automaticSpeed, true);
+        test.assertTrue(Math.abs(automaticSpeed - 0.56 * 4 / 3) < 1e-9,
+            "Automatic service reaches its doubled line speed with sufficient braking distance");
+
         var level = test.getLevel();
         var p5aLine = test.absolutePos(new BlockPos(8, 12, 1)).atY(229);
         var shunterLine = p5aLine.east(10);
         var forced = new HashSet<ChunkPos>();
         for (var track : List.of(p5aLine, shunterLine)) {
-            for (int z = 0; z <= 48; z += 8) {
+            int length = track.equals(p5aLine) ? 180 : 48;
+            for (int z = 0; z <= length; z += 8) {
                 force(level, forced, track.south(z).west(6));
                 force(level, forced, track.south(z).east(2));
             }
-            straightLine(level, track, 0, 48);
-            for (int z : new int[]{0, 15, 30, 45}) gantry(level, track.south(z));
+            straightLine(level, track, 0, length);
+            for (int z = 0; z <= length; z += 15) gantry(level, track.south(z));
         }
         var p5aBank = installBank(level, p5aLine.south(8).west(3), Direction.EAST);
         var shunterBank = installBank(level, shunterLine.south(8).west(3), Direction.EAST);
-        p5aBank.energy.set(4000);
+        p5aBank.energy.set(24000);
         shunterBank.energy.set(8000);
         var p5a = RailwayGameTests.vehicle(level, TrainVehicle.Kind.PRR_P5A, p5aLine.south(4));
         var shunter = RailwayGameTests.vehicle(level, TrainVehicle.Kind.ELECTRIC_SHUNTER, shunterLine.south(4));
@@ -806,14 +818,14 @@ final class CatenaryPowerGameTest {
         test.assertTrue(p5a.fuelGauges().equals(List.of(new FuelGauges.Gauge(FuelGauges.Supply.SPEED, 0))),
             "The P5a shows its speed setting in the locomotive gauge");
         test.onEachTick(() -> {
-            if (test.getTick() < 12 || test.getTick() > 225) return;
-            if (test.getTick() < 159) p5a.receiveControls(engineer, TrainControls.FORWARD);
-            else if (test.getTick() < 163) p5a.receiveControls(engineer, (byte) 0);
+            if (test.getTick() < 12 || test.getTick() > 369) return;
+            if (test.getTick() < 277) p5a.receiveControls(engineer, TrainControls.FORWARD);
+            else if (test.getTick() < 281) p5a.receiveControls(engineer, (byte) 0);
             else p5a.receiveControls(engineer, TrainControls.REVERSE);
             if (test.getTick() < 102) shunter.receiveControls(switcherDriver, TrainControls.FORWARD);
         });
         test.runAtTickTime(12, () -> {
-            test.assertTrue(p5aBank.energy.getAmountAsInt() == 4000, "The parked P5a draws no reserve charge");
+            test.assertTrue(p5aBank.energy.getAmountAsInt() == 24000, "The parked P5a draws no reserve charge");
             p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
             p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_UP));
             test.assertTrue(p5a.fuelGauges().getFirst().value() == 1, "Holding D changes the setting once");
@@ -832,30 +844,32 @@ final class CatenaryPowerGameTest {
         });
         test.runAtTickTime(62, () -> test.assertTrue(p5a.trafficSpeed() > 0.25 && p5a.trafficSpeed() < 0.38,
             "The P5a is still accelerating through intermediate speeds after two and a half seconds"));
-        test.runAtTickTime(101, () -> {
-            test.assertTrue(Math.abs(p5a.trafficSpeed() - P5a.TOP_SPEED) < 1e-5
-                    && Math.abs(shunter.trafficSpeed() - 0.24) < 1e-5,
-                "On live wire the P5a drives at 0.56 blocks per tick, compared with the shunter's 0.24"
-                    + ": P5a " + p5a.trafficSpeed() + ", shunter " + shunter.trafficSpeed());
+        test.runAtTickTime(101, () -> test.assertTrue(p5a.trafficSpeed() > 0.56 && p5a.trafficSpeed() < 0.7,
+            "At the old top-speed time the P5a is still accelerating through its original speed range"));
+        test.runAtTickTime(102, () -> test.assertTrue(Math.abs(shunter.trafficSpeed() - 0.48) < 1e-5,
+            "The electric shunter reaches its doubled speed of 0.48 blocks per tick"));
+        test.runAtTickTime(185, () -> {
+            test.assertTrue(Math.abs(p5a.trafficSpeed() - 1.12) < 1e-5,
+                "On live wire the P5a reaches its doubled speed of 1.12 blocks per tick: " + p5a.trafficSpeed());
             for (int click = 0; click < TrainControls.SPEED_STEPS / 2; click++) {
                 p5a.receiveControls(engineer, TrainControls.FORWARD);
                 p5a.receiveControls(engineer, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
             }
         });
-        test.runAtTickTime(111, () -> test.assertTrue(p5a.trafficSpeed() > 0.35 && p5a.trafficSpeed() < 0.48,
+        test.runAtTickTime(195, () -> test.assertTrue(p5a.trafficSpeed() > 0.94 && p5a.trafficSpeed() < 1.02,
             "Lowering the setting brakes the P5a progressively"));
-        test.runAtTickTime(125, () -> {
+        test.runAtTickTime(232, () -> {
             test.assertTrue(Math.abs(p5a.trafficSpeed() - P5a.TOP_SPEED / 2) < 1e-5,
                 "Lowering the setting slows the moving locomotive. Speed " + p5a.trafficSpeed()
                     + ", position " + p5a.position() + ", bank " + p5aBank.energy.getAmountAsInt());
             p5aBank.energy.set(0);
         });
-        test.runAtTickTime(159, () -> {
+        test.runAtTickTime(277, () -> {
             test.assertTrue(p5a.trafficSpeed() == 0, "The locomotive comes to a stop when overhead power is lost. Speed "
                 + p5a.trafficSpeed() + ", bank " + p5aBank.energy.getAmountAsInt());
-            p5aBank.energy.set(4000);
+            p5aBank.energy.set(24000);
         });
-        test.runAtTickTime(226, () -> {
+        test.runAtTickTime(370, () -> {
             test.assertTrue(Math.abs(p5a.trafficSpeed() + P5a.TOP_SPEED / 2) < 1e-5,
                 "The selected speed also applies in reverse");
             p5a.discard();

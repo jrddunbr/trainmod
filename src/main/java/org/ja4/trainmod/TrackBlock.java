@@ -250,6 +250,22 @@ class TrackBlock extends Block {
         return highEndOfGrade || supported(level, pos);
     }
 
+    static final class CrossingStraight extends TrackBlock {
+        CrossingStraight(TrackGeometry.Kind kind, Properties properties) { super(kind, properties); }
+
+        static boolean acceptsDeck(TrackGeometry.Kind kind) {
+            return switch (kind) {
+                case STRAIGHT, STRAIGHT_3, STRAIGHT_6, STRAIGHT_8, STRAIGHT_12, UNBALLASTED_STRAIGHT -> true;
+                default -> false;
+            };
+        }
+
+        @Override
+        protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+            return CrossingDeck.trackCollision(level, pos, state);
+        }
+    }
+
     static final class Crossing extends TrackBlock {
         Crossing(TrackGeometry.Kind kind, Properties properties) {
             super(kind, properties);

@@ -8,6 +8,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class TrainMotionTest {
     @Test
+    void trainDopplerUsesTheMotionAlongTheLineToTheListener() {
+        var approaching = new Vec3(0, 0, 1.12);
+        var along = new Vec3(0, 0, 20);
+        var across = new Vec3(20, 0, 0);
+        assertEquals(1.06987, TrainDoppler.pitch(along, approaching, Vec3.ZERO), 0.0001);
+        assertEquals(0.93870, TrainDoppler.pitch(along.scale(-1), approaching, Vec3.ZERO), 0.0001);
+        assertEquals(1, TrainDoppler.pitch(across, approaching, Vec3.ZERO), 0.0001);
+        assertEquals(1, TrainDoppler.pitch(along, approaching, approaching), 0.0001);
+        assertTrue(TrainDoppler.pitch(along, Vec3.ZERO, approaching) < 1);
+    }
+
+    @Test
+    void poweredTrainsHaveHigherSpeedLimitsWhileTheBoreKeepsItsLimits() {
+        assertEquals(0.48, TrainVehicle.Kind.LOCOMOTIVE.drivenTopSpeed(true));
+        assertEquals(0.48, TrainVehicle.Kind.LOCOMOTIVE.drivenTopSpeed(false));
+        for (var kind : new TrainVehicle.Kind[]{TrainVehicle.Kind.STEAM_LOCOMOTIVE, TrainVehicle.Kind.MODEL_60}) {
+            assertEquals(0.48, kind.drivenTopSpeed(true));
+            assertEquals(0.28, kind.drivenTopSpeed(false));
+        }
+        assertEquals(0.48, TrainVehicle.Kind.ELECTRIC_SHUNTER.drivenTopSpeed(true));
+        assertEquals(0.24, TrainVehicle.Kind.BATTERY_SHUNTER.drivenTopSpeed(true));
+        assertEquals(1.12, TrainVehicle.Kind.PRR_P5A.drivenTopSpeed(true));
+        assertEquals(0.56 * 4 / 3, TrainVehicle.Kind.TROLLEY.drivenTopSpeed(true));
+        assertEquals(0.24, TrainVehicle.Kind.TUNNEL_BORE.drivenTopSpeed(true));
+        assertEquals(0.14, TrainVehicle.Kind.TUNNEL_BORE.drivenTopSpeed(false));
+    }
+
+    @Test
     void steadyMotionContinuesWhenPositionUpdatesArriveInBursts() {
         var motion = new TrainMotion();
         Vec3 position = Vec3.ZERO;

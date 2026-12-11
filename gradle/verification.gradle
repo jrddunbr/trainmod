@@ -27,8 +27,10 @@ def clientModes = [
     freight: 'TRAINMOD FREIGHT CLIENT PASSED schedule editing and round-robin configuration',
     p5a: 'TRAINMOD P5A CLIENT PASSED speed keys, gauge, and overhead traction',
     wheelAudio: 'TRAINMOD WHEEL AUDIO CLIENT PASSED',
+    doppler: 'TRAINMOD DOPPLER CLIENT PASSED',
     additions: 'TRAINMOD ADDITIONS CLIENT PASSED parked bore and owned chunk tickets before restart',
     bridges: 'TRAINMOD BRIDGE CLIENT PASSED',
+    crossings: 'TRAINMOD CROSSING CLIENT PASSED',
     railPower: 'TRAINMOD RAIL POWER CLIENT PASSED green transformer placement preview',
     brokenRails: 'TRAINMOD PROCEDURAL TRACK CACHE CLIENT PASSED',
     jeiExtruder: 'TRAINMOD JEI EXTRUDER CLIENT PASSED',
@@ -54,11 +56,11 @@ neoForge.runs.register('verificationClient') {
         systemProperties.put('trainmod.clientSavedTraffic', 'true')
         systemProperties.put('trainmod.clientTrafficTower', smokeTower.orElse(''))
     }
-    if (smokeMode.get() == 'bridges') {
+    if (smokeMode.get() in ['bridges', 'crossings']) {
         programArguments.addAll '--width', '1440', '--height', '810'
-        if (smokeSave.isPresent()) {
-            systemProperties.put('trainmod.clientBridgeSite', providers.gradleProperty('smokeBridgeSite').orElse('').get())
-        }
+    }
+    if (smokeMode.get() == 'bridges' && smokeSave.isPresent()) {
+        systemProperties.put('trainmod.clientBridgeSite', providers.gradleProperty('smokeBridgeSite').orElse('').get())
     }
     systemProperties.putAll(smokeMode.map { mode ->
         if (mode == 'drive') return ['trainmod.clientSmoke': 'true']
@@ -66,7 +68,9 @@ neoForge.runs.register('verificationClient') {
         if (mode == 'traffic') return ['trainmod.clientTrafficSmoke': 'true']
         if (mode == 'freight') return ['trainmod.clientFreightSmoke': 'true']
         if (mode == 'p5a') return ['trainmod.clientP5aSmoke': 'true']
+        if (mode == 'crossings') return ['trainmod.clientCrossingSmoke': mode]
         if (mode == 'wheelAudio') return ['trainmod.clientWheelAudioSmoke': 'true']
+        if (mode == 'doppler') return ['trainmod.clientDopplerSmoke': 'true']
         return ['trainmod.clientAdditionsSmoke': mode]
     })
 }

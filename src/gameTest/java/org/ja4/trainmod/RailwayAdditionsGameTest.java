@@ -813,7 +813,7 @@ final class RailwayAdditionsGameTest {
         var level = test.getLevel();
         for (var kind : List.of(TrainVehicle.Kind.LOCOMOTIVE, TrainVehicle.Kind.ELECTRIC_SHUNTER)) {
             BlockPos start = isolatedTrack(test, kind == TrainVehicle.Kind.LOCOMOTIVE ? 55 : 58);
-            for (int i = 0; i <= 14; i++) RailwayGameTests.straight(level, start.south(i), 0);
+            for (int i = 0; i <= 44; i++) RailwayGameTests.straight(level, start.south(i), 0);
             var engine = RailwayGameTests.vehicle(level, kind, start.south(6));
             if (kind == TrainVehicle.Kind.LOCOMOTIVE) {
                 engine.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
@@ -827,13 +827,13 @@ final class RailwayAdditionsGameTest {
             driver.setPos(engine.position());
             driver.startRiding(engine);
             if (kind.steppedThrottle()) RailwayGameTests.raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
-            double forward = topSpeed(engine, driver, TrainControls.FORWARD);
-            for (int i = 0; i < 15; i++) {
+            double forward = topSpeed(engine, driver, TrainControls.FORWARD, 60);
+            for (int i = 0; i < 30; i++) {
                 engine.receiveControls(driver, (byte) 0);
                 engine.tick();
             }
-            double reverse = topSpeed(engine, driver, TrainControls.REVERSE);
-            test.assertTrue(Math.abs(forward - 0.24) < 0.0001 && Math.abs(reverse + forward) < 0.0001,
+            double reverse = topSpeed(engine, driver, TrainControls.REVERSE, 60);
+            test.assertTrue(Math.abs(forward - 0.48) < 0.0001 && Math.abs(reverse + forward) < 0.0001,
                 kind + " reaches the same speed in both directions");
             driver.stopRiding();
             engine.discard();
@@ -853,7 +853,7 @@ final class RailwayAdditionsGameTest {
         try {
             driver.setPos(engine.position());
             test.assertTrue(driver.startRiding(engine), "The driver controls the RS3");
-            test.assertTrue(topSpeed(engine, driver, TrainControls.FORWARD) == 0 && engine.supplies.getItem(0).is(bucket),
+            test.assertTrue(topSpeed(engine, driver, TrainControls.FORWARD, 29) == 0 && engine.supplies.getItem(0).is(bucket),
                 "A new RS3 stays in neutral and uses no fuel at step zero");
 
             engine.receiveControls(driver, TrainControls.SPEED_UP);
@@ -864,13 +864,13 @@ final class RailwayAdditionsGameTest {
             test.assertTrue(engine.fuelGauges().getLast().value() == 0, "A lowers the setting");
 
             RailwayGameTests.raiseThrottle(engine, driver, 4);
-            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.FORWARD) - 0.12) < 0.0001,
+            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.FORWARD, 29) - 0.24) < 0.0001,
                 "Step four drives at half speed");
             engine.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.SPEED_DOWN));
-            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.FORWARD) - 0.09) < 0.0001,
+            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.FORWARD, 29) - 0.18) < 0.0001,
                 "Lowering the step while driving reduces speed");
-            test.assertTrue(topSpeed(engine, driver, (byte) 0) == 0, "Releasing both direction keys brakes the engine");
-            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.REVERSE) + 0.09) < 0.0001,
+            test.assertTrue(topSpeed(engine, driver, (byte) 0, 29) == 0, "Releasing both direction keys brakes the engine");
+            test.assertTrue(Math.abs(topSpeed(engine, driver, TrainControls.REVERSE, 29) + 0.18) < 0.0001,
                 "The same step applies in reverse");
 
             var save = output(level);
@@ -890,9 +890,9 @@ final class RailwayAdditionsGameTest {
         test.succeed();
     }
 
-    private static double topSpeed(TrainVehicle engine, ServerPlayer driver, byte direction) {
+    private static double topSpeed(TrainVehicle engine, ServerPlayer driver, byte direction, int ticks) {
         double travel = 0;
-        for (int i = 0; i < 29; i++) {
+        for (int i = 0; i < ticks; i++) {
             double before = engine.getZ();
             engine.receiveControls(driver, direction);
             engine.tick();

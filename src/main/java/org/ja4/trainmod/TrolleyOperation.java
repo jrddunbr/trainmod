@@ -21,10 +21,12 @@ import org.jspecify.annotations.Nullable;
 
 final class TrolleyOperation {
     private static final int DWELL = 15 * 20;
-    private static final double LOOK_AHEAD = 24;
     private static final int MAX_FREIGHT_SURVEY_CHUNKS = 96;
     private static final double RESTRICTED_SPEED_LOOK_AHEAD = 16;
+    private static final double RESTRICTED_SPEED = 0.10;
     private static final double SERVICE_BRAKE = 0.0045;
+    private static final double LOOK_AHEAD = RESTRICTED_SPEED_LOOK_AHEAD + TrainVehicle.TROLLEY_TOP_SPEED
+        + TrainVehicle.TROLLEY_TOP_SPEED * TrainVehicle.TROLLEY_TOP_SPEED / (2 * SERVICE_BRAKE);
     private static final double BRAKE_RELEASE_SPEED = 0.025;
     // Match the slope of the service braking curve where the final brake release begins.
     private static final double BRAKE_RELEASE_DISTANCE = BRAKE_RELEASE_SPEED * (BRAKE_RELEASE_SPEED + SERVICE_BRAKE / 2) / SERVICE_BRAKE;
@@ -51,7 +53,7 @@ final class TrolleyOperation {
                 : Math.sqrt(release * release + 2 * SERVICE_BRAKE * (distance - BRAKE_RELEASE_DISTANCE)) - SERVICE_BRAKE / 2;
             double target = powered ? Math.min(speedLimit, approach) : 0;
             double current = Math.abs(speed);
-            double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_TOP_SPEED)
+            double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_ACCELERATION_REFERENCE_SPEED)
                 * tractionMassFactor;
             double next = current + Math.clamp(target - current, -SERVICE_BRAKE, acceleration);
             return direction * Math.min(distance, Math.min(approach, next));
@@ -765,9 +767,13 @@ final class TrolleyOperation {
                     return new Movement(travel, Math.max(0, Math.min(stopDistance, boundary - nose - 0.15)), speedLimit);
                 }
                 var aspect = traffic.aspect(signal.pos());
-                if (boundary <= RESTRICTED_SPEED_LOOK_AHEAD
-                    && (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH)) {
-                    speedLimit = 0.10;
+                if (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH) {
+                    // Begin braking early enough to enter the restricted section at its posted speed.
+                    double distanceToRestriction = Math.max(0, boundary - RESTRICTED_SPEED_LOOK_AHEAD);
+                    double brakeEntry = RESTRICTED_SPEED + SERVICE_BRAKE / 2;
+                    double permitted = Math.sqrt(brakeEntry * brakeEntry + 2 * SERVICE_BRAKE * distanceToRestriction)
+                        - SERVICE_BRAKE / 2;
+                    speedLimit = Math.min(speedLimit, permitted);
                 }
             }
             if (distance < 4 && !traffic.canFollow(level, trolley,

@@ -126,6 +126,11 @@ public final class TrainClient {
                 SectionPos.blockToSectionCoord(pos.getX() + 16), SectionPos.blockToSectionCoord(pos.getY() + 1),
                 SectionPos.blockToSectionCoord(pos.getZ() + 16));
         }
+        if (oldState.getBlock() instanceof CrossingDeck || newState.getBlock() instanceof CrossingDeck) {
+            extractor.setSectionRangeDirty(SectionPos.blockToSectionCoord(pos.getX() - 1), SectionPos.blockToSectionCoord(pos.getY()),
+                SectionPos.blockToSectionCoord(pos.getZ() - 1), SectionPos.blockToSectionCoord(pos.getX() + 1),
+                SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ() + 1));
+        }
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
             || TrackBlock.netherBallasted(oldState) != TrackBlock.netherBallasted(newState)
@@ -222,6 +227,7 @@ public final class TrainClient {
         event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
         event.registerBlockEntityRenderer(Trainmod.CONTAINER_CRANE_ENTITY.get(), IntermodalRenderer.Crane::new);
         event.registerBlockEntityRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY.get(), IntermodalRenderer.GroundContainer::new);
+        event.registerBlockEntityRenderer(Trainmod.CROSSING_GATE_ENTITY.get(), CrossingGateRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.DEFECT_DETECTOR_ENTITY.get(), IntermodalRenderer.Detector::new);
         event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
         event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());

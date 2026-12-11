@@ -17,12 +17,17 @@ import net.minecraft.client.sounds.WeighedSoundEvents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.ConstantFloat;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 final class TrainAudio {
     private record Key(TrainVehicle vehicle, boolean horn) {}
     private record RunningKey(TrainVehicle vehicle, boolean squeal) {}
+    private record Listener(Entity camera, Vec3 position, Vec3 motion) {}
 
     static final Identifier MOTOR_ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "traction_motor");
     private static final int MOTOR_RANGE = 32;
@@ -33,7 +38,10 @@ final class TrainAudio {
     private static final Map<TrainVehicle, Motor> MOTORS = new HashMap<>();
     private static final Map<RunningKey, RunningLoop> RUNNING = new HashMap<>();
 
+    private static @Nullable Listener listener;
+
     static void update(Minecraft client) {
+        listener = sampleListener(client, listener);
         LOOPS.entrySet().removeIf(entry -> {
             Key key = entry.getKey();
             if (audible(client, key) && !entry.getValue().isStopped()) return false;
@@ -53,6 +61,8 @@ final class TrainAudio {
                         && nearby(client, vehicle, MOTOR_RANGE) && (moving(vehicle) || MOTORS.containsKey(vehicle))) {
                         candidates.add(vehicle);
                     }
+                } else if (vehicle.crossingHornActive()) {
+                    startIfNeeded(client, new Key(vehicle, true));
                 }
             }
             candidates.sort(Comparator.comparingDouble(vehicle -> vehicle.distanceToSqr(client.player)));
@@ -74,6 +84,20 @@ final class TrainAudio {
             var motor = new Motor(vehicle);
             if (sounds.play(motor) != SoundEngine.PlayResult.NOT_STARTED) MOTORS.put(vehicle, motor);
         }
+    }
+
+    private static @Nullable Listener sampleListener(Minecraft client, @Nullable Listener previous) {
+        var player = client.player;
+        var camera = client.getCameraEntity();
+        if (!ClientConfig.dopplerAudio() || client.level == null || player == null || camera == null
+            || player.getRootVehicle() instanceof TrainVehicle || camera.getRootVehicle() instanceof TrainVehicle) return null;
+        if (!client.level.getEntitiesOfClass(TrainVehicle.class, player.getBoundingBox().inflate(0.1),
+            car -> car.coachDeck != null && car.coachDeck.supports(car, player)).isEmpty()) return null;
+
+        Vec3 position = client.gameRenderer.mainCamera().position();
+        Vec3 movement = previous != null && previous.camera() == camera ? position.subtract(previous.position()) : Vec3.ZERO;
+        // Discard jumps caused by teleports or camera changes.
+        return new Listener(camera, position, movement.lengthSqr() <= 9 ? movement : Vec3.ZERO);
     }
 
     private static void updateRunning(Minecraft client, List<TrainVehicle> selected) {
@@ -105,8 +129,8 @@ final class TrainAudio {
     }
 
     private static boolean audible(Minecraft client, Key key) {
-        return nearby(client, key.vehicle, 40)
-            && (key.horn ? key.vehicle.hornActive() : key.vehicle.bellActive());
+        if (key.horn && key.vehicle.crossingHornActive()) return nearby(client, key.vehicle, CrossingHorn.AUDIBLE_RANGE);
+        return nearby(client, key.vehicle, 40) && (key.horn ? key.vehicle.hornActive() : key.vehicle.bellActive());
     }
 
     private static boolean nearby(Minecraft client, TrainVehicle vehicle, int range) {
@@ -118,7 +142,9 @@ final class TrainAudio {
         if (!audible(client, key) || LOOPS.containsKey(key)) return;
         SoundEvent event = key.horn ? key.vehicle.kind.steam()
             ? Trainmod.WHISTLE.get() : Trainmod.HORN.get() : Trainmod.BELL.get();
-        var loop = new Loop(key.vehicle, event, key.horn ? 1.8f : 1.2f);
+        // Above one, the sound engine caps the gain but still extends the attenuation distance.
+        float volume = key.horn ? (key.vehicle.crossingHornActive() ? CrossingHorn.AUDIBLE_RANGE / 16f : 1.8f) : 1.2f;
+        var loop = new Loop(key.vehicle, event, volume);
         LOOPS.put(key, loop);
         client.getSoundManager().play(loop);
     }
@@ -196,6 +222,7 @@ final class TrainAudio {
 
     private static class Loop extends AbstractTickableSoundInstance {
         final TrainVehicle vehicle;
+        private float dopplerPitch;
 
         Loop(TrainVehicle vehicle, SoundEvent event, float volume) {
             super(event, SoundSource.NEUTRAL, RandomSource.create());
@@ -203,12 +230,28 @@ final class TrainAudio {
             this.volume = volume;
             looping = true;
             followVehicle();
+            dopplerPitch = targetDopplerPitch();
         }
 
         @Override
         public void tick() {
-            if (vehicle.isAlive()) followVehicle();
-            else stop();
+            if (!vehicle.isAlive()) {
+                stop();
+                return;
+            }
+            followVehicle();
+            dopplerPitch = listener == null ? 1 : Mth.lerp(0.35f, dopplerPitch, targetDopplerPitch());
+        }
+
+        @Override
+        public float getPitch() {
+            return super.getPitch() * dopplerPitch;
+        }
+
+        private float targetDopplerPitch() {
+            var current = listener;
+            return current == null ? 1 : TrainDoppler.pitch(current.position().subtract(vehicle.position()),
+                vehicle.getDeltaMovement(), current.motion());
         }
 
         private void followVehicle() {

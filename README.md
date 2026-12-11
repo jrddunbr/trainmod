@@ -178,6 +178,12 @@ To measure around a corner, place another post and use the paired tape on it. Ch
 
 In the tape's equipment name editor, **T1 and Save** through **T4 and Save** append or replace the trailing track suffix. On a defect detector, a numbered save also sets the track number used in announcements.
 
+## Railroad crossings
+
+Build the road at the same block level as existing horizontal north–south or east–west straight track. Put a **Railroad Crossing Ramp** on each approach, facing uphill toward the rails as you place it. For parallel tracks, fill the spaces between them with **Railroad Crossing Flats**. A single-track lane looks like `/T\` and a two-track lane can look like `/TXXT\`, where `T` is track and `X` is a flat. Each lane fills in around the rails automatically, with open flangeways beside the rail heads.
+
+Place a **Railroad Crossing Gate** beside either approach ramp, facing across the road so the arm extends over the crossing lane. For a gate at the opposite approach, place the mast at the opposite edge of the road and face across it again. Crouch-right-click the mast with empty hands to cycle the arm through lengths of one to four blocks. Once the arm reaches a deck lane, the gate monitors the tracks across the full connected width of the crossing. It lowers when a moving train is within ten seconds at its current speed, when stopped stock is within one block, or while stock occupies the crossing. The bell rings during lowering, and the lights flash until the arms are back up. The gates wait for three seconds of clear track before raising. Approaching trains sound a long–long–short–long warning, with the final blast starting as the front of the train enters the crossing.
+
 ## Defect detectors
 
 Use a Trackside Defect Detector kit on level, straight track with solid ground two blocks to the side for the cabinet. Aim the kit at the rails to preview the cabinet and sensors. Right-click the cabinet with an empty hand to set a numeric milepost, mute announcements, or toggle the dragging-equipment paddles, bearing-temperature sensors, and overhead clearance checker. Set clearance from 2 to 4 blocks above the rails in half-block steps. The paddles and bearing sensors are visual. The clearance checker detects overheight rolling stock.
@@ -269,12 +275,14 @@ Select a different fixture with `-PsmokeMode=<mode>`.
 | `p5a` | Checks the P5a speed keys, HUD gauge, mainline running under live wire, and speed-dependent traction sound. |
 | `wheelAudio` | Drives the straight and diverging routes of a turnout at two speeds and checks wheel impacts, rumble, squeal, and fade-out. |
 | `wheelAudio` | Compares slow and fast turnout runs, checks wheel impacts and curve squeal, and verifies that rolling sound fades at a stop. |
+| `doppler` | Checks the horn pitch of a passing train with Train sound Doppler effect enabled in the test client. |
 | `traffic` | Checks timetable editing, cab mode, tower pairing, and the graphical CTC board. |
 | `freight` | Edits a Freight Schedule, adds a cargo controller, and saves a round-robin pickup. |
 | `drive` | Default. Ballast geometry, turnout joins, and driving forward and backward with client keys. |
 | `survey` | Pairs a tape measure, carries a decapost reading round a corner, and names railway equipment from the measurement. |
 | `additions` | Steam tender coupling, supplies and boarding, steam and diesel sounds, bridge views, and an uphill curve with catenary. |
 | `bridges` | Captures three bridge designs. To use a copied save, pass `-PsmokeSave="path/to/world"` and `-PsmokeBridgeSite=x,y,z` at the first deck block of a north–south crossing. |
+| `crossings` | Captures open and closed crossing gates and checks the train horn and that the gate bell falls silent with the arms down. |
 | `railPower` | Rail power overlays, transformer previews, and animated pantographs. |
 | `brokenRails` | Bent rails, rotated track models, and the procedural track cache. |
 | `jeiExtruder`, `jeiAndBentTrack` | Rail extruder recipe display, optionally followed by the bent-track checks. Put the NeoForge JEI JAR in `run/client-verification/mods/`. |

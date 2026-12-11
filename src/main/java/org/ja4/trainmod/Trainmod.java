@@ -102,6 +102,16 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new, p -> p.strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+    static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
+        p -> new CrossingDeck(p, false), p -> p.strength(1.8f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
+        p -> p.strength(1.8f).sound(SoundType.STONE).noOcclusion());
+    static final DeferredBlock<CrossingGate> CROSSING_GATE = BLOCKS.registerBlock("crossing_gate", CrossingGate::new,
+        p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+    static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CrossingGate.Warning>> CROSSING_GATE_ENTITY =
+        BLOCK_ENTITIES.register("crossing_gate", () -> new BlockEntityType<>(CrossingGate.Warning::new, CROSSING_GATE.get()));
+    static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> CROSSING_BELL = sound("crossing_bell");
+
     static final DeferredBlock<Turntable> TURNTABLE = BLOCKS.registerBlock("turntable", Turntable::new,
         p -> p.strength(3, 9).sound(SoundType.STONE).noOcclusion().dynamicShape().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredItem<Turntable.Kit> TURNTABLE_KIT = ITEMS.registerItem("turntable",
@@ -392,6 +402,9 @@ public final class Trainmod {
         }
         ITEMS.registerItem("transformer_bank", p -> new TransformerBank.Kit(TRANSFORMER_BANK.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("wide_steel_girder", p -> new WideGirder.Kit(WIDE_STEEL_GIRDER.get(), p.useBlockDescriptionPrefix()));
+        ITEMS.registerSimpleBlockItem(CROSSING_FLAT);
+        ITEMS.registerSimpleBlockItem(CROSSING_RAMP);
+        ITEMS.registerSimpleBlockItem(CROSSING_GATE);
         ITEMS.registerSimpleBlockItem(STAND);
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
         ITEMS.registerSimpleBlockItem(BLUE_SIGN);
@@ -419,8 +432,13 @@ public final class Trainmod {
                 p -> kind == TrackGeometry.Kind.SCISSORS_LONG ? new TrackBlock.LongScissors(kind, p)
                     : kind.parallelTurnout() || kind.compactTurnout() ? new TrackBlock.CompactableTurnout(kind, p)
                     : kind.turnout() ? new TrackBlock.Turnout(kind, p) : kind.crossing() ? new TrackBlock.Crossing(kind, p)
-                    : kind.gradedCurve() ? new TrackBlock.RisingCurve(kind, p) : new TrackBlock(kind, p),
-                p -> p.strength(0.7f).noCollision().noOcclusion().pushReaction(net.minecraft.world.level.material.PushReaction.POPPED)));
+                    : kind.gradedCurve() ? new TrackBlock.RisingCurve(kind, p)
+                    : TrackBlock.CrossingStraight.acceptsDeck(kind) ? new TrackBlock.CrossingStraight(kind, p.dynamicShape())
+                    : new TrackBlock(kind, p),
+                p -> {
+                    p.strength(0.7f).noOcclusion().pushReaction(PushReaction.POPPED);
+                    return TrackBlock.CrossingStraight.acceptsDeck(kind) ? p : p.noCollision();
+                }));
             if (kind.hasKit()) {
                 TRACK_ITEMS.put(kind, ITEMS.registerItem(kind.id() + "_rail", p -> new TrackItem(p, kind),
                     p -> p.stacksTo(kind.stackLimit())));

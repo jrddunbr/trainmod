@@ -272,10 +272,34 @@ final class RailNetwork {
         return hit[0];
     }
 
+    static boolean crossesCells(Level level, Position position, double delta, Predicate<BlockPos> visit) {
+        return firstCell(level, position, delta, visit) != null;
+    }
+
+    static @Nullable BlockPos firstCell(Level level, Position position, double delta, Predicate<BlockPos> matches) {
+        var cellAtStart = position.trackCell();
+        if (cellAtStart != null && matches.test(cellAtStart)) return cellAtStart;
+        if (delta == 0) return null;
+        BlockPos[] hit = {null};
+        // A crossing starts at the shared boundary, even if the train only just reaches it.
+        double inclusiveDelta = delta + Math.copySign(EPSILON, delta);
+        advance(level, position, inclusiveDelta, false, cell -> {
+            if (!matches.test(cell)) return false;
+            hit[0] = cell;
+            return true;
+        }, Math.max(64, (int) Math.ceil(Math.abs(delta) * 4)));
+        return hit[0];
+    }
+
     private static Position advance(Level level, Position position, double delta, boolean extendFront,
                                     @Nullable Predicate<BlockPos> visit) {
+        return advance(level, position, delta, extendFront, visit, 64);
+    }
+
+    private static Position advance(Level level, Position position, double delta, boolean extendFront,
+                                    @Nullable Predicate<BlockPos> visit, int transitionLimit) {
         double distance = position.distance + position.forward * delta;
-        for (int transitions = 0; transitions < 64; transitions++) {
+        for (int transitions = 0; transitions < transitionLimit; transitions++) {
             Rail rail = position.rail;
             double length = rail.path.length;
             double from = Math.clamp(position.distance, 0, length), to = Math.clamp(distance, 0, length);

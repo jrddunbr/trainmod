@@ -141,10 +141,17 @@ final class TrainVehicle extends VehicleEntity {
             return switch (this) {
                 case PRR_P5A -> P5a.TOP_SPEED;
                 case TROLLEY -> TROLLEY_TOP_SPEED;
-                case ELECTRIC_SHUNTER -> 0.24;
-                case BATTERY_SHUNTER -> 0.12;
+                case ELECTRIC_SHUNTER -> 0.24 * SPEED_MULTIPLIER;
+                case BATTERY_SHUNTER -> 0.12 * SPEED_MULTIPLIER;
                 default -> 0;
             };
+        }
+
+        double drivenTopSpeed(boolean forward) {
+            double electric = electricTopSpeed();
+            if (electric > 0) return electric;
+            double combustion = forward || this == LOCOMOTIVE ? 0.24 : 0.14;
+            return this == TUNNEL_BORE ? combustion : combustion * SPEED_MULTIPLIER;
         }
 
         boolean showsLoad() { return showsFreight() || this == BALLAST_CAR; }
@@ -197,8 +204,11 @@ final class TrainVehicle extends VehicleEntity {
     private static final int MAX_CONSIST_VEHICLES = 24;
     private static final int MAX_CAB_SURVEY_CHUNKS = 48;
     private static final int CAB_SURVEY_BATCH = 6;
-    static final double TROLLEY_TOP_SPEED = P5a.TOP_SPEED * 2 / 3;
+    static final double SPEED_MULTIPLIER = 2;
+    static final double TROLLEY_ACCELERATION_REFERENCE_SPEED = P5a.ACCELERATION_REFERENCE_SPEED * 2 / 3;
+    static final double TROLLEY_TOP_SPEED = TROLLEY_ACCELERATION_REFERENCE_SPEED * SPEED_MULTIPLIER;
     static final double AUTOMATIC_TRAIN_CLEARANCE = 0.5;
+    private static final double MAX_CLEARANCE_STEP = 0.56;
     private static final int BALLAST_RECHECK_DISTANCE = 32;
     private static final int BALLAST_RECHECK_BATCH = 4;
 
@@ -258,6 +268,8 @@ final class TrainVehicle extends VehicleEntity {
     private static final net.minecraft.network.syncher.EntityDataAccessor<Byte> AUDIO =
         net.minecraft.network.syncher.SynchedEntityData.defineId(TrainVehicle.class,
             net.minecraft.network.syncher.EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Boolean> CROSSING_HORN =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Byte> FLANGE_LOAD =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BYTE);
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> PANTOGRAPH_FRONT =
@@ -338,6 +350,7 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(BORE_CUTTING, false);
         builder.define(HEADLIGHT, 0);
         builder.define(AUDIO, (byte) 0);
+        builder.define(CROSSING_HORN, false);
         builder.define(FLANGE_LOAD, (byte) 0);
         builder.define(PANTOGRAPH_FRONT, Pantographs.folded(0, null));
         builder.define(PANTOGRAPH_REAR, Pantographs.folded(1, null));
@@ -401,6 +414,9 @@ final class TrainVehicle extends VehicleEntity {
     private long boardingOrder;
     private long lastAudioTick = Long.MIN_VALUE;
     private long lastMoveTick = Long.MIN_VALUE;
+    private long crossingMotionTick = Long.MIN_VALUE;
+    private double crossingMotion;
+    private final CrossingHorn crossingHorn = new CrossingHorn();
     private long lastRailPoseChangeTick = Long.MIN_VALUE;
     private float flangeLoad;
     private UUID lastMoveLeader;
@@ -623,6 +639,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean hornActive() { return (entityData.get(AUDIO) & TrainControls.HORN) != 0; }
+
+    boolean crossingHornActive() { return entityData.get(CROSSING_HORN); }
 
     boolean bellActive() { return (entityData.get(AUDIO) & TrainControls.BELL) != 0; }
 
@@ -1408,6 +1426,7 @@ final class TrainVehicle extends VehicleEntity {
                 if (!trolleyAutomatic() && roadLocomotive()) seatAssignedConductor(level);
                 if (trolleyAutomatic()) driveTrolley(level);
                 else if (trolley == null || !ticketedConsist()) driveIfSelected(level);
+                entityData.set(CROSSING_HORN, crossingHorn.sounding(level.getGameTime()));
                 if (kind == Kind.TUNNEL_BORE) entityData.set(BORE_CUTTING, boreCutThisTick && speed > 0);
                 if (kind.overhead()) {
                     updatePantographs(level);
@@ -1509,8 +1528,9 @@ final class TrainVehicle extends VehicleEntity {
             return;
         }
         // Gravity in blocks per tick squared, resolved along the rail and weighted by each car's mass.
+        double rollLimit = 0.33 * SPEED_MULTIPLIER;
         speed = Math.clamp((speed * slowdown + gravity * (9.80665 / 400)) / totalMass
-            + Math.clamp(push, -0.10, 0.10) / totalMass, -0.33, 0.33);
+            + Math.clamp(push, -0.10, 0.10) / totalMass, -rollLimit, rollLimit);
         if (Math.abs(speed) < 0.001) {
             speed = 0;
         } else {
@@ -1658,6 +1678,10 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     double trafficSpeed() { return speed; }
+
+    double crossingSpeed(long tick) {
+        return crossingMotionTick >= tick - 1 ? crossingMotion : 0;
+    }
 
     private @Nullable TrainVehicle automaticTrolley(ServerLevel level) {
         if (trolleyAutomatic()) return this;
@@ -2200,14 +2224,14 @@ final class TrainVehicle extends VehicleEntity {
         }
         double power = powered.stream().mapToDouble(draw -> Math.abs(draw.power)).max().orElse(0);
         boolean batteryShunter = kind == Kind.BATTERY_SHUNTER;
-        double electricTopSpeed = kind.electricTopSpeed();
-        boolean symmetric = kind == Kind.LOCOMOTIVE || electricTopSpeed > 0;
-        double maxSpeed = electricTopSpeed > 0 ? electricTopSpeed : throttle >= 0 || symmetric ? 0.24 : 0.14;
+        boolean symmetric = kind == Kind.LOCOMOTIVE || kind.electricTopSpeed() > 0;
+        double maxSpeed = kind.drivenTopSpeed(throttle >= 0);
         if (kind.steppedThrottle()) maxSpeed *= (double) speedStep / TrainControls.SPEED_STEPS;
         double target = Math.copySign(power * maxSpeed, throttle);
         if (target * speed < 0) target = 0;
         double acceleration = switch (kind) {
-            case PRR_P5A, TROLLEY -> 0.75 * mainlineAcceleration(speed, electricTopSpeed);
+            case PRR_P5A -> 0.75 * mainlineAcceleration(speed, P5a.ACCELERATION_REFERENCE_SPEED);
+            case TROLLEY -> 0.75 * mainlineAcceleration(speed, TROLLEY_ACCELERATION_REFERENCE_SPEED);
             case ELECTRIC_SHUNTER -> 0.009;
             case BATTERY_SHUNTER -> 0.008;
             default -> 0.025;
@@ -2305,10 +2329,10 @@ final class TrainVehicle extends VehicleEntity {
         return order.pos;
     }
 
-    static double mainlineAcceleration(double speed, double topSpeed) {
-        // Ease out of the station, then ease off traction as the train approaches line speed.
-        double fraction = Math.min(1, Math.abs(speed) / topSpeed);
-        return topSpeed * (0.0067 + 0.0147 * Math.min(1, fraction / 0.24)) * (1 - 0.25 * fraction);
+    static double mainlineAcceleration(double speed, double referenceSpeed) {
+        // Use the original acceleration curve through its reference speed, then keep its final rate.
+        double fraction = Math.min(1, Math.abs(speed) / referenceSpeed);
+        return referenceSpeed * (0.0067 + 0.0147 * Math.min(1, fraction / 0.24)) * (1 - 0.25 * fraction);
     }
 
     private void toggleTrainBell(ServerLevel level) {
@@ -2485,7 +2509,13 @@ final class TrainVehicle extends VehicleEntity {
             return false;
         }
         if (!trolleyAutomatic() && coupleOnImpact(level, consist, targets, own, driver != null)) return true;
-        int blocked = blockedPosition(level, consist, targets, own, trolleyAutomatic() ? AUTOMATIC_TRAIN_CLEARANCE : -0.08);
+        double clearance = trolleyAutomatic() ? AUTOMATIC_TRAIN_CLEARANCE : -0.08;
+        int blocked = blockedPosition(level, consist, targets, own, clearance);
+        if (blocked < 0 && Math.abs(travel) > MAX_CLEARANCE_STEP) {
+            // Check the path between ticks so faster stock cannot skip thin obstructions.
+            var midpoint = travelPositions(level, consist, current, travel / 2);
+            if (midpoint != null) blocked = blockedPosition(level, consist, midpoint, own, clearance);
+        }
         if (blocked >= 0) {
             var car = consist.get(blocked).vehicle;
             stop(driver, Component.translatable("message.trainmod.vehicle_clearance", car.getDisplayName(),
@@ -2496,10 +2526,12 @@ final class TrainVehicle extends VehicleEntity {
             stop(driver, "broken_track");
             return false;
         }
-        if (trolleyAutomatic()) {
+        if (kind.powered) {
             var leading = consist.get(leadingMember(consist, travel));
             var cursor = leading.vehicle.cursor();
-            if (cursor != null && RailNetwork.crossesNewCell(level, cursor, travel * leading.movement,
+            double movement = travel * leading.movement;
+            if (cursor != null) crossingHorn.update(level, cursor, movement, leading.vehicle.stockLength() / 2, level.getGameTime());
+            if (trolleyAutomatic() && cursor != null && RailNetwork.crossesNewCell(level, cursor, movement,
                 cell -> TracksideBoard.marks(level, cell, TracksideBoard.Kind.WHISTLE))) {
                 var horn = leading.vehicle.kind.powered ? leading.vehicle : this;
                 horn.playTrainSound(level, horn.kind.steam() ? Trainmod.WHISTLE.get() : Trainmod.HORN.get(), 1.8f);
@@ -2805,6 +2837,8 @@ final class TrainVehicle extends VehicleEntity {
         var before = cursor();
         moveToRail(next);
         if (before == null || movement == 0) return;
+        crossingMotionTick = level.getGameTime();
+        crossingMotion = movement;
         TrafficControl.get(level).trainPassedSignals(level, leader, before, movement, stockLength() / 2);
         RailRunningSounds.playImpacts(level, kind, before, next, movement);
         double speed = before.point().distanceTo(next.point());

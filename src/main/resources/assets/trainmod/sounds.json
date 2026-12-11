@@ -1,4 +1,10 @@
 {
+  "crossing_bell": {
+    "subtitle": "subtitles.trainmod.crossing_bell",
+    "sounds": [
+      { "name": "trainmod:crossing_bell", "attenuation_distance": 32 }
+    ]
+  },
   "steam_whistle": {
     "subtitle": "subtitles.trainmod.steam_whistle",
     "sounds": [

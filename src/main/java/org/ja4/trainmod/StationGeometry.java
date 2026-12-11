@@ -1,6 +1,7 @@
 package org.ja4.trainmod;
 
 final class StationGeometry {
+    static final String CONCRETE_TEXTURE = "block/station_concrete";
     static final int SLAB_HEIGHT = 8;
     static final double BENCH_HEIGHT = 6.5;
     static final int EDGE_UNDERSIDE = 5;

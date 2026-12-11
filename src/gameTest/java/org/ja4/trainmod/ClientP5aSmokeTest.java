@@ -37,7 +37,7 @@ final class ClientP5aSmokeTest {
         var client = Minecraft.getInstance();
         var server = client.getSingleplayerServer();
         if (server == null || client.player == null || client.level == null) return;
-        if (++elapsed > 250) {
+        if (++elapsed > 410) {
             finish(client, false);
             return;
         }
@@ -55,7 +55,7 @@ final class ClientP5aSmokeTest {
         boolean increase = ticks == 8 || ticks == 13 || ticks >= 31 && ticks <= 49 && (ticks - 31) % 3 == 0;
         client.options.keyRight.setDown(increase);
         client.options.keyLeft.setDown(ticks == 20);
-        client.options.keyUp.setDown(ticks >= 54 && ticks <= 143);
+        client.options.keyUp.setDown(ticks >= 54 && ticks <= 233);
         if (ticks == 25 && (!gauge(engine, 1) || !MOTOR_STREAMS.isEmpty())) {
             finish(client, false);
             return;
@@ -65,11 +65,12 @@ final class ClientP5aSmokeTest {
         if (motor != null && Math.abs(speedStep - Math.rint(speedStep)) > 0.1 && client.getSoundManager().isActive(motor)) {
             soundedBetweenSteps = true;
         }
-        if (ticks == 143) {
+        if (ticks == 233) {
             boolean passed = gauge(engine, TrainControls.SPEED_STEPS) && engine.getZ() - startZ > 10
-                && engine.getDeltaMovement().horizontalDistance() > 0.5
+                && engine.getDeltaMovement().horizontalDistance() > 1.05
                 && soundedBetweenSteps && MOTOR_STREAMS.size() == 1 && motor != null
-                && client.getSoundManager().isActive(motor) && Math.abs(motor.getVolume() - 0.30f) < 1e-6;
+                && client.getSoundManager().isActive(motor) && Math.abs(motor.getVolume() - 0.30f) < 1e-6
+                && Math.abs(motor.getPitch() - 1) < 1e-6;
             if (passed) Screenshot.grab(client.gameDirectory, "prr-p5a.png", client.gameRenderer.mainRenderTarget(), 1,
                 result -> LogUtils.getLogger().info("{}", result.getString()));
             else {
@@ -78,7 +79,7 @@ final class ClientP5aSmokeTest {
                 finish(client, false);
             }
         }
-        if (ticks == 202) {
+        if (ticks == 350) {
             finish(client, engine.getDeltaMovement().lengthSqr() < 1e-6
                 && MOTOR_STREAMS.size() == 1 && MOTOR_STREAMS.stream().noneMatch(client.getSoundManager()::isActive));
         }
@@ -100,9 +101,9 @@ final class ClientP5aSmokeTest {
     private static void setup(ServerPlayer player) {
         var level = player.level();
         var root = player.blockPosition().offset(5, 0, -2);
-        CatenaryPowerGameTest.straightLine(level, root, 0, 45);
-        for (int z : new int[]{0, 15, 30, 45}) CatenaryPowerGameTest.gantry(level, root.south(z));
-        CatenaryPowerGameTest.installBank(level, root.south(8).west(3), Direction.EAST).energy.set(10000);
+        CatenaryPowerGameTest.straightLine(level, root, 0, 165);
+        for (int z = 0; z <= 165; z += 15) CatenaryPowerGameTest.gantry(level, root.south(z));
+        CatenaryPowerGameTest.installBank(level, root.south(8).west(3), Direction.EAST).energy.set(24000);
         var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.PRR_P5A, root.south(4));
         engine.setRailcarIdentity(new RailcarIdentity("Pennsylvania Railroad", "PRR", "4731"));
         Vec3 start = engine.position().add(1, 0, 0);

@@ -16,6 +16,7 @@ final class ClientConfig {
     private static final ModConfigSpec.BooleanValue SERVER_RAILROAD;
     private static final ModConfigSpec.BooleanValue VARIED_RAIL_TIES;
     private static final ModConfigSpec.BooleanValue MUTE_DEFECT_DETECTORS;
+    private static final ModConfigSpec.BooleanValue DOPPLER_AUDIO;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -31,6 +32,9 @@ final class ClientConfig {
         MUTE_DEFECT_DETECTORS = builder.comment("Mute trackside defect detector announcements for this player.")
             .translation("trainmod.configuration.muteDefectDetectors")
             .define("muteDefectDetectors", false);
+        DOPPLER_AUDIO = builder.comment("Shift the pitch of moving train sounds when listening from outside a train.")
+            .translation("trainmod.configuration.dopplerAudio")
+            .define("dopplerAudio", false);
         SPEC = builder.build();
     }
 
@@ -42,6 +46,10 @@ final class ClientConfig {
 
     static boolean muteDefectDetectors() {
         return SPEC.isLoaded() && MUTE_DEFECT_DETECTORS.getAsBoolean();
+    }
+
+    static boolean dopplerAudio() {
+        return SPEC.isLoaded() && DOPPLER_AUDIO.getAsBoolean();
     }
 
     static RailroadPreferences railroadPreferences() {

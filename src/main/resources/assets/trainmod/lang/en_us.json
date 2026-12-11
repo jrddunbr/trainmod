@@ -1,4 +1,9 @@
 {
+  "block.trainmod.crossing_flat": "Railroad Crossing Flat",
+  "block.trainmod.crossing_ramp": "Railroad Crossing Ramp",
+  "block.trainmod.crossing_gate": "Railroad Crossing Gate",
+  "message.trainmod.crossing_gate_length": "Crossing gate length: %s blocks",
+  "subtitles.trainmod.crossing_bell": "Railroad crossing bell rings",
   "item.trainmod.freight_schedule": "Freight Schedule",
   "item.trainmod.timetable": "Timetable",
   "item.trainmod.named_timetable": "Timetable: %s",
@@ -35,6 +40,8 @@
   "trainmod.configuration.carNumberDigits": "Car number digits",
   "trainmod.configuration.useServerRailroad": "Use server railroad defaults",
   "trainmod.configuration.useServerRailroad.tooltip": "Use the server's railroad name, reporting mark, and number length when a car first gets its identity. Cars that already have a number keep their identity.",
+  "trainmod.configuration.dopplerAudio": "Train sound Doppler effect",
+  "trainmod.configuration.dopplerAudio.tooltip": "Shift the pitch of moving train sounds when listening from outside a train.",
   "trainmod.configuration.variedRailTies": "Vary wooden rail ties",
   "trainmod.configuration.railExtruderRequiresPower": "Rail extruder requires power",
   "config.jade.plugin_trainmod.railcar_identity": "Railcar identity",
