@@ -36,6 +36,45 @@ final class TrainMotionTest {
     }
 
     @Test
+    void longerTurnoutsAndCrossoversPermitHigherSpeeds() {
+        var shortSwitch = TrackGeometry.Kind.TURNOUT_PARALLEL.shape(0, false).routes();
+        var longSwitch = TrackGeometry.Kind.TURNOUT_PARALLEL_LONG.shape(0, false).routes();
+        var shortCrossover = TrackGeometry.Kind.SCISSORS.shape(0, false).routes();
+        var mediumCrossover = TrackGeometry.Kind.SCISSORS_MEDIUM.shape(0, false).routes();
+        var longCrossover = TrackGeometry.Kind.SCISSORS_LONG.shape(0, false).routes();
+        assertEquals(0, shortSwitch.getFirst().horizontalBend().peakCurvature());
+        assertEquals(0, shortCrossover.get(1).horizontalBend().peakCurvature());
+        assertTrue(TrolleyOperation.turnoutSpeed(longSwitch.get(1).horizontalBend())
+            > TrolleyOperation.turnoutSpeed(shortSwitch.get(1).horizontalBend()));
+        for (int route : new int[]{2, 3}) {
+            var bend = shortCrossover.get(route).horizontalBend();
+            double speed = TrolleyOperation.turnoutSpeed(bend);
+            double mediumSpeed = TrolleyOperation.turnoutSpeed(mediumCrossover.get(route).horizontalBend());
+            assertTrue(speed < mediumSpeed);
+            assertTrue(mediumSpeed < TrolleyOperation.turnoutSpeed(longCrossover.get(route).horizontalBend()));
+            assertEquals(9.80665, Math.pow(speed * 20, 2) * bend.peakCurvature(), 1e-8);
+            assertTrue(bend.start() > 0 && bend.end() < shortCrossover.get(route).length);
+        }
+    }
+
+    @Test
+    void turnoutBrakingReachesCrossingSpeedBeforeTheTrainEntersTheBend() {
+        var path = TrackGeometry.Kind.SCISSORS.shape(0, false).routes().get(2);
+        double crossingSpeed = TrolleyOperation.turnoutSpeed(path.horizontalBend());
+        double speed = TrainVehicle.TROLLEY_TOP_SPEED;
+        double distance = 70;
+        for (int tick = 0; distance > 0 && tick < 400; tick++) {
+            double permitted = TrolleyOperation.turnoutApproachSpeed(crossingSpeed, distance);
+            double next = Math.min(speed, permitted);
+            assertTrue(speed - next <= 0.004501, "Service braking stays gradual on approach");
+            if (next >= distance) assertEquals(crossingSpeed, next, 1e-8);
+            distance -= next;
+            speed = next;
+        }
+        assertTrue(distance <= 0, "The train enters the bend");
+    }
+
+    @Test
     void steadyMotionContinuesWhenPositionUpdatesArriveInBursts() {
         var motion = new TrainMotion();
         Vec3 position = Vec3.ZERO;

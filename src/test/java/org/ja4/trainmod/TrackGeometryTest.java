@@ -2,11 +2,53 @@ package org.ja4.trainmod;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 public final class TrackGeometryTest {
+    @Test
+    void longSwitchPointsStayVisibleWithOnlyTheirHeelsInFrame() {
+        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        var root = new BlockPos(40, 12, -60);
+        for (int rotation : new int[]{0, 2, 4, 6}) {
+            var layout = SwitchLayout.of(kind, kind.shape(rotation, true));
+            for (var panel : layout.panels()) {
+                var bounds = SwitchPointRenderer.panelBounds(panel).move(root);
+                var control = new AABB(root.offset(panel.control()));
+                for (var blade : panel.blades()) {
+                    var heel = blade.point(1, 0).add(TrackGeometry.origin(root));
+                    var frustum = new Frustum(new Matrix4f(), new Matrix4f());
+                    frustum.prepare(heel.x, heel.y, heel.z);
+                    expect(!frustum.isVisible(control) && frustum.isVisible(bounds),
+                        "The visible heel keeps the assembly in frame even when the control block is outside it");
+                }
+            }
+        }
+    }
+
+    @Test
+    void longScissorsKeepsTheTrackCentersAndRendersShallowFrogs() {
+        var medium = TrackGeometry.Kind.SCISSORS_MEDIUM;
+        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        var shape = kind.shape(0, true);
+        expect(medium.id().equals("scissors_long") && medium.shape(0, true).routes().getFirst().length == 17,
+            "Existing crossover IDs still load with the 17-block geometry");
+        expect(kind.scissorsRun() == 2 * medium.scissorsRun() && shape.routes().getFirst().length == 33,
+            "The long version doubles the nominal run");
+        expect(shape.routes().get(1).endpoint(true).subtract(shape.routes().getFirst().endpoint(true))
+            .distanceToSqr(new Vec3(3, 0, 0)) < 1e-9, "Parallel track centers stay three blocks apart");
+        expect(kind.stackLimit() == 1, "A long crossover occupies one inventory slot per kit");
+        var contacts = RailMesh.frogContacts(kind, shape);
+        for (int route : new int[]{0, 1}) {
+            expect(contacts.stream().filter(frog -> frog.route() == route).count() == 2,
+                "Both shallow frogs register on each straight route");
+        }
+    }
+
     @Test
     void ballastUsesAFullBlockWithLinearShouldersAndACommonFootprint() {
         expect(BallastProfile.foundationHeight(0.5, 0.5) == 1, "The corners of the ballast block are level");

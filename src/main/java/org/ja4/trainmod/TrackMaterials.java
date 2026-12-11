@@ -71,7 +71,9 @@ final class TrackMaterials {
             case WYE -> List.of(SMALL, SMALL, TORCH);
             case WYE_MEDIUM -> List.of(MEDIUM, MEDIUM, TORCH);
             case SCISSORS -> List.of(STRAIGHT_12, STRAIGHT_12, MEDIUM, MEDIUM, TORCH, TORCH, TORCH, TORCH);
-            case SCISSORS_LONG -> List.of("trainmod:scissors_rail", STRAIGHT_8, LARGE, LARGE);
+            case SCISSORS_MEDIUM -> List.of("trainmod:scissors_rail", STRAIGHT_8, LARGE, LARGE);
+            case SCISSORS_LONG -> List.of("trainmod:" + TrackGeometry.Kind.SCISSORS_MEDIUM.id() + "_rail",
+                STRAIGHT_12, STRAIGHT_12, LARGE, LARGE);
             default -> throw new IllegalArgumentException("Missing track recipe for " + kind);
         };
     }

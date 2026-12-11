@@ -37,7 +37,7 @@ final class RailMesh {
     static void fixed(TrackGeometry.Kind kind, TrackGeometry.Shape shape, int banking, List<Tie> ties, QuadSink sink) {
         var layout = SwitchLayout.of(kind, shape);
         List<Lane> lanes = lanes(shape, layout);
-        List<Frog> frogs = frogs(shape, lanes);
+        List<Frog> frogs = frogs(kind, shape, lanes);
         for (Lane lane : lanes) {
             var path = shape.routes().get(lane.route);
             var bank = bank(kind, path, banking);
@@ -158,7 +158,7 @@ final class RailMesh {
 
     static List<FrogContact> frogContacts(TrackGeometry.Kind kind, TrackGeometry.Shape shape) {
         var contacts = new ArrayList<FrogContact>();
-        for (var frog : frogs(shape, lanes(shape, SwitchLayout.of(kind, shape)))) {
+        for (var frog : frogs(kind, shape, lanes(shape, SwitchLayout.of(kind, shape)))) {
             contacts.add(new FrogContact(frog.first.lane.route, frog.first.distance, frog.point));
             contacts.add(new FrogContact(frog.second.lane.route, frog.second.distance, frog.point));
         }
@@ -189,12 +189,13 @@ final class RailMesh {
         return result;
     }
 
-    private static List<Frog> frogs(TrackGeometry.Shape shape, List<Lane> lanes) {
+    private static List<Frog> frogs(TrackGeometry.Kind kind, TrackGeometry.Shape shape, List<Lane> lanes) {
         if (shape.routes().size() < 2) return List.of();
-        return FROGS.computeIfAbsent(shape, key -> findFrogs(key, lanes));
+        double minSine = kind == TrackGeometry.Kind.SCISSORS_LONG ? 0.08 : 0.14;
+        return FROGS.computeIfAbsent(shape, key -> findFrogs(key, lanes, minSine));
     }
 
-    private static List<Frog> findFrogs(TrackGeometry.Shape shape, List<Lane> lanes) {
+    private static List<Frog> findFrogs(TrackGeometry.Shape shape, List<Lane> lanes, double minSine) {
         List<Frog> frogs = new ArrayList<>();
         var edges = lanes.stream().map(lane -> edges(shape, lane)).toList();
         for (int i = 0; i < lanes.size(); i++) {
@@ -203,7 +204,7 @@ final class RailMesh {
                 if (first.route == second.route) continue;
                 for (RailEdge a : edges.get(i)) {
                     for (RailEdge b : edges.get(j)) {
-                        var frog = intersection(first, second, a, b);
+                        var frog = intersection(first, second, a, b, minSine);
                         if (frog != null && frogs.stream().noneMatch(found -> found.point.distanceToSqr(frog.point) < 0.0064)) {
                             frogs.add(frog);
                         }
@@ -214,13 +215,13 @@ final class RailMesh {
         return List.copyOf(frogs);
     }
 
-    private static Frog intersection(Lane first, Lane second, RailEdge a, RailEdge b) {
+    private static Frog intersection(Lane first, Lane second, RailEdge a, RailEdge b, double minSine) {
         if (separate(a.start.x, a.end.x, b.start.x, b.end.x)
             || separate(a.start.z, a.end.z, b.start.z, b.end.z)) return null;
         Vec3 deltaA = a.end.subtract(a.start), deltaB = b.end.subtract(b.start);
         double divisor = cross(deltaA, deltaB);
         double sine = Math.abs(divisor) / (deltaA.length() * deltaB.length());
-        if (sine < 0.14) return null;
+        if (sine < minSine) return null;
         Vec3 difference = b.start.subtract(a.start);
         double alongA = cross(difference, deltaB) / divisor;
         double alongB = cross(difference, deltaA) / divisor;

@@ -23,8 +23,8 @@ final class TrackGeometry {
         WYE_MEDIUM("Medium Wye Turnout"), BRIDGE_STRAIGHT("Straight Bridge Rail"),
         CURVE_MEDIUM_GRADE("Rising Medium 45° Curve"), CURVE_LARGE_GRADE("Rising Large 45° Curve"),
         TURNOUT_45_MEDIUM("Medium 45° Turnout"), TURNOUT_45_LARGE("Large 45° Turnout"),
-        SCISSORS_LONG("Long Scissors Crossover"), UNBALLASTED_STRAIGHT("Unballasted Straight Rail"),
-        TURNOUT_45_COMPACT("Compact 45° Turnout");
+        SCISSORS_MEDIUM("Medium Scissors Crossover"), UNBALLASTED_STRAIGHT("Unballasted Straight Rail"),
+        TURNOUT_45_COMPACT("Compact 45° Turnout"), SCISSORS_LONG("Long Scissors Crossover");
 
         final String title;
 
@@ -33,7 +33,12 @@ final class TrackGeometry {
         }
 
         String id() {
-            return name().toLowerCase(java.util.Locale.ROOT);
+            return switch (this) {
+                // Preserve the saved block and item IDs of the former long kit.
+                case SCISSORS_MEDIUM -> "scissors_long";
+                case SCISSORS_LONG -> "scissors_extended";
+                default -> name().toLowerCase(java.util.Locale.ROOT);
+            };
         }
 
         int stackLimit() {
@@ -45,7 +50,7 @@ final class TrackGeometry {
                         shape(rotation, false, true, true).cells().size()));
                 }
             }
-            return 64 / largest;
+            return Math.max(1, 64 / largest);
         }
 
         boolean turnout() { return angledTurnout() || parallelTurnout() || wye() || scissors(); }
@@ -54,13 +59,25 @@ final class TrackGeometry {
             return this == TURNOUT_45 || this == TURNOUT_45_MEDIUM || this == TURNOUT_45_LARGE || this == TURNOUT_45_COMPACT;
         }
 
-        boolean scissors() { return this == SCISSORS || this == SCISSORS_LONG; }
+        boolean scissors() { return this == SCISSORS || this == SCISSORS_MEDIUM || this == SCISSORS_LONG; }
 
-        int scissorsRun() { return this == SCISSORS_LONG ? 16 : 12; }
+        int scissorsRun() {
+            return switch (this) {
+                case SCISSORS_LONG -> 32;
+                case SCISSORS_MEDIUM -> 16;
+                default -> 12;
+            };
+        }
 
         boolean hasKit() { return this != DIAGONAL && this != UNBALLASTED_STRAIGHT; }
 
-        int segmentLimit() { return this == SCISSORS_LONG ? 64 : 48; }
+        int segmentLimit() {
+            return switch (this) {
+                case SCISSORS_LONG -> 160;
+                case SCISSORS_MEDIUM -> 64;
+                default -> 48;
+            };
+        }
 
         boolean parallelTurnout() { return this == TURNOUT_PARALLEL || this == TURNOUT_PARALLEL_LONG; }
 
@@ -148,11 +165,14 @@ final class TrackGeometry {
 
     record ColumnSpan(BlockPos column, double start, double end) {}
 
+    record HorizontalBend(double start, double end, double peakCurvature) {}
+
     static final class Path {
         private final List<Vec3> points;
         private final double[] distances;
         final double length;
         private volatile List<ColumnSpan> columns;
+        private volatile HorizontalBend horizontalBend;
 
         Path(List<Vec3> points) {
             this.points = List.copyOf(points);
@@ -165,6 +185,24 @@ final class TrackGeometry {
 
         List<Vec3> points() {
             return points;
+        }
+
+        HorizontalBend horizontalBend() {
+            if (horizontalBend != null) return horizontalBend;
+            double start = length, end = 0, peak = 0;
+            for (int i = 1; i < points.size() - 1; i++) {
+                Vec3 before = points.get(i).subtract(points.get(i - 1)).multiply(1, 0, 1);
+                Vec3 after = points.get(i + 1).subtract(points.get(i)).multiply(1, 0, 1);
+                double cross = Math.abs(before.cross(after).y);
+                if (cross <= 1e-9) continue;
+                // Estimate the inverse radius from the circle through three consecutive samples.
+                double curvature = 2 * cross / (before.length() * after.length() * before.add(after).length());
+                start = Math.min(start, (distances[i - 1] + distances[i]) / 2);
+                end = (distances[i] + distances[i + 1]) / 2;
+                peak = Math.max(peak, curvature);
+            }
+            horizontalBend = new HorizontalBend(start, end, peak);
+            return horizontalBend;
         }
 
         List<ColumnSpan> columns() {
@@ -324,7 +362,7 @@ final class TrackGeometry {
                 line(p(-approach, 0, 0), p(approach, 0, 0)));
             case CROSSOVER_45 -> List.of(line(p(0, 0, -approach), p(0, 0, approach)),
                 line(p(-approach, 0, -approach), p(approach, 0, approach)));
-            case SCISSORS, SCISSORS_LONG -> {
+            case SCISSORS, SCISSORS_MEDIUM, SCISSORS_LONG -> {
                 int run = kind.scissorsRun();
                 Path straight = straight(run);
                 yield List.of(straight, offset(straight, 3), scissorsRoute(run, false), scissorsRoute(run, true));

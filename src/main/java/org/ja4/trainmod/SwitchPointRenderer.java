@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -28,6 +29,7 @@ final class SwitchPointRenderer implements BlockEntityRenderer<SwitchPoints, Swi
     private static final int WEB = 0xff595957;
     private static final float TILE_SIZE = 16 / 128f;
     private final Map<SwitchLayout.Panel, List<List<Quad>>> stoppedPoses = new HashMap<>();
+    private final Map<SwitchLayout.Panel, AABB> panelBounds = new HashMap<>();
 
     private record Quad(SurfaceUv.Vertex a, SurfaceUv.Vertex b, SurfaceUv.Vertex c, SurfaceUv.Vertex d, int color) {
         void draw(PoseStack.Pose pose, VertexConsumer buffer, int light) {
@@ -62,6 +64,29 @@ final class SwitchPointRenderer implements BlockEntityRenderer<SwitchPoints, Swi
 
     @Override
     public int getViewDistance() { return 80; }
+
+    @Override
+    public AABB getRenderBoundingBox(SwitchPoints points) {
+        var pos = points.getBlockPos();
+        var state = points.getBlockState();
+        if (state.getBlock() instanceof TrackBlock.Turnout track && track.panel(state) instanceof SwitchLayout.Panel panel) {
+            return panelBounds.computeIfAbsent(panel, SwitchPointRenderer::panelBounds).move(pos.subtract(panel.control()));
+        }
+        return new AABB(pos);
+    }
+
+    static AABB panelBounds(SwitchLayout.Panel panel) {
+        AABB bounds = new AABB(panel.control());
+        for (var blade : panel.blades()) {
+            double toe = blade.distance(0), heel = blade.distance(1);
+            for (var point : blade.path().section(Math.min(toe, heel), Math.max(toe, heel)).points()) {
+                var center = point.add(0.5, 0, 0.5);
+                bounds = bounds.minmax(new AABB(center, center));
+            }
+        }
+        // Cover both thrown positions, the rail profile, the rod and bent rails.
+        return bounds.inflate(0.6, 0.25, 0.6);
+    }
 
     @Override
     public void extractRenderState(SwitchPoints points, State render, float partial, Vec3 camera,

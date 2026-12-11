@@ -20,12 +20,12 @@ import net.minecraft.world.level.storage.ValueOutput;
 import org.jspecify.annotations.Nullable;
 
 final class TrolleyOperation {
-    private static final int DWELL = 15 * 20;
+    private static final int DWELL = 8 * 20;
     private static final int MAX_FREIGHT_SURVEY_CHUNKS = 96;
-    private static final double RESTRICTED_SPEED_LOOK_AHEAD = 16;
-    private static final double RESTRICTED_SPEED = 0.10;
+    // One g in blocks per tick squared, for unbanked switch routes.
+    private static final double TURNOUT_LATERAL_ACCELERATION = 9.80665 / (20 * 20);
     private static final double SERVICE_BRAKE = 0.0045;
-    private static final double LOOK_AHEAD = RESTRICTED_SPEED_LOOK_AHEAD + TrainVehicle.TROLLEY_TOP_SPEED
+    private static final double LOOK_AHEAD = TrainVehicle.TROLLEY_TOP_SPEED
         + TrainVehicle.TROLLEY_TOP_SPEED * TrainVehicle.TROLLEY_TOP_SPEED / (2 * SERVICE_BRAKE);
     private static final double BRAKE_RELEASE_SPEED = 0.025;
     // Match the slope of the service braking curve where the final brake release begins.
@@ -56,7 +56,7 @@ final class TrolleyOperation {
             double acceleration = 0.68 * TrainVehicle.mainlineAcceleration(current, TrainVehicle.TROLLEY_ACCELERATION_REFERENCE_SPEED)
                 * tractionMassFactor;
             double next = current + Math.clamp(target - current, -SERVICE_BRAKE, acceleration);
-            return direction * Math.min(distance, Math.min(approach, next));
+            return direction * Math.min(distance, Math.min(speedLimit, Math.min(approach, next)));
         }
     }
 
@@ -732,19 +732,20 @@ final class TrolleyOperation {
     private Movement movementAuthority(ServerLevel level, TrainVehicle trolley, RailRouting.Path remaining,
                                        double stopDistance) {
         double distance = 0;
-        double speedLimit = TrainVehicle.TROLLEY_TOP_SPEED;
         double nose = trolley.automaticEndLength(level, travel) / 2;
+        double lookAhead = LOOK_AHEAD + nose + TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE;
         var traffic = TrafficControl.get(level);
         var work = TrackProtection.activeWork(level);
         var own = trolley.loadedTrain(level);
+        double speedLimit = occupiedTurnoutSpeed(level, own);
         var lead = remaining.spans().getFirst();
         var nearby = trolley.getBoundingBox().move(lead.rail().point(lead.from()).subtract(trolley.position()))
-            .inflate(LOOK_AHEAD + nose + 2);
+            .inflate(lookAhead + 2);
         var occupied = level.getEntitiesOfClass(TrainVehicle.class, nearby, car -> !own.contains(car)).stream()
             .flatMap(car -> RailOccupancy.train(level, car).stream()).toList();
         double clearance = nose + TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE;
         for (var span : remaining.spans()) {
-            if (distance > LOOK_AHEAD) break;
+            if (distance > lookAhead) break;
             double occupiedAt = firstOccupied(level, span, occupied);
             double occupiedLimit = distance + occupiedAt - clearance;
             if (occupiedLimit < stopDistance) {
@@ -758,6 +759,15 @@ final class TrolleyOperation {
                 stopDistance = Math.min(stopDistance, distance - nose);
                 break;
             }
+            if (level.getBlockState(fresh.root()).getBlock() instanceof TrackBlock.Turnout) {
+                var bend = fresh.path().horizontalBend();
+                var range = RailOccupancy.exactRange(level, span);
+                if (bend.peakCurvature() > 0 && range.last() >= bend.start() && range.first() <= bend.end()) {
+                    double entry = span.direction() > 0 ? bend.start() - range.first() : range.last() - bend.end();
+                    speedLimit = Math.min(speedLimit,
+                        turnoutApproachSpeed(turnoutSpeed(bend), distance + Math.max(0, entry) - nose));
+                }
+            }
             for (var encounter : traffic.encounters(level, span)) {
                 var signal = encounter.device();
                 double boundary = distance + Math.abs(encounter.distance() - span.from());
@@ -765,15 +775,6 @@ final class TrolleyOperation {
                 if (!traffic.signalAllows(trolley, signal, level)) {
                     status = traffic.signalHold(level, trolley, signal);
                     return new Movement(travel, Math.max(0, Math.min(stopDistance, boundary - nose - 0.15)), speedLimit);
-                }
-                var aspect = traffic.aspect(signal.pos());
-                if (aspect == TrafficControl.Aspect.DIVERGING || aspect == TrafficControl.Aspect.APPROACH) {
-                    // Begin braking early enough to enter the restricted section at its posted speed.
-                    double distanceToRestriction = Math.max(0, boundary - RESTRICTED_SPEED_LOOK_AHEAD);
-                    double brakeEntry = RESTRICTED_SPEED + SERVICE_BRAKE / 2;
-                    double permitted = Math.sqrt(brakeEntry * brakeEntry + 2 * SERVICE_BRAKE * distanceToRestriction)
-                        - SERVICE_BRAKE / 2;
-                    speedLimit = Math.min(speedLimit, permitted);
                 }
             }
             if (distance < 4 && !traffic.canFollow(level, trolley,
@@ -785,6 +786,35 @@ final class TrolleyOperation {
             distance += span.length();
         }
         return new Movement(travel, Math.max(0, stopDistance), speedLimit);
+    }
+
+    private static double occupiedTurnoutSpeed(ServerLevel level, List<TrainVehicle> train) {
+        double speedLimit = TrainVehicle.TROLLEY_TOP_SPEED;
+        for (var car : train) {
+            var cursor = car.cursor();
+            if (cursor == null) continue;
+            for (var range : RailOccupancy.footprint(level, cursor, car.stockLength() / 2)) {
+                if (!(level.getBlockState(range.root()).getBlock() instanceof TrackBlock.Turnout)) continue;
+                var rail = RailRouting.physical(level, new RailRouting.Key(range.root(), range.route()));
+                if (rail == null) continue;
+                var bend = rail.path().horizontalBend();
+                if (range.last() >= bend.start() && range.first() <= bend.end()) {
+                    speedLimit = Math.min(speedLimit, turnoutSpeed(bend));
+                }
+            }
+        }
+        return speedLimit;
+    }
+
+    static double turnoutSpeed(TrackGeometry.HorizontalBend bend) {
+        return Math.sqrt(TURNOUT_LATERAL_ACCELERATION / bend.peakCurvature());
+    }
+
+    static double turnoutApproachSpeed(double crossingSpeed, double distance) {
+        double entry = crossingSpeed + SERVICE_BRAKE / 2;
+        // Reserve a full tick at crossing speed so a movement that enters the bend respects the limit.
+        double brakingDistance = Math.max(0, distance - crossingSpeed);
+        return Math.sqrt(entry * entry + 2 * SERVICE_BRAKE * brakingDistance) - SERVICE_BRAKE / 2;
     }
 
     private static double firstOccupied(ServerLevel level, RailRouting.Span span, List<RailOccupancy.Range> occupied) {

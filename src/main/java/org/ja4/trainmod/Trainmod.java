@@ -430,6 +430,7 @@ public final class Trainmod {
         for (TrackGeometry.Kind kind : TrackGeometry.Kind.values()) {
             TRACK.put(kind, BLOCKS.registerBlock(kind.id() + "_rail",
                 p -> kind == TrackGeometry.Kind.SCISSORS_LONG ? new TrackBlock.LongScissors(kind, p)
+                    : kind == TrackGeometry.Kind.SCISSORS_MEDIUM ? new TrackBlock.MediumScissors(kind, p)
                     : kind.parallelTurnout() || kind.compactTurnout() ? new TrackBlock.CompactableTurnout(kind, p)
                     : kind.turnout() ? new TrackBlock.Turnout(kind, p) : kind.crossing() ? new TrackBlock.Crossing(kind, p)
                     : kind.gradedCurve() ? new TrackBlock.RisingCurve(kind, p)

@@ -86,6 +86,7 @@ final class RailwayGameTests {
         new Case("switch_point_clearance", RailwayGameTests::switchPointClearance),
         new Case("diagonal_turnouts_and_rising_curves", RailwayGameTests::diagonalTurnoutsAndRisingCurves),
         new Case("scissor_stands", RailwayGameTests::scissorStands),
+        new Case("medium_scissor_stands", test -> scissorStands(test, TrackGeometry.Kind.SCISSORS_MEDIUM)),
         new Case("long_scissor_stands", test -> scissorStands(test, TrackGeometry.Kind.SCISSORS_LONG)),
         new Case("visible_freight_and_doors", RailwayGameTests::visibleFreightAndDoors),
         new Case("cargo_station_items", CargoStationGameTest::items),
@@ -192,6 +193,7 @@ final class RailwayGameTests {
         new Case("ctc_towers", TrafficGameTest::towers),
         new Case("ctc_signal_inside_turnout", TrafficGameTest::signalInsideTurnout, 420),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
+        new Case("ctc_trolley_approach_speed", TrafficGameTest::trolleyApproachSpeed, 300),
         new Case("ctc_cab_destination", TrafficGameTest::cabDestination, 160),
         new Case("ctc_bore_cab_destination", TrafficGameTest::boreCabDestination, 1400),
         new Case("ctc_manual_interlocked_coach", TrafficGameTest::manualInterlockedCoach),
@@ -407,7 +409,8 @@ final class RailwayGameTests {
                     for (boolean diagonalLow : kind.gradedCurve() ? new boolean[]{false, true} : new boolean[]{false}) {
                         int blocks = kind.shape(rotation, left, true, diagonalLow).cells().size();
                         largest = Math.max(largest, blocks);
-                        test.assertTrue(max * blocks <= 64, kind + " kits stay within 64 rail blocks in every orientation");
+                        test.assertTrue(max == 1 || max * blocks <= 64,
+                            kind + " kits that exceed 64 rail blocks must stack singly");
                     }
                 }
             }

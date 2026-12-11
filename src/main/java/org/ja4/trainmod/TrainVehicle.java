@@ -35,6 +35,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.DismountHelper;
@@ -1007,6 +1008,10 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        if (passenger instanceof Player player && level() instanceof ServerLevel level) {
+            var platform = platformDismount(level, player);
+            if (platform != null) return platform;
+        }
         if (kind.openCoach() || kind == Kind.BATTERY_SHUNTER
             || kind == Kind.MODEL_60 || kind == Kind.MODEL_60_TENDER || kind == Kind.PRR_P5A) {
             Vec3 forward = facing();
@@ -1036,6 +1041,37 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return super.getDismountLocationForPassenger(passenger);
+    }
+
+    private @Nullable Vec3 platformDismount(ServerLevel level, Player player) {
+        double reach = 2.5;
+        double halfLength = stockLength() / 2.0, halfWidth = stockWidth() / 2.0;
+        var footprint = new AABB(-halfWidth, 0, -halfLength, halfWidth, 0, halfLength);
+        var frame = currentFrame(position());
+        var search = frame.worldBounds(footprint).inflate(reach, 1.25, reach);
+        var playerBounds = player.getLocalBoundsForPose(Pose.STANDING);
+        Vec3 nearest = null;
+        double bestDistance = reach * reach;
+        double bestToRider = Double.POSITIVE_INFINITY;
+        for (var cell : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
+            BlockPos.containing(search.maxX, search.maxY, search.maxZ))) {
+            if (!level.isLoaded(cell)) continue;
+            var state = level.getBlockState(cell);
+            if (!StationFurniture.isPlatform(state)) continue;
+            double height = state.getCollisionShape(level, cell).max(Direction.Axis.Y);
+            var feetCell = height >= 1 ? cell.above() : cell;
+            var spot = DismountHelper.findSafeDismountLocation(player.getType(), level, feetCell, true);
+            if (spot == null || spot.y != cell.getY() + height) continue;
+            double distance = footprint.distanceToSqr(frame.local(spot));
+            double toRider = spot.distanceToSqr(player.position());
+            if (distance > bestDistance + 1e-7
+                || Math.abs(distance - bestDistance) <= 1e-7 && toRider >= bestToRider
+                || !level.noCollision(player, playerBounds.move(spot))) continue;
+            nearest = spot;
+            bestDistance = distance;
+            bestToRider = toRider;
+        }
+        return nearest;
     }
 
     @Override

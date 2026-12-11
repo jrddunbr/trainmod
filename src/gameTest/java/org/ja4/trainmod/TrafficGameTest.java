@@ -153,6 +153,8 @@ final class TrafficGameTest {
         test.runAtTickTime(12, () -> {
             test.assertTrue(!trolley.timetableName().isBlank() && trolley.nextTimetableStop().map(component -> component.getString())
                 .orElse("").equals("Last"), "An older unnamed timetable gets a name and shows the upcoming stop during a dwell");
+            test.assertTrue(trolley.trolleyDriverStatus().equals("Stopped at First for 8 more seconds"),
+                "The departure countdown starts at eight seconds");
             test.assertTrue(trolley.getPassengers().stream().anyMatch(entity -> entity.getType() == Trainmod.CONDUCTOR.get() && entity.entityTags().contains("trainmod_trolley_driver")
                 && entity.getBoundingBox().maxY < trolley.getY() + 37.0 / 16), "The conductor fits below the coach roof");
             var conductor = (RailwayCrew) trolley.getPassengers().getFirst();
@@ -293,19 +295,19 @@ final class TrafficGameTest {
                 && !chat.overlay() && chat.content().getString().startsWith(crew.getName().getString() + ": Stopped at Long platform")).count() == 2,
                 "The coach and direct interactions each give one conductor response, even if the client tries both hands");
         });
-        test.runAtTickTime(520, () -> {
+        test.runAtTickTime(380, () -> {
             test.assertTrue(Math.abs(front.getZ() + front.kind.length / 2 - (root.getZ() + 23)) < 0.01,
                 "Outbound arrival uses the short platform's far edge. Position " + front.position());
             test.assertTrue(soundsHeard(operator, Trainmod.STATION_CHIME.get()).stream().filter(sound -> soundAt(sound, speaker)).count() == 1,
                 "The inbound consist triggers one chime from the short platform's center");
         });
-        test.runAtTickTime(965, () -> {
+        test.runAtTickTime(685, () -> {
             test.assertTrue(back.getPassengers().stream().anyMatch(crew -> crew.hasCustomName() && crew.entityTags().contains("trainmod_trolley_driver")),
                 "The named driver changes to the outward-facing cab for the return leg");
             test.assertTrue(Math.abs((front.getZ() + back.getZ()) / 2 - (root.getZ() + 7.5)) < 0.01,
                 "The paired MP26E returns to the starting platform");
         });
-        test.runAtTickTime(1285, () -> {
+        test.runAtTickTime(865, () -> {
             test.assertTrue(peakSpeed[0] > 0.20 && peakSpeed[0] < 0.29,
                 "The MP26E brakes before reaching line speed on the short station approaches");
             test.assertTrue(front.trolleyRunning() && front.getZ() > root.getZ() + 10,
@@ -468,6 +470,46 @@ final class TrafficGameTest {
             test.assertTrue(leading.getZ() + 16 < entry.getZ(), "The test locomotive stayed outside the old approach range");
             leading.discard();
             level.getServer().getPlayerList().remove(driver);
+            test.succeed();
+        });
+    }
+
+    static void trolleyApproachSpeed(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 44);
+        for (int z : new int[]{0, 14, 28, 42}) CatenaryPowerGameTest.gantry(level, root.south(z));
+        CatenaryPowerGameTest.installBank(level, root.south(4).west(3), Direction.EAST).energy.set(8000);
+        var board = root.east(4);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var ctc = TrafficControl.get(level);
+        var approach = root.south(16).west();
+        var stop = root.south(33).west();
+        for (var pos : List.of(approach, stop)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+            test.assertTrue(ctc.pair(level, pos, ctc.towerAt(board), pos.east(), 0, 1, 0.5), "Pair the signal");
+        }
+        var coach = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(2));
+        var parked = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BOXCAR, root.south(39));
+        var terminal = station(test, root.south(42), "Beyond the red signal");
+        coach.installService(new Timetable.Route(level.dimension().identifier(), List.of(terminal, UUID.randomUUID(), terminal)), 0);
+        clickLever(coach, test.makeMockPlayer(GameType.SURVIVAL));
+
+        double[] yellowSpeed = {0};
+        test.onEachTick(() -> {
+            double nose = coach.getZ() + coach.stockLength() / 2;
+            if (ctc.aspect(approach) == TrafficControl.Aspect.APPROACH && approach.getZ() + 0.5 - nose < 2) {
+                yellowSpeed[0] = Math.max(yellowSpeed[0], coach.trafficSpeed());
+            }
+        });
+        test.runAtTickTime(255, () -> {
+            double gap = stop.getZ() + 0.5 - (coach.getZ() + coach.stockLength() / 2);
+            test.assertTrue(yellowSpeed[0] > 0.2, "The coach approaches yellow above the old crawl speed");
+            test.assertTrue(ctc.aspect(stop) == TrafficControl.Aspect.STOP && coach.trafficSpeed() == 0
+                && gap >= 0.15 && gap < 0.17, "The coach brakes for the red ahead. Gap " + gap);
+            coach.discard();
+            parked.discard();
             test.succeed();
         });
     }
@@ -1236,7 +1278,7 @@ final class TrafficGameTest {
     static void crossoverSignals(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(9, 10, 3));
-        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        var kind = TrackGeometry.Kind.SCISSORS_MEDIUM;
         RailwayGameTests.piece(level, root, kind, 0, true);
         int end = kind.scissorsRun();
         CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 6);
@@ -1299,8 +1341,8 @@ final class TrafficGameTest {
     static void crossoverBoundary(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(10, 10, 4));
-        int end = TrackGeometry.Kind.SCISSORS_LONG.scissorsRun();
-        RailwayGameTests.piece(level, root, TrackGeometry.Kind.SCISSORS_LONG, 0, true);
+        int end = TrackGeometry.Kind.SCISSORS_MEDIUM.scissorsRun();
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.SCISSORS_MEDIUM, 0, true);
         CatenaryPowerGameTest.straightLine(level, root, -5, -1);
         CatenaryPowerGameTest.straightLine(level, root, end + 1, end + 10);
         CatenaryPowerGameTest.straightLine(level, root.east(3), end + 1, end + 10);
@@ -1350,7 +1392,7 @@ final class TrafficGameTest {
     static void southWyeSignalPairing(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(12, 10, 4));
-        var kind = TrackGeometry.Kind.SCISSORS_LONG;
+        var kind = TrackGeometry.Kind.SCISSORS_MEDIUM;
         RailwayGameTests.piece(level, root, kind, 0, false);
         int end = kind.scissorsRun();
         for (var lane : List.of(root, root.west(3))) {

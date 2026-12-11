@@ -147,6 +147,9 @@ final class PassengerStationGameTest {
         test.assertTrue(first.getVehicle() == coach && second.getVehicle() == coach && third.getVehicle() == null
             && coach.getPassengerRidingPosition(first).distanceToSqr(coach.getPassengerRidingPosition(second)) > 1,
             "Two riders can board opposite seats from the side and a third cannot board");
+        for (int z = -2; z <= 2; z++) {
+            level.setBlockAndUpdate(rail.west().south(z), Blocks.STONE.defaultBlockState());
+        }
         for (var rider : List.of(first, second)) {
             coach.positionRider(rider);
             int seatZ = rider.getBlockZ();
@@ -155,6 +158,16 @@ final class PassengerStationGameTest {
                 && rider.getBlockZ() == seatZ, "Each rider dismounts onto the platform beside their seat");
         }
         coach.discard();
+        var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, rail);
+        level.setBlockAndUpdate(platform.above(), Blocks.STONE.defaultBlockState());
+        test.assertTrue(third.startRiding(engine), "The engineer boards the locomotive");
+        engine.positionRider(third);
+        third.stopRiding();
+        test.assertTrue(third.getBlockX() == platform.getX() && third.getY() == platform.getY() + 0.5
+            && Math.abs(third.getBlockZ() - platform.getZ()) == 1,
+            "The engineer dismounts onto the nearest clear platform slab when the adjacent one is blocked");
+        level.removeBlock(platform.above(), false);
+        engine.discard();
         var bore = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, rail);
         test.assertTrue(bore.canMoveTo(level, RailwayGameTests.at(level, rail), Set.of(bore.getUUID())),
             "The narrowed tunnel bore clears the loading-gauge platform edge");

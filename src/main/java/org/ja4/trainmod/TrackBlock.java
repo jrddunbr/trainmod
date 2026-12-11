@@ -374,6 +374,16 @@ class TrackBlock extends Block {
         }
     }
 
+    static final class MediumScissors extends Turnout {
+        private static final IntegerProperty MEDIUM_INDEX = IntegerProperty.create("segment", 0,
+            TrackGeometry.Kind.SCISSORS_MEDIUM.segmentLimit() - 1);
+
+        MediumScissors(TrackGeometry.Kind kind, Properties properties) { super(kind, properties); }
+
+        @Override
+        IntegerProperty indexProperty() { return MEDIUM_INDEX; }
+    }
+
     static final class LongScissors extends Turnout {
         private static final IntegerProperty LONG_INDEX = IntegerProperty.create("segment", 0,
             TrackGeometry.Kind.SCISSORS_LONG.segmentLimit() - 1);
