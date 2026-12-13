@@ -10,6 +10,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.syncher.EntityDataSerializer;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.flag.FeatureFlags;
@@ -17,6 +18,7 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -32,6 +34,8 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+import static org.ja4.trainmod.TrainVehicle.Kind.*;
 
 @Mod(Trainmod.ID)
 public final class Trainmod {
@@ -371,15 +375,7 @@ public final class Trainmod {
         ITEMS.registerItem("track_builder", TrackBuilder::new, p -> p.stacksTo(1));
     static final DeferredItem<Item> RAILROAD_WATCH = ITEMS.registerSimpleItem("railroad_watch");
     static final DeferredItem<RosterItem> ROSTER = ITEMS.registerItem("roster", RosterItem::new, p -> p.stacksTo(1));
-    static final DeferredItem<Item> COUPLER = ITEMS.registerItem("coupler", properties -> new Item(properties) {
-        @Override
-        public void appendHoverText(ItemStack stack, TooltipContext context,
-                                    net.minecraft.world.item.component.TooltipDisplay display,
-                                    java.util.function.Consumer<Component> tooltip,
-                                    net.minecraft.world.item.TooltipFlag flag) {
-            tooltip.accept(Component.translatable("tooltip.trainmod.coupler").withStyle(net.minecraft.ChatFormatting.GRAY));
-        }
-    }, properties -> properties.stacksTo(1));
+    static final DeferredItem<Item> COUPLER = ITEMS.registerSimpleItem("coupler", properties -> properties.stacksTo(1));
 
     static {
         ITEMS.registerSimpleBlockItem(BALLAST);
@@ -412,9 +408,9 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
         ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
         ITEMS.registerSimpleBlockItem(DECAPOST);
-        var retiredSignal = ITEMS.registerSimpleBlockItem(SIGNAL);
-        var retiredTrestle = ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
-        var retiredStoneArch = ITEMS.registerSimpleBlockItem(STONE_ARCH);
+        ITEMS.registerSimpleBlockItem(SIGNAL);
+        ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
+        ITEMS.registerSimpleBlockItem(STONE_ARCH);
         ITEMS.registerItem("signal_cabin", p -> new net.minecraft.world.item.DoubleHighBlockItem(SIGNAL_CABIN.get(),
             p.useBlockDescriptionPrefix()));
         ITEMS.registerItem("ticket_booth", p -> new net.minecraft.world.item.DoubleHighBlockItem(TICKET_BOOTH.get(),
@@ -452,15 +448,60 @@ public final class Trainmod {
                 MobCategory.MISC, builder -> builder.sized(kind.width, kind.height).clientTrackingRange(10).updateInterval(1)));
             VEHICLE_ITEMS.put(kind, ITEMS.registerItem(kind.id(), p -> new VehicleItem(p, kind), p -> p.stacksTo(1)));
         }
-        TABS.register("railway", () -> CreativeModeTab.builder()
-            .title(Component.translatable("itemGroup.trainmod.railway"))
-            .icon(() -> new ItemStack(VEHICLE_ITEMS.get(TrainVehicle.Kind.LOCOMOTIVE).get()))
-            .displayItems((parameters, output) -> ITEMS.getEntries().stream().filter(item -> item != BUILDER && item != retiredSignal
-                && item != retiredTrestle && item != retiredStoneArch
-                && (item != DIESEL_BUCKET || parameters.holders().lookupOrThrow(Registries.ITEM)
-                    .get(VehicleFuel.EXTERNAL_DIESEL)
-                    .map(net.minecraft.core.HolderSet::size).orElse(0) == 0)).forEach(item -> output.accept(item.get())))
-            .build());
+        creativeTabs();
+    }
+
+    private static void creativeTabs() {
+        tab("railway", TRACK_ITEMS.get(TrackGeometry.Kind.STRAIGHT))
+            .displayItems((parameters, output) -> {
+                TrackGeometry.Kind.KITS.forEach(kind -> output.accept(TRACK_ITEMS.get(kind)));
+                for (var item : List.<ItemLike>of(BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER,
+                    CROSSING_FLAT, CROSSING_RAMP, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
+                    CLOCKWISE_ASCENDING_HELIX, DESCENDING_HELIX, COUNTERCLOCKWISE_DESCENDING_HELIX,
+                    RAIL_EXTRUDER, RAIL, TIE_BUNDLE, TRACK_SCRAP)) output.accept(item);
+            });
+        tab("rolling_stock", VEHICLE_ITEMS.get(LOCOMOTIVE), "railway")
+            .displayItems((parameters, output) -> {
+                for (var kind : List.of(LOCOMOTIVE, STEAM_LOCOMOTIVE, TENDER, MODEL_60, MODEL_60_TENDER,
+                    PRR_P5A, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TROLLEY, OPEN_PASSENGER_CAR, N6B_CABOOSE,
+                    FLATCAR, LONG_FLATCAR, GONDOLA, BOXCAR, TANK_CAR, WELL_CAR,
+                    TUNNEL_BORE, BALLAST_CAR, BRIDGE_CAR, CATENARY_CAR, TREECUTTERS_PASSENGER_CAR)) {
+                    output.accept(VEHICLE_ITEMS.get(kind));
+                }
+                output.accept(COUPLER);
+                output.accept(ROSTER);
+            });
+        populatedTab("signals", SEARCHLIGHT, "rolling_stock", STAND, SEARCHLIGHT, POSITION_SIGNAL, SIGNAL_CABIN,
+            CROSSING_GATE, DEFECT_DETECTOR_KIT, BLUE_SIGN, WHISTLE_BOARD, INTERLOCKING_SIGN, TRACK_LOCATION_SIGN,
+            CTC_BOARD, CTC_TERMINAL, DECAPOST, TAPE_MEASURE);
+        tab("power", BATTERY_PACK, "signals").displayItems((parameters, output) -> {
+            for (var item : List.<ItemLike>of(CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY, TRANSMISSION_KIT,
+                TRANSFORMER_BANK, FUEL_GENERATOR, BATTERY_PACK, WATER_TOWER, COAL_BUNKER)) output.accept(item);
+            if (parameters.holders().lookupOrThrow(Registries.ITEM).get(VehicleFuel.EXTERNAL_DIESEL)
+                .map(net.minecraft.core.HolderSet::size).orElse(0) == 0) output.accept(DIESEL_BUCKET);
+        });
+        tab("stations", PASSENGER_TICKET, "power").displayItems((parameters, output) -> {
+            for (var item : List.<ItemLike>of(STATION_PLATFORM, STATION_PLATFORM_EDGE, DARK_WOOD_PLATFORM, DARK_WOOD_PLATFORM_EDGE,
+                STONE_PLATFORM, STONE_PLATFORM_EDGE, STATION_SIGN, STATION_BENCH, STATION_LAMP, TICKET_BOOTH,
+                PASSENGER_TICKET, GOLDEN_TICKET, TIMETABLE, FREIGHT_SCHEDULE, RAILROAD_WATCH)) output.accept(item);
+            CARGO_STATIONS.values().forEach(output::accept);
+            for (var item : List.of(CONTAINER_20_ITEM, CONTAINER_40_ITEM, CONTAINER_CRANE_KIT, CRANE_CONTROL)) output.accept(item);
+        });
+        populatedTab("decorations", WREATH, "stations", CHRISTMAS_TREE, PRESENT, SLEIGH, WREATH, WREATH_CRATE);
+    }
+
+    private static void populatedTab(String id, ItemLike icon, String previous, ItemLike... items) {
+        tab(id, icon, previous).displayItems((parameters, output) -> {
+            for (var item : items) output.accept(item);
+        });
+    }
+
+    private static CreativeModeTab.Builder tab(String id, ItemLike icon, String... previous) {
+        var builder = CreativeModeTab.builder().title(Component.translatable("itemGroup.trainmod." + id))
+            .icon(() -> new ItemStack(icon));
+        for (var name : previous) builder.withTabsBefore(Identifier.fromNamespaceAndPath(ID, name));
+        TABS.register(id, builder::build);
+        return builder;
     }
 
     public Trainmod(IEventBus bus, ModContainer mod) {

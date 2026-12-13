@@ -38,9 +38,7 @@ final class VehicleItem extends Item {
                                 Consumer<Component> tooltip, TooltipFlag flag) {
         var identity = stack.get(Trainmod.RAILCAR_IDENTITY.get());
         if (identity != null) tooltip.accept(identity.label().withStyle(ChatFormatting.GRAY));
-        if (kind != TrainVehicle.Kind.CUSTOM) {
-            tooltip.accept(Component.translatable("tooltip.trainmod." + kind.id()).withStyle(ChatFormatting.GRAY));
-        }
+
     }
 
     @Override

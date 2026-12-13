@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.Minecraft;
@@ -15,11 +16,16 @@ import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.item.ItemStack;
@@ -29,6 +35,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import org.ja4.refrigerationcar.RefrigerationCar;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
@@ -62,6 +69,11 @@ final class ClientDriveSmokeTest {
         var server = client.getSingleplayerServer();
         switch (stage) {
             case WAIT_FOR_WORLD -> {
+                if (!checkCreativeInventory(client)) {
+                    finish(client, "creative tab membership or usage tooltips");
+                    return;
+                }
+                LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: creative tabs and usage tooltips");
                 stage = Stage.WAIT_FOR_VEHICLE;
                 var playerId = client.player.getUUID();
                 server.execute(() -> prepare(server.getPlayerList().getPlayer(playerId)));
@@ -427,6 +439,39 @@ final class ClientDriveSmokeTest {
         } else if (stage == Stage.BACKWARD && engine.getZ() < turnaround - 1.5) {
             finish(client, null);
         }
+    }
+
+    private static boolean checkCreativeInventory(Minecraft client) {
+        CreativeModeTabs.tryRebuildTabContents(client.level.enabledFeatures(), true, client.level.registryAccess());
+        var examples = Map.of("railway", "straight_rail", "rolling_stock", "locomotive", "signals", "switch_stand",
+            "power", "battery_pack", "stations", "station_platform", "decorations", "wreath");
+        Set<Identifier> found = new HashSet<>();
+        for (var entry : examples.entrySet()) {
+            var tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getKey()));
+            if (tab == null || tab.getDisplayItems().stream().noneMatch(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())
+                .equals(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getValue())))) return false;
+            for (var stack : tab.getDisplayItems()) {
+                if (!found.add(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return false;
+            }
+        }
+        var hidden = Set.of("track_builder", "signal", "wood_trestle", "stone_arch");
+        var expected = BuiltInRegistries.ITEM.keySet().stream().filter(id -> id.getNamespace().equals(Trainmod.ID))
+            .filter(id -> !hidden.contains(id.getPath())).collect(java.util.stream.Collectors.toSet());
+        if (!found.equals(expected)) return false;
+
+        var stack = Trainmod.ASCENDING_HELIX.toStack();
+        var context = Item.TooltipContext.EMPTY;
+        var base = stack.getTooltipLines(context, client.player, TooltipFlag.NORMAL).stream().map(Component::getString).toList();
+        if (!base.contains("Hold Shift for usage") || !base.contains("Hold Ctrl for details")) return false;
+        var expanded = new ArrayList<Component>();
+        var event = new ItemTooltipEvent(stack, client.player, expanded, TooltipFlag.NORMAL, context, TooltipDisplay.DEFAULT);
+        RailwayTooltips.addGuide(event, true, false);
+        if (expanded.stream().noneMatch(line -> line.getString().contains("Face along the entrance"))
+            || expanded.stream().noneMatch(line -> line.getString().equals("Hold Ctrl for details"))) return false;
+        expanded.clear();
+        RailwayTooltips.addGuide(event, false, true);
+        return expanded.stream().anyMatch(line -> line.getString().contains("elevation by 8 blocks"))
+            && expanded.stream().anyMatch(line -> line.getString().equals("Hold Shift for usage"));
     }
 
     private static void finish(Minecraft client, @org.jspecify.annotations.Nullable String failure) {

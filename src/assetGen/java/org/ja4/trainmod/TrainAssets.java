@@ -22,6 +22,7 @@ import net.minecraft.world.phys.Vec3;
 public final class TrainAssets {
     private static final Gson JSON = new Gson();
     private static final String STATION_CONCRETE = "trainmod:" + StationGeometry.CONCRETE_TEXTURE;
+    private static final String CATENARY_STEEL = "trainmod:" + CatenaryTower.STEEL_TEXTURE;
     private static final List<String> FACES = List.of("north", "south", "west", "east", "up", "down");
     private final Path root;
     private final Set<Integer> paint = new HashSet<>();
@@ -43,19 +44,19 @@ public final class TrainAssets {
         assets.tools();
         assets.rosterItems();
         assets.recipes();
+        for (var texture : RailwayTextures.create(RailwayTextures.Palette.WORKSHOP).entrySet()) {
+            assets.saveImage(texture.getKey(), texture.getValue().image());
+        }
     }
 
     private void rails() throws IOException {
-        texture("block/creosote", 0x604435, 16);
-        texture("block/steel_head", 0xa4a6a5, 16);
-        texture("block/steel_web", 0x524948, 16);
         write("assets/trainmod/blockstates/cargo_station_rail.json", Map.of("variants",
             Map.of("", Map.of("type", "trainmod:procedural_track"))));
         for (TrackGeometry.Kind kind : TrackGeometry.Kind.values()) {
             String id = kind.id() + "_rail";
             write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants",
                 Map.of("", Map.of("type", "trainmod:procedural_track"))));
-            if (kind.hasKit()) trackItem(kind, id);
+            if (kind.hasKit()) generatedItem(id);
             trackLoot(id, switch (kind) {
                 case DIAGONAL -> "straight_rail";
                 case UNBALLASTED_STRAIGHT -> "straight_rail";
@@ -79,35 +80,6 @@ public final class TrainAssets {
         write("assets/trainmod/" + path + ".json", settings);
     }
 
-    private void trackItem(TrackGeometry.Kind kind, String id) throws IOException {
-        BufferedImage image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        var graphics = image.createGraphics();
-        var routes = kind.shape(kind.rotation(0), true).routes();
-        double maxX = routes.stream().flatMap(path -> path.points().stream()).mapToDouble(point -> Math.abs(point.x)).max().orElse(1);
-        double scale = Math.min(3.0, 6.0 / Math.max(1, maxX));
-        double far = routes.stream().flatMap(path -> path.points().stream()).mapToDouble(point -> point.z).max().orElse(1);
-        double near = routes.stream().flatMap(path -> path.points().stream()).mapToDouble(point -> point.z).min().orElse(0);
-        for (int layer = 1; layer < 3; layer++) {
-            graphics.setColor(new java.awt.Color(new int[]{0x777168, 0x664938, 0xbfc0b8}[layer]));
-            graphics.setStroke(new java.awt.BasicStroke(layer == 0 ? 5 : layer == 1 ? 4 : 1));
-            for (TrackGeometry.Path path : routes) {
-                for (int rail = layer == 2 ? -1 : 0; rail <= (layer == 2 ? 1 : 0); rail += layer == 2 ? 2 : 1) {
-                    java.awt.geom.Path2D line = new java.awt.geom.Path2D.Double();
-                    for (int i = 0; i < path.points().size(); i++) {
-                        var p = path.points().get(i);
-                        double x = 7.5 + p.x * scale + rail * 1.35;
-                        double y = 13 - 10.5 * (p.z - near) / (far - near);
-                        if (i == 0) line.moveTo(x, y);
-                        else line.lineTo(x, y);
-                    }
-                    graphics.draw(line);
-                }
-            }
-        }
-        graphics.dispose();
-        generatedItem(id, image);
-    }
-
     private void trackLoot(String id, String item) throws IOException {
         write("data/trainmod/loot_table/blocks/" + id + ".json", Map.of("type", "minecraft:block", "pools",
             List.of(Map.of("rolls", 1, "conditions", List.of(Map.of("condition", "minecraft:survives_explosion"),
@@ -129,7 +101,7 @@ public final class TrainAssets {
         writeText("assets/trainmod/models/block/" + ramp + ".mtl", "newmtl concrete\nKd 1 1 1\nmap_Kd #concrete\n");
         obj(ramp, wedge, concrete, false);
         write("assets/trainmod/blockstates/" + ramp + ".json", Map.of("variants", stationFacing(ramp, "")));
-        item(ramp, "block/" + ramp);
+        generatedItem(ramp);
 
         model(gate, Map.of("metal", "trainmod:block/cast_iron", "particle", "trainmod:block/cast_iron"),
             List.of(cube(5, 0, 5, 11, 2, 11, "metal")));
@@ -155,19 +127,11 @@ public final class TrainAssets {
             List.of(ballastItemBox(0, 0, 16, 5), ballastItemBox(2, 5, 14, 10), ballastItemBox(4, 10, 12, 15)));
         item("ballast", "block/ballast_item");
         loot("ballast", "trainmod:ballast");
-        texture("block/nether_ballast", 0x773f3d, 16);
         model("nether_ballast_item", Map.of("rock", "trainmod:block/nether_ballast", "particle", "trainmod:block/nether_ballast"),
             List.of(ballastItemBox(0, 0, 16, 5), ballastItemBox(2, 5, 14, 10), ballastItemBox(4, 10, 12, 15)));
         item("nether_ballast", "block/nether_ballast_item");
-        generatedItem("ballast_bag", toolPixels(List.of(
-            "................", "................", ".....ossso......", "......oho.......",
-            "......oto.......", ".....othto......", "....ohhtsso.....", "...oahhtsaso....",
-            "...oahasssso....", "...oaaobboso....", "...oatbrbsso....", "...osatbssso....",
-            "....ossssso.....", ".....ooooo......", "................", "................"),
-            Map.of('o', 0xff463728, 'h', 0xffd8ba89, 't', 0xffae8a5d, 'a', 0xffbd9d70,
-                's', 0xff866445, 'b', 0xff575454, 'r', 0xffa3a09a)));
+        generatedItem("ballast_bag");
 
-        texture("block/cast_iron", 0x343840, 16);
         texture("block/white_enamel", 0xe3dcc5, 16);
         texture("block/red_enamel", 0xbe2f2b, 16);
         model("signal_retired", Map.of("metal", "trainmod:block/cast_iron", "glass", "trainmod:block/red_enamel",
@@ -328,11 +292,10 @@ public final class TrainAssets {
     }
 
     private void cargoStations() throws IOException {
-        helixIcon(HelixBlueprint.UP, false, false);
-        helixIcon(HelixBlueprint.DOWN, true, true);
-        helixIcon(HelixBlueprint.UP_CLOCKWISE, false, true);
-        helixIcon(HelixBlueprint.DOWN_COUNTERCLOCKWISE, true, false);
-        texture("block/cargo_safety_yellow", 0xc9912e, 16);
+        generatedItem(HelixBlueprint.UP);
+        generatedItem(HelixBlueprint.DOWN);
+        generatedItem(HelixBlueprint.UP_CLOCKWISE);
+        generatedItem(HelixBlueprint.DOWN_COUNTERCLOCKWISE);
         var metal = Map.of("frame", "trainmod:block/cast_iron", "steel", "minecraft:block/iron_block",
             "trim", "trainmod:block/cargo_safety_yellow", "hose", "minecraft:block/weathered_copper",
             "vent", "minecraft:block/blast_furnace_front", "particle", "trainmod:block/cast_iron");
@@ -396,27 +359,6 @@ public final class TrainAssets {
         }
         crewSkin("worker", 0xcd661e, 0x343f51, 0xe8b541, 0xbc8964);
         crewSkin("conductor", 0x334663, 0x26364f, 0x273343, 0xe0ad89);
-    }
-
-    private void helixIcon(String id, boolean down, boolean clockwise) throws IOException {
-        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        var pen = image.createGraphics();
-        paint(pen, 0xff16344d, 1, 2, 14, 12);
-        paint(pen, 0xff286797, 2, 3, 12, 10);
-        if (clockwise) {
-            pen.translate(16, 0);
-            pen.scale(-1, 1);
-        }
-        pen.setColor(new java.awt.Color(0xffa7d4e5, true));
-        pen.drawOval(3, 5, 7, 5);
-        int tip = down ? 10 : 5;
-        int tail = down ? 5 : 10;
-        int shoulder = down ? 8 : 7;
-        pen.drawLine(11, tail, 11, tip);
-        pen.drawLine(11, tip, 9, shoulder);
-        pen.drawLine(11, tip, 13, shoulder);
-        pen.dispose();
-        generatedItem(id, image);
     }
 
     private void cubeAll(String id, String texture) throws IOException {
@@ -511,7 +453,7 @@ public final class TrainAssets {
     }
 
     private void cargoGantry() throws IOException {
-        var materials = Map.of("metal", "trainmod:block/catenary_steel", "particle", "trainmod:block/catenary_steel",
+        var materials = Map.of("metal", CATENARY_STEEL, "particle", CATENARY_STEEL,
             "concrete", "minecraft:block/light_gray_concrete", "hopper", "trainmod:block/cast_iron");
         var foot = new ArrayList<Map<String, Object>>();
         var post = new ArrayList<Map<String, Object>>();
@@ -574,7 +516,7 @@ public final class TrainAssets {
         var metal = Map.of("frame", "trainmod:block/cast_iron", "steel", "minecraft:block/iron_block",
             "copper", "minecraft:block/copper_block", "ceramic", "minecraft:block/smooth_stone",
             "vent", "minecraft:block/blast_furnace_front", "particle", "trainmod:block/cast_iron");
-        model("fuel_generator", metal, List.of(cube(0, 0, 0, 16, 5, 16, "frame"),
+        solidModel("fuel_generator", metal, List.of(cube(0, 0, 0, 16, 5, 16, "frame"),
             cube(0, 5, 0, 16, 16, 16, "steel"), cube(1, 4, -0.5, 15, 14, 0, "vent"),
             cube(4, 15, 4, 12, 16, 13, "copper")));
         write("assets/trainmod/blockstates/fuel_generator.json", Map.of("variants", Map.of("", ref("fuel_generator"))));
@@ -625,8 +567,8 @@ public final class TrainAssets {
         loot("transformer_bank", "trainmod:transformer_bank");
 
         String extension = "transmission_extension";
-        var poleMaterials = Map.of("metal", "trainmod:block/catenary_steel", "ceramic", "trainmod:block/catenary_insulator",
-            "copper", "minecraft:block/copper_block", "particle", "trainmod:block/catenary_steel");
+        var poleMaterials = Map.of("metal", CATENARY_STEEL, "ceramic", "trainmod:block/catenary_insulator",
+            "copper", "minecraft:block/copper_block", "particle", CATENARY_STEEL);
         var base = new ArrayList<>(transmissionBeam(-8, 16));
         base.add(cube(5.5, 0, 5.5, 10.5, 2, 10.5, "metal"));
         model(extension + "_base", poleMaterials, base);
@@ -688,7 +630,6 @@ public final class TrainAssets {
             materials.append("newmtl ").append(key).append("\nKd 1 1 1\nmap_Kd #").append(key).append("\n");
         }
         writeText("assets/trainmod/models/block/signal_cabin.mtl", materials.toString());
-        texture("block/signal_cabin_panel", 0x878e92, 16);
         texture("block/signal_cabin_door", 0x717a7f, 16);
         texture("block/signal_cabin_roof", 0x5c6468, 16);
         texture("block/signal_cabin_trim", 0x51585d, 16);
@@ -749,8 +690,11 @@ public final class TrainAssets {
         write("assets/trainmod/blockstates/wood_trestle.json", Map.of("variants",
             Map.of("axis=z", bridgeVariant(trestleZ), "axis=x", bridgeVariant(trestleX))));
 
-        var steel = Map.of("metal", "trainmod:block/steel_web", "flange", "trainmod:block/steel_web",
-            "particle", "trainmod:block/steel_web");
+        texture("block/bridge_steel", 0x524948, 16);
+        texture("block/bridge_ties", 0x604435, 16, (x, y) ->
+            (y % 4) * 4 - 6 + Math.floorMod(x / 3 * 23 ^ (y % 4) * 59, 7) - 3);
+        var steel = Map.of("metal", "trainmod:block/bridge_steel", "flange", "trainmod:block/bridge_steel",
+            "particle", "trainmod:block/bridge_steel");
         var girders = new ArrayList<Map<String, Object>>();
         var foundations = new ArrayList<Map<String, Object>>();
         var columns = new ArrayList<Map<String, Object>>();
@@ -796,7 +740,7 @@ public final class TrainAssets {
 
     private void wideGirderModels(Map<String, String> steel) throws IOException {
         var textures = new HashMap<>(steel);
-        textures.put("tie", "trainmod:block/creosote");
+        textures.put("tie", "trainmod:block/bridge_ties");
         model("wide_steel_girder_empty", steel, List.of());
         var states = new HashMap<String, Object>();
         var inventory = new ArrayList<Map<String, Object>>();
@@ -925,9 +869,8 @@ public final class TrainAssets {
     }
 
     private void catenaryTowers() throws IOException {
-        texture("block/catenary_steel", CatenaryTower.STEEL_COLOR, 16);
-        texture("block/catenary_insulator", CatenaryTower.INSULATOR_COLOR, 16);
-        var steel = Map.of("metal", "trainmod:block/catenary_steel", "plate", "trainmod:block/catenary_insulator",
+        texture(CatenaryTower.STEEL_TEXTURE, CatenaryTower.STEEL_COLOR, 16);
+        var steel = Map.of("metal", CATENARY_STEEL, "plate", "trainmod:block/catenary_insulator",
             "concrete", "minecraft:block/light_gray_concrete", "particle", "minecraft:block/light_gray_concrete");
         for (String id : List.of("catenary_single", "catenary_double", "catenary_gantry")) {
             boolean gantry = id.endsWith("gantry");
@@ -1219,52 +1162,9 @@ public final class TrainAssets {
     }
 
     private void tools() throws IOException {
-        generatedItem("tape_measure", toolPixels(List.of(
-            "................", "................", "..ddddddd.......", ".dyyyyyyyd......",
-            ".dyhhyyyyd......", ".dyhddddyd......", ".dyhdssddd......", ".dyyddddyd......",
-            ".dyyyyyyyddddddd", ".dyyyyyyydststsd", "..ddddddddhhhhhd", ".........ddddddd",
-            "................", "................", "................", "................"),
-            Map.of('d', 0xff343945, 'y', 0xffc28a26, 'h', 0xfff5d988, 's', 0xffc6c7c2, 't', 0xff787b76)));
-        generatedItem("battery_pack", toolPixels(List.of(
-            "................", "................", ".....hh..hh.....", ".....ss..ss.....",
-            "...oooooooooo...", "..oahhhhhhhbbo..", "..oassssassbbo..", "..oasssaassbbo..",
-            "..oassahassbbo..", "..oasshhasabbo..", "..oasahassabbo..", "..oassassssbbo..",
-            "..oabbbbbbbbbo..", "...oooooooooo...", "................", "................"),
-            Map.of('o', 0xff28323a, 'h', 0xffe6b276, 's', 0xff486575, 'a', 0xff7495a4, 'b', 0xff384c5a)));
-        tool("track_builder", List.of("................", "..........dd....", ".........dssdd..", "........dshsd...",
-            ".......dshsd....", "......dshsd.....", ".....dshsd......", "....dshsd.......",
-            "...dshsd........", "..dshsd.........", ".dshsd..........", ".dsdd...........",
-            "..dd............", "................", "................", "................"));
-        tool("coupler", List.of("................", "................", "..........ddd...",
-            ".........dsshd..", ".........sh..d..", ".........sh..d..", "........dsshd...",
-            "......dsshd.....", ".....dshd.......", "...dsshd........", "..dshd..........", "..dsd...........",
-            "...d............", "................", "................", "................"));
-        tool("rail", List.of("................", "............hh..", "..........hhhs..", ".........hhssd..",
-            "........hsssd...", ".......hsssd....", "......hsssd.....", ".....hsssd......",
-            "....hsssd.......", "...hsssd........", "..hsssd.........", ".hsssd..........",
-            ".sssd...........", ".ddsd...........", "..dd............", "................"));
-        BufferedImage ties = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        var graphics = ties.createGraphics();
-        for (int i = 0; i < 4; i++) {
-            int x = 2 + i, y = 10 - 3 * i;
-            graphics.setColor(new java.awt.Color(0x473226));
-            graphics.fillRect(x, y, 10, 4);
-            graphics.setColor(new java.awt.Color(0x906345));
-            graphics.fillRect(x + 1, y, 9, 2);
+        for (var id : List.of("tape_measure", "battery_pack", "track_builder", "coupler", "rail", "tie_bundle", "track_scrap")) {
+            generatedItem(id);
         }
-        graphics.setColor(new java.awt.Color(0xc2b599));
-        graphics.drawLine(5, 12, 8, 1);
-        graphics.drawLine(9, 12, 12, 1);
-        graphics.dispose();
-        generatedItem("tie_bundle", ties);
-        tool("track_scrap", List.of("................", "................", "..ss............", "..dhd..hh.......",
-            "...ds.shsd......", "..ddshsssd......", "..hdshsdd..h....", "...dssdd..hsd...",
-            "...sddd..hsd....", "....dd..hsdd....", "......dhsdd.....", "....shsdd.......",
-            "...dssdd........", "....ddd.........", "................", "................"));
-    }
-
-    private void tool(String id, List<String> pixels) throws IOException {
-        generatedItem(id, toolPixels(pixels));
     }
 
     private static BufferedImage toolPixels(List<String> pixels) {
@@ -1282,7 +1182,12 @@ public final class TrainAssets {
     }
 
     private void generatedItem(String id, BufferedImage image) throws IOException {
-        generatedItemModel(id, image);
+        saveImage("item/" + id, image);
+        generatedItem(id);
+    }
+
+    private void generatedItem(String id) throws IOException {
+        generatedItemModel(id);
         item(id, "item/" + id);
     }
 
@@ -1293,8 +1198,6 @@ public final class TrainAssets {
         var textures = Map.of("iron", "trainmod:block/cast_iron", "particle", "trainmod:block/cast_iron",
             "panel", "trainmod:block/ctc_panel", "silver", "minecraft:block/iron_block", "dark", "trainmod:block/lamp_dark",
             "red", "trainmod:block/lamp_stop", "yellow", "trainmod:block/lamp_approach", "green", "trainmod:block/lamp_clear");
-        texture("block/ctc_enamel", 0x819084, 16);
-        texture("block/ctc_trim", 0x586860, 16);
         var consoleTextures = new HashMap<>(textures);
         consoleTextures.put("enamel", "trainmod:block/ctc_enamel");
         consoleTextures.put("trim", "trainmod:block/ctc_trim");
@@ -1317,10 +1220,8 @@ public final class TrainAssets {
         loot("ctc_board", "trainmod:ctc_board");
         trafficSignal("searchlight_signal", false, textures);
         trafficSignal("color_position_signal", true, textures);
-        write("assets/trainmod/items/freight_schedule.json", Map.of("model",
-            Map.of("type", "minecraft:model", "model", "minecraft:item/writable_book")));
-        write("assets/trainmod/items/timetable.json", Map.of("model",
-            Map.of("type", "minecraft:model", "model", "minecraft:item/writable_book")));
+        generatedItem("freight_schedule");
+        generatedItem("timetable");
         model("ctc_config_terminal", textures, List.of(cube(3, 1, 6, 13, 13, 10, "iron"),
             cube(4.3, 6, 5.8, 11.7, 11.5, 6, "panel"), cube(5, 3, 5.7, 7, 4.3, 6, "yellow"),
             cube(9, 3, 5.7, 11, 4.3, 6, "green"), cube(10, 13, 7, 11, 16, 8, "silver")));
@@ -1511,11 +1412,7 @@ public final class TrainAssets {
     }
 
     private void station() throws IOException {
-        texture("block/station_cream", 0xe8d5a5, 16);
-        texture("block/station_maroon", 0x713739, 16);
-        texture("block/station_iron", 0x334440, 16);
         texture("block/station_lantern_glass", 0xffd380, 16);
-        texture("block/station_orange", 0xee7a22, 16);
         saveImage(StationGeometry.CONCRETE_TEXTURE, concreteTexture());
         var pavement = Map.of("concrete", STATION_CONCRETE, "stripe", "trainmod:block/station_orange",
             "particle", STATION_CONCRETE);
@@ -1538,8 +1435,6 @@ public final class TrainAssets {
             "axis=z,diagonal=false", ref("decapost"), "axis=x,diagonal=false", Map.of("model", "trainmod:block/decapost", "y", 90),
             "axis=z,diagonal=true", ref("decapost_diagonal"),
             "axis=x,diagonal=true", Map.of("model", "trainmod:block/decapost_diagonal", "y", 90)));
-        saveImage("block/station_stained_wood", platformFinish(true));
-        saveImage("block/station_cut_stone", platformFinish(false));
         for (var finish : Map.of("dark_wood_station_platform", "station_stained_wood", "stone_station_platform", "station_cut_stone").entrySet()) {
             var texture = "trainmod:block/" + finish.getValue();
             model(finish.getKey(), Map.of("surface", texture, "particle", texture), List.of(cube(0, 0, 0, 16, slab, 16, "surface")));
@@ -1551,8 +1446,8 @@ public final class TrainAssets {
         stationSign(woodwork);
         trackLocationSign(woodwork);
         stationBooth(woodwork);
-        stationTicket("passenger_ticket", 0x733c34, 0xffdb94, 0x93452f);
-        stationTicket("golden_ticket", 0x99510e, 0xffff61, 0x9e4b12);
+        generatedItem("passenger_ticket");
+        generatedItem("golden_ticket");
         write("data/minecraft/tags/block/mineable/axe.json",
             Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:track_location_sign",
                 "trainmod:station_bench", "trainmod:ticket_booth", "trainmod:dark_wood_station_platform",
@@ -1566,32 +1461,6 @@ public final class TrainAssets {
             cube(0, slab - 1.25, 2.25, 16, slab, 16, "surface"),
             cube(0, slab - 1.25, 0, 16, slab, 2.25, "stripe")));
         stationBlock(id, stationFacing(id, ""));
-    }
-
-    private static BufferedImage platformFinish(boolean wood) {
-        var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
-        var grain = new java.util.Random(wood ? 280 : 913);
-        int[] boardColors = {0xb37e53, 0xba885d, 0xac774e, 0xb78357};
-        int[] boardJoints = {0, 19, 8, 26};
-        for (int y = 0; y < 32; y++) {
-            for (int x = 0; x < 32; x++) {
-                int amount = grain.nextInt(7) - 3;
-                if (wood) {
-                    int row = y / 8;
-                    int joint = (x - boardJoints[row] + 32) % 32;
-                    double wave = y * Math.PI / 4 + 0.5 * Math.sin(x * Math.PI / 16);
-                    amount += (int) Math.round(4 * Math.cos(wave) + 3 * Math.sin(3 * wave));
-                    if (y % 8 == 0 || joint == 0) amount -= 31;
-                    else if (y % 8 == 1 || joint == 1) amount += 9;
-                    image.setRGB(x, y, shade(boardColors[row], amount));
-                } else {
-                    amount += (int) Math.round(2 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 16));
-                    if (x == 0 || y == 0) amount -= 4;
-                    image.setRGB(x, y, shade(0xa5a39b, amount));
-                }
-            }
-        }
-        return image;
     }
 
     private static BufferedImage concreteTexture() {
@@ -1809,51 +1678,18 @@ public final class TrainAssets {
                 "entries", List.of(Map.of("type", "minecraft:item", "name", "trainmod:" + id))))));
     }
 
-    private void stationTicket(String id, int border, int paper, int ink) throws IOException {
-        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        var pen = image.createGraphics();
-        pen.setColor(new java.awt.Color(border));
-        pen.fillRect(1, 4, 14, 8);
-        pen.setColor(new java.awt.Color(paper));
-        pen.fillRect(2, 5, 12, 6);
-        pen.setColor(new java.awt.Color(ink));
-        pen.fillRect(3, 6, 2, 4);
-        pen.fillRect(7, 6, 6, 1);
-        pen.fillRect(7, 8, 4, 1);
-        pen.dispose();
-        image.setRGB(1, 7, 0);
-        image.setRGB(14, 7, 0);
-        generatedItem(id, image);
-    }
-
-    private void generatedItemModel(String id, BufferedImage image) throws IOException {
-        saveImage("item/" + id, image);
+    private void generatedItemModel(String id) throws IOException {
         write("assets/trainmod/models/item/" + id + ".json",
             Map.of("parent", "minecraft:item/generated", "textures", Map.of("layer0", "trainmod:item/" + id)));
     }
 
     private void rosterItems() throws IOException {
-        var ledger = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        var pen = ledger.createGraphics();
-        pen.setColor(new java.awt.Color(0x362820));
-        pen.fillRect(2, 1, 12, 14);
-        pen.setColor(new java.awt.Color(0x804724));
-        pen.fillRect(3, 2, 10, 12);
-        pen.setColor(new java.awt.Color(0xbd843e));
-        pen.fillRect(4, 2, 1, 12);
-        pen.setColor(new java.awt.Color(0xe9ce92));
-        pen.fillRect(6, 4, 6, 7);
-        pen.setColor(new java.awt.Color(0x775134));
-        for (int y = 5; y <= 9; y += 2) pen.fillRect(7, y, 4, 1);
-        pen.setColor(new java.awt.Color(0xffbb47));
-        pen.fillRect(12, 7, 2, 2);
-        pen.dispose();
-        generatedItem("roster", ledger);
+        generatedItem("roster");
 
         var entries = new ArrayList<Map<String, Object>>();
         for (int frame = 0; frame < 64; frame++) {
             String id = String.format(Locale.ROOT, "railroad_watch_%02d", frame);
-            generatedItemModel(id, watchFrame(frame));
+            generatedItemModel(id);
             entries.add(Map.of("threshold", Math.max(0, frame - 0.5),
                 "model", Map.of("type", "minecraft:model", "model", "trainmod:item/" + id)));
         }
@@ -1865,33 +1701,6 @@ public final class TrainAssets {
         write("assets/trainmod/items/railroad_watch.json", Map.of("model", Map.of(
             "type", "minecraft:select", "property", "minecraft:context_dimension",
             "cases", List.of(Map.of("when", "minecraft:overworld", "model", daytime)), "fallback", random)));
-    }
-
-    private static BufferedImage watchFrame(int frame) {
-        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-        double angle = frame * Math.TAU / 64;
-        int sunX = 8 + (int) Math.round(3.5 * Math.sin(angle));
-        int sunY = 9 - (int) Math.round(3.5 * Math.cos(angle));
-        int moonX = 16 - sunX;
-        int moonY = 18 - sunY;
-        for (int y = 3; y < 16; y++) {
-            for (int x = 2; x < 15; x++) {
-                int distance = (x - 8) * (x - 8) + (y - 9) * (y - 9);
-                if (distance > 41) continue;
-                int color = 0xff503019;
-                if (distance <= 35) color = x + y < 18 ? 0xffffd075 : 0xffaa672d;
-                if (distance <= 23) color = y < 9 ? (y < 7 ? 0xff286187 : 0xff5695ae) : 0xff17283d;
-                if (distance <= 23 && Math.abs(x - sunX) + Math.abs(y - sunY) <= 1) color = 0xffffdd64;
-                if (distance <= 23 && x == moonX && Math.abs(y - moonY) <= 1) color = 0xffdce5e8;
-                image.setRGB(x, y, color);
-            }
-        }
-        for (int x = 7; x <= 9; x++) {
-            image.setRGB(x, 1, 0xff503019);
-            image.setRGB(x, 2, 0xffd49249);
-            image.setRGB(x, 3, 0xffeab357);
-        }
-        return image;
     }
 
     private void recipes() throws IOException {
@@ -2282,18 +2091,14 @@ public final class TrainAssets {
     }
 
     private void texture(String path, int color, int size) throws IOException {
+        texture(path, color, size, TrainAssets::paintNoise);
+    }
+
+    private void texture(String path, int color, int size, java.util.function.IntBinaryOperator grain) throws IOException {
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
-                int difference = path.equals("block/creosote")
-                    ? (y % 4) * 4 - 6 + Math.floorMod(x / 3 * 23 ^ (y % 4) * 59, 7) - 3
-                    : path.equals("block/signal_cabin_panel") ? (x % 4 == 0 ? 16 : x % 4 == 3 ? -17 : 0)
-                        + Math.floorMod(x * 13 ^ y * 11, 5) - 2
-                    : paintNoise(x, y);
-                int r = Math.clamp((color >> 16) + difference, 0, 255);
-                int g = Math.clamp(((color >> 8) & 255) + difference, 0, 255);
-                int b = Math.clamp((color & 255) + difference, 0, 255);
-                image.setRGB(x, y, 0xff000000 | r << 16 | g << 8 | b);
+                image.setRGB(x, y, shade(color, grain.applyAsInt(x, y)));
             }
         }
         saveImage(path, image);

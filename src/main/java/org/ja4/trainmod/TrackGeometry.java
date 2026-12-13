@@ -26,6 +26,16 @@ final class TrackGeometry {
         SCISSORS_MEDIUM("Medium Scissors Crossover"), UNBALLASTED_STRAIGHT("Unballasted Straight Rail"),
         TURNOUT_45_COMPACT("Compact 45° Turnout"), SCISSORS_LONG("Long Scissors Crossover");
 
+        static final List<Kind> KITS = List.of(
+            STRAIGHT, STRAIGHT_3, STRAIGHT_6,
+            STRAIGHT_8, STRAIGHT_12, BRIDGE_STRAIGHT,
+            CURVE_SMALL, CURVE_MEDIUM, CURVE_LARGE,
+            GRADE_6, GRADE_8, CURVE_MEDIUM_GRADE,
+            CURVE_LARGE_GRADE, CROSSOVER_90, CROSSOVER_45,
+            TURNOUT_45_COMPACT, TURNOUT_45, TURNOUT_45_MEDIUM,
+            TURNOUT_45_LARGE, TURNOUT_PARALLEL, TURNOUT_PARALLEL_LONG,
+            WYE, WYE_MEDIUM, SCISSORS, SCISSORS_LONG);
+
         final String title;
 
         Kind(String title) {

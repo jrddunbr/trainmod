@@ -29,17 +29,19 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
     private static final int WIRE = 0x635647;
     private static final RenderType MATERIAL = RenderTypes.entityCutout(
         Identifier.fromNamespaceAndPath(Trainmod.ID, "textures/entity/paint.png"));
+    private static final RenderType STEEL_MATERIAL = RenderTypes.entityCutout(
+        Identifier.fromNamespaceAndPath(Trainmod.ID, "textures/" + CatenaryTower.STEEL_TEXTURE + ".png"));
     private final Map<CatenaryTower.Anchor, Assembly> cache = new WeakHashMap<>();
     private final ModelPart foot = part(CONCRETE, -3.5f, 0, -3.5f, 7,
         (float) (16 * TrackGeometry.RAIL_HEIGHT), 7);
-    private final MetricEntityModel wire = metric(part(WIRE, -0.27f, -0.27f, 0, 0.54f, 0.54f, 16));
-    private final MetricEntityModel post = metric(TrainClient.bakeColoredCubes(CatenaryTower.Mast.BOXES).get(STEEL));
-    private final MetricEntityModel arm = metric(TrainClient.bakeColoredCubes(List.of(
+    private final MetricEntityModel wire = new MetricEntityModel(part(WIRE, -0.27f, -0.27f, 0, 0.54f, 0.54f, 16), 16 / 128f);
+    private final MetricEntityModel post = steelMetric(TrainClient.bakeColoredCubes(CatenaryTower.Mast.BOXES).get(STEEL));
+    private final MetricEntityModel arm = steelMetric(TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(STEEL, -1.15f, -1, 0, 2.3f, 0.48f, 16),
         new VehicleModels.Box(STEEL, -1.15f, 0.52f, 0, 2.3f, 0.48f, 16),
         new VehicleModels.Box(STEEL, -0.39f, -0.52f, 0, 0.78f, 1.04f, 16))).get(STEEL));
-    private final MetricEntityModel ceilingHanger = metric(part(STEEL, -1f, 0, -1f, 2, 16, 2));
-    private final MetricEntityModel hanger = metric(part(STEEL, -0.52f, 0, -0.52f, 1.04f, 16, 1.04f));
+    private final MetricEntityModel ceilingHanger = steelMetric(part(STEEL, -1f, 0, -1f, 2, 16, 2));
+    private final MetricEntityModel hanger = steelMetric(part(STEEL, -0.52f, 0, -0.52f, 1.04f, 16, 1.04f));
     private final ModelPart insulator = part(INSULATOR, -1.25f, 0, -1.25f, 2.5f, 3, 2.5f);
 
     private record Assembly(long tick, CatenaryTower.Kind kind, BlockPos step, boolean diagonal, List<Direction> neighbors,
@@ -188,7 +190,7 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
         return TrainClient.bakeColoredCubes(List.of(new VehicleModels.Box(color, x, y, z, width, height, length))).get(color);
     }
 
-    private static MetricEntityModel metric(ModelPart part) { return new MetricEntityModel(part, 16 / 128f); }
+    private static MetricEntityModel steelMetric(ModelPart part) { return new MetricEntityModel(part, 1); }
 
     private static void beam(MetricEntityModel part, int color, Vec3 start, Vec3 end, State state, PoseStack pose,
                              SubmitNodeCollector collector) {
@@ -206,8 +208,9 @@ final class CatenaryRenderer implements BlockEntityRenderer<CatenaryTower.Anchor
                                    SubmitNodeCollector collector) {
         pose.pushPose();
         pose.translate(location.x, location.y, location.z);
-        collector.submitModelPart(part, pose, MATERIAL, state.lightCoords, OverlayTexture.NO_OVERLAY,
-            null, 0xff000000 | color, 0);
+        boolean steel = color == STEEL;
+        collector.submitModelPart(part, pose, steel ? STEEL_MATERIAL : MATERIAL, state.lightCoords, OverlayTexture.NO_OVERLAY,
+            null, steel ? 0xffffffff : 0xff000000 | color, 0);
         pose.popPose();
     }
 

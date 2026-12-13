@@ -7,8 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -21,9 +19,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.ItemContainerContents;
-import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -38,7 +34,7 @@ final class HelixBlueprint extends Item {
     static final String UP_CLOCKWISE = "clockwise_ascending_helix_blueprint";
     static final String DOWN_COUNTERCLOCKWISE = "counterclockwise_descending_helix_blueprint";
     private static final TrackGeometry.Kind CURVE = TrackGeometry.Kind.CURVE_MEDIUM_GRADE;
-    private static final int CURVE_COUNT = 8;
+    static final int CURVE_COUNT = 8;
     private static final int RISE = CURVE_COUNT; // Each rising curve climbs one block.
     private static final int HEADROOM = 3;
     private static final Layout HELIX = layout();
@@ -49,12 +45,6 @@ final class HelixBlueprint extends Item {
         super(properties);
         this.descending = descending;
         mirrored = clockwise != descending;
-    }
-
-    @Override
-    public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
-                                Consumer<Component> tooltip, TooltipFlag flag) {
-        tooltip.accept(Component.translatable("tooltip.trainmod.helix_blueprint", CURVE_COUNT).withStyle(ChatFormatting.GRAY));
     }
 
     @Override

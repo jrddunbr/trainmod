@@ -19,14 +19,6 @@ final class TrackBuilder extends Item {
     TrackBuilder(Properties properties) { super(properties); }
 
     @Override
-    public void appendHoverText(net.minecraft.world.item.ItemStack stack, TooltipContext context,
-                                net.minecraft.world.item.component.TooltipDisplay display,
-                                java.util.function.Consumer<Component> tooltip,
-                                net.minecraft.world.item.TooltipFlag flag) {
-        tooltip.accept(Component.translatable("tooltip.trainmod.track_builder").withStyle(net.minecraft.ChatFormatting.GRAY));
-    }
-
-    @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
         if (!level.isClientSide()) {
             ItemStack stack = player.getItemInHand(hand);

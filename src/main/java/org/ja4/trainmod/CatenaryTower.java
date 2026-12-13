@@ -20,6 +20,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 final class CatenaryTower extends HorizontalDirectionalBlock implements EntityBlock {
     static final BooleanProperty DIAGONAL = BooleanProperty.create("diagonal");
     static final int STEEL_COLOR = 0x4c5b62;
+    static final String STEEL_TEXTURE = "block/catenary_steel";
     static final int INSULATOR_COLOR = 0xe1d8b2;
     static final double GANTRY_CONTACT = 4 / 16.0;
     static final double GANTRY_BEAM = 8 / 16.0;

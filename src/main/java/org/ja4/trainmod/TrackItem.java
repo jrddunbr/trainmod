@@ -5,8 +5,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -16,8 +14,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -40,19 +36,6 @@ final class TrackItem extends Item {
     TrackItem(Properties properties, TrackGeometry.Kind kind) {
         super(properties);
         this.kind = kind;
-    }
-
-    @Override
-    public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
-                                Consumer<Component> tooltip, TooltipFlag flag) {
-        tooltip.accept(Component.translatable(kind.gradedCurve() ? "tooltip.trainmod.rising_curve"
-            : kind.grade() ? "tooltip.trainmod.grade" : kind.flexibleStraight() ? "tooltip.trainmod.straight_track"
-            : kind.turnout() ? "tooltip.trainmod.turnout"
-            : kind.handed() ? "tooltip.trainmod.handed_track" : "tooltip.trainmod.track")
-            .withStyle(ChatFormatting.GRAY));
-        if (CurvedTrackPlans.supports(kind)) {
-            tooltip.accept(Component.translatable("tooltip.trainmod.track_plan").withStyle(ChatFormatting.GRAY));
-        }
     }
 
     @Override

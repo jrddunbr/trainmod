@@ -143,6 +143,16 @@ def generateAssets = tasks.register('generateTrainAssets', JavaExec) {
 }
 tasks.named('processResources') { from(generateAssets) }
 
+tasks.register('textureAtlas', JavaExec) {
+    description = 'Exports the Trainmod texture comparison atlas and alternate resource packs.'
+    dependsOn tasks.named('compileAssetGenJava')
+    classpath = sourceSets.assetGen.runtimeClasspath
+    mainClass = 'org.ja4.trainmod.TextureAtlas'
+    def directory = layout.buildDirectory.dir('reports/texture-atlas')
+    outputs.dir(directory)
+    args directory.get().asFile.absolutePath
+}
+
 neoForge {
     mods {
         trainmod { sourceSet sourceSets.gameTest }
