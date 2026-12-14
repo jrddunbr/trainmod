@@ -412,6 +412,14 @@ final class TerrainWorkGameTest {
             test.assertTrue(level.getBlockState(spill).isAir() && supplies.countItem(ballast.asItem()) == 2
                 && supplies.countItem(Items.STONE_BRICKS) == 28,
                 "Rechecking an existing wall removes spilled ballast without rebuilding its buttresses");
+
+            var ledge = crest.east(12);
+            RailwayGameTests.straight(level, ledge.above(), 0);
+            level.setBlockAndUpdate(ledge, ballast.defaultBlockState());
+            level.setBlockAndUpdate(ledge.east(2).below(5), Blocks.STONE.defaultBlockState());
+            TrackWork.ballast(level, driver, ledge, 0, TrainVehicle.BallastMode.NARROW, List.of(supplies));
+            test.assertTrue(level.getBlockState(ledge.east(2).below(4)).is(Blocks.COBBLESTONE),
+                "A short ledge with a steep drop still needs a retaining wall");
         } finally {
             level.getServer().getPlayerList().remove(driver);
         }

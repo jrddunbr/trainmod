@@ -91,6 +91,14 @@ final class RetainingEmbankment {
                 if (TrackWork.ballastOpen(level.getBlockState(behind))) wall.putIfAbsent(behind, backing);
             }
         }
+        if (depth <= TrackWork.BALLAST_DEPTH) {
+            // Keep ordinary gravel slopes on shallow ground, including a single missing floor cell.
+            int toe = width + 1 + depth / STEP_HEIGHT;
+            for (int outward = 1; outward <= 2; outward++) {
+                var floor = TrackWork.slopeCell(crest.below(depth), dx, dz, (toe + outward) * steps * side, diagonal);
+                if (!level.isLoaded(floor) || !canFill(level.getBlockState(floor))) return false;
+            }
+        }
         reclaimSpill(level, wall, crest, dx, dz, width, side, steps, buttress, depth);
         return finish(level, operator, crest, wall, inventory);
     }
