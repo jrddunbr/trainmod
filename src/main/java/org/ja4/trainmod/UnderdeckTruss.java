@@ -21,6 +21,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 final class UnderdeckTruss extends Block implements SimpleWaterloggedBlock {
     static final BooleanProperty UPPER = BooleanProperty.create("upper");
+    static final BooleanProperty ANGLED = BooleanProperty.create("angled");
     static final IntegerProperty DIAGONAL = IntegerProperty.create("diagonal", 0, 2);
     static final int NO_DIAGONAL = 0;
     static final int RISING = 1;
@@ -40,15 +41,50 @@ final class UnderdeckTruss extends Block implements SimpleWaterloggedBlock {
         }
     }
 
+    private static final class AngledShapes {
+        static final VoxelShape[][][][] SHAPES = new VoxelShape[2][WideGirder.DIAGONAL_PARTS][2][3];
+
+        static {
+            for (int part = 0; part < WideGirder.DIAGONAL_PARTS; part++) for (int upper = 0; upper < 2; upper++) {
+                for (int brace = 0; brace < 3; brace++) {
+                    var axes = Shapes.rotateHorizontalAxis(angledShape(part, upper == 1, brace));
+                    SHAPES[0][part][upper][brace] = axes.get(Direction.Axis.Z);
+                    SHAPES[1][part][upper][brace] = axes.get(Direction.Axis.X);
+                }
+            }
+        }
+    }
+
     UnderdeckTruss(Properties properties) {
         super(properties);
         registerDefaultState(defaultBlockState().setValue(WideGirder.PART, WideGirder.CENTER)
-            .setValue(UPPER, true).setValue(DIAGONAL, NO_DIAGONAL).setValue(BlockStateProperties.WATERLOGGED, false));
+            .setValue(UPPER, true).setValue(DIAGONAL, NO_DIAGONAL).setValue(ANGLED, false)
+            .setValue(BlockStateProperties.WATERLOGGED, false));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(BridgeBlock.AXIS, WideGirder.PART, UPPER, DIAGONAL, BlockStateProperties.WATERLOGGED);
+        builder.add(BridgeBlock.AXIS, WideGirder.PART, UPPER, DIAGONAL, ANGLED, BlockStateProperties.WATERLOGGED);
+    }
+
+    private static VoxelShape angledShape(int part, boolean upper, int brace) {
+        VoxelShape shape = Shapes.empty();
+        int offset = WideGirder.diagonalOffset(part);
+        int chord = upper ? 16 - CHORD_THICKNESS : 0;
+        for (int x = 0; x < 16; x += 2) {
+            for (int z = 0; z < 16; z += 2) {
+                int cross = Math.abs(16 * offset + x - z);
+                if (cross >= 32) continue;
+                int run = Math.floorMod(16 * (offset % 2) + x + z, 32);
+                boolean side = cross >= 26;
+                if (side || run < 6) shape = Shapes.or(shape, box(x, chord, z, x + 2, chord + CHORD_THICKNESS, z + 2));
+                if (side && brace != NO_DIAGONAL) {
+                    int y = brace == RISING ? run / 2 : 15 - run / 2;
+                    shape = Shapes.or(shape, box(x, Math.max(0, y - 1), z, x + 2, Math.min(16, y + 2), z + 2));
+                }
+            }
+        }
+        return shape.optimize();
     }
 
     static int outerBeam(int part) {
@@ -71,7 +107,11 @@ final class UnderdeckTruss extends Block implements SimpleWaterloggedBlock {
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return SHAPES[state.getValue(BridgeBlock.AXIS) == Direction.Axis.X ? 1 : 0][state.getValue(WideGirder.PART)]
+        int part = state.getValue(WideGirder.PART);
+        boolean angled = state.getValue(ANGLED);
+        if (!angled && part >= 3) return Shapes.empty();
+        var shapes = angled ? AngledShapes.SHAPES : SHAPES;
+        return shapes[state.getValue(BridgeBlock.AXIS) == Direction.Axis.X ? 1 : 0][part]
             [state.getValue(UPPER) ? 1 : 0][state.getValue(DIAGONAL)];
     }
 

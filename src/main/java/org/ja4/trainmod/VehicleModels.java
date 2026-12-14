@@ -283,7 +283,7 @@ final class VehicleModels {
         VehicleModels model = new VehicleModels();
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.TANK_CAR || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
-                || kind == TrainVehicle.Kind.BRIDGE_CAR || kind == TrainVehicle.Kind.N6B_CABOOSE
+                || kind == TrainVehicle.Kind.BRIDGE_CAR || kind == TrainVehicle.Kind.BALLAST_CRUSHER || kind == TrainVehicle.Kind.N6B_CABOOSE
                 || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
@@ -299,6 +299,7 @@ final class VehicleModels {
             case N6B_CABOOSE -> model.n6bCaboose();
             case TUNNEL_BORE -> model.bore();
             case BALLAST_CAR -> model.gondola(0xd6ac38);
+            case BALLAST_CRUSHER -> model.ballastCrusher();
             case STEAM_LOCOMOTIVE -> model.steam();
             case TENDER, MODEL_60_TENDER -> model.tender(kind);
             case ELECTRIC_SHUNTER -> model.shunter();
@@ -422,6 +423,24 @@ final class VehicleModels {
         box(0x43474a, -9, 12, -3, 4, 4, 16);
         box(0x43474a, 5, 12, -3, 4, 4, 16);
         box(0xbe852b, -10, 12, 13, 20, 5, 3);
+    }
+
+    private void ballastCrusher() {
+        int yellow = 0xd6ac38;
+        int chute = 0x777c7d;
+        flatDeck(yellow);
+        box(STEEL, -9, 8, -13, 18, 4, 26);
+        box(yellow, -10, 12, 5, 20, 8, 10);
+        box(chute, -4, 20, 10, 3, 2, 3);
+        for (int x : new int[]{-9, 6}) box(STEEL, x, 14, 14, 3, 4, 1.5f);
+        box(chute, -7, 12, -4, 14, 4, 9);
+        box(chute, -9, 16, -6, 2, 6, 11);
+        box(chute, 7, 16, -6, 2, 6, 11);
+        box(chute, -7, 16, -6, 14, 6, 2);
+        box(chute, -7, 16, 3, 14, 6, 2);
+        box(STEEL, -5, 10, -14, 10, 3, 12);
+        box(yellow, -6, 12, -14, 1, 3, 10);
+        box(yellow, 5, 12, -14, 1, 3, 10);
     }
 
     static double rearAxle(TrainVehicle.Kind kind) {

@@ -96,6 +96,7 @@ final class TrainVehicle extends VehicleEntity {
         TANK_CAR(1.125f, 3.35f, 0.90f, false),
         WELL_CAR(0.64f, 4.8f, 1.12f, false),
         N6B_CABOOSE(1.40625f, 2.50f, 0.90f, false),
+        BALLAST_CRUSHER(1.25f, 3.25f, 0.90f, false),
         CUSTOM(1.0f, 2.5f, 0.90f, false);
 
         static final List<Kind> BUILT_INS = java.util.Arrays.stream(values()).filter(kind -> kind != CUSTOM).toList();
@@ -168,7 +169,7 @@ final class TrainVehicle extends VehicleEntity {
                 case TUNNEL_BORE -> 54;
                 case LONG_FLATCAR -> 36;
                 case N6B_CABOOSE -> 9;
-                case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR, BRIDGE_CAR -> 27;
+                case FLATCAR, GONDOLA, BOXCAR, BALLAST_CAR, CATENARY_CAR, BRIDGE_CAR, BALLAST_CRUSHER -> 27;
                 default -> 0;
             };
         }
@@ -406,6 +407,7 @@ final class TrainVehicle extends VehicleEntity {
     private final java.util.Map<UUID, Integer> sneakBoarders = new java.util.HashMap<>();
     private boolean working;
     private BallastMode ballastMode = BallastMode.NARROW;
+    private boolean uphillBallast = true;
     private @Nullable BallastMode netherBallastMode;
     private int netherBallastRemainder;
     private int ballastRemainder;
@@ -485,7 +487,7 @@ final class TrainVehicle extends VehicleEntity {
             case TUNNEL_BORE -> VehicleFuel.SUPPLY_SLOTS;
             case TENDER, MODEL_60_TENDER -> TenderStock.slots(kind == Kind.MODEL_60_TENDER);
             case TANK_CAR -> TankCarMenu.PORT_SLOTS;
-            case LOCOMOTIVE -> VehicleFuel.SUPPLY_SLOTS;
+            case LOCOMOTIVE, BALLAST_CRUSHER -> VehicleFuel.SUPPLY_SLOTS;
             case BATTERY_SHUNTER -> 1;
             default -> 0;
         });
@@ -1228,6 +1230,9 @@ final class TrainVehicle extends VehicleEntity {
             useTank(player, hand);
         } else if (kind == Kind.BALLAST_CAR) {
             toggleBallastWork(player);
+        } else if (kind == Kind.BALLAST_CRUSHER) {
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies, true),
+                inventoryTitle(Component.translatable("menu.trainmod.ballast_crusher_fuel"))));
         } else if (kind == Kind.BRIDGE_CAR) {
             working = !working;
             message(player, working ? "bridge_on" : "bridge_off");
@@ -1288,9 +1293,9 @@ final class TrainVehicle extends VehicleEntity {
             player.openMenu(cargoMenu(rear ? overflow : cargo,
                 inventoryTitle(Component.translatable(rear ? "menu.trainmod.bore_2" : "menu.trainmod.bore_1"))));
         } else if (kind == Kind.TUNNEL_BORE) {
-            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies),
+            player.openMenu(new SimpleMenuProvider((id, inv, ignored) -> new SupplyMenu(id, inv, supplies, false),
                 inventoryTitle(Component.translatable("menu.trainmod.supplies"))));
-        } else if (kind.freight() || kind == Kind.CATENARY_CAR || kind == Kind.BRIDGE_CAR) {
+        } else if (kind.freight() || kind == Kind.CATENARY_CAR || kind == Kind.BRIDGE_CAR || kind == Kind.BALLAST_CRUSHER) {
             player.openMenu(cargoMenu(cargo, inventoryTitle(getDisplayName())));
         } else {
             return false;
@@ -1483,6 +1488,8 @@ final class TrainVehicle extends VehicleEntity {
                 }
             }
             if (kind == Kind.BALLAST_CAR && working && ((tickCount + getId()) & 3) == 0) recheckBallast(level);
+            if (kind == Kind.BALLAST_CRUSHER && BallastCrusher.scheduled(level.getGameTime() + getId())
+                && fuel.hasDiesel(supplies)) BallastCrusher.process(level, this, fuel);
             if (sortsCargo() && Math.floorMod(level.getGameTime() + getId(), 20) == 0) sortTrainCargo(level);
         }
         if (speed == 0 && railRoot != null && (tickCount & 7) == 0) {
@@ -2721,7 +2728,8 @@ final class TrainVehicle extends VehicleEntity {
     static boolean ballastSupply(ItemStack stack) { return ballastSupply(stack.getItem()); }
 
     static boolean ballastSupply(Item item) {
-        return ordinaryBallastSupply(item) || item == Items.NETHERRACK || item == Trainmod.NETHER_BALLAST.get();
+        return ordinaryBallastSupply(item) || item == Items.COBBLESTONE || item == Items.STONE_BRICKS
+            || item == Items.NETHERRACK || item == Trainmod.NETHER_BALLAST.get();
     }
 
     static boolean ordinaryBallastSupply(Item item) { return item == Items.GRAVEL || item == Trainmod.BALLAST.asItem(); }
@@ -2735,6 +2743,10 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean ballastWorking() { return working; }
+
+    boolean uphillBallast() { return uphillBallast; }
+
+    void toggleUphillBallast() { uphillBallast = !uphillBallast; }
 
     void toggleBallastWork(Player player) {
         working = !working;
@@ -2766,8 +2778,7 @@ final class TrainVehicle extends VehicleEntity {
 
     private void recheckBallast(ServerLevel level) {
         var mode = ballastMode();
-        if (recentBallast.isEmpty() || mode == BallastMode.TRACK_ONLY
-            || mode != BallastMode.NETHER && ballastPortions() < TrackWork.BALLAST_PORTIONS) return;
+        if (recentBallast.isEmpty() || mode == BallastMode.TRACK_ONLY) return;
         // Revisit the same slope after a tree or another obstruction has been removed.
         int checks = Math.min(BALLAST_RECHECK_BATCH, recentBallast.size());
         for (int i = 0; i < checks; i++) {
@@ -2786,8 +2797,8 @@ final class TrainVehicle extends VehicleEntity {
     void regulate(ServerLevel level, ServerPlayer driver, BlockPos under) {
         var mode = ballastMode();
         int available = ballastPortions();
-        if (available == 0 && mode != BallastMode.NETHER) return;
-        int used = TrackWork.ballast(level, driver, under, available, mode, workCargo(level));
+        if (available == 0 && mode == BallastMode.TRACK_ONLY) return;
+        int used = TrackWork.ballast(level, driver, under, available, mode, workCargo(level), uphillBallast);
         if (used == 0) return;
         int remainder = ballastRemainder();
         int blocks = Math.ceilDiv(used - remainder, TrackWork.BALLAST_PORTIONS);
@@ -3499,6 +3510,7 @@ final class TrainVehicle extends VehicleEntity {
         if (kind == Kind.BALLAST_CAR) {
             int legacyMode = input.getBooleanOr("WideBallast", false) ? BallastMode.WIDE.ordinal() : BallastMode.NARROW.ordinal();
             ballastMode = BallastMode.byId(input.getIntOr("BallastMode", legacyMode));
+            uphillBallast = input.getBooleanOr("UphillBallast", true);
             netherBallastMode = input.getInt("NetherBallastMode").map(id ->
                 id == BallastMode.TRACK_ONLY.ordinal() ? BallastMode.TRACK_ONLY : BallastMode.NETHER).orElse(null);
             ballastRemainder = Math.clamp(input.getIntOr("BallastRemainder", 0), 0, TrackWork.BALLAST_PORTIONS - 1);
@@ -3552,6 +3564,7 @@ final class TrainVehicle extends VehicleEntity {
         if (craneOwner != null) output.store("CraneOwner", UUIDUtil.CODEC, craneOwner);
         if (kind == Kind.BALLAST_CAR) {
             output.putInt("BallastMode", ballastMode.ordinal());
+            if (!uphillBallast) output.putBoolean("UphillBallast", false);
             if (netherBallastMode != null) output.putInt("NetherBallastMode", netherBallastMode.ordinal());
             output.putInt("BallastRemainder", ballastRemainder);
             if (netherBallastRemainder > 0) output.putInt("NetherBallastRemainder", netherBallastRemainder);
@@ -3593,8 +3606,11 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     private static final class SupplyMenu extends ChestMenu {
-        SupplyMenu(int id, Inventory player, SimpleContainer items) {
+        private final boolean dieselOnly;
+
+        SupplyMenu(int id, Inventory player, SimpleContainer items, boolean dieselOnly) {
             super(MenuType.GENERIC_9x1, id, player, items, 1);
+            this.dieselOnly = dieselOnly;
         }
 
         @Override
@@ -3605,7 +3621,8 @@ final class TrainVehicle extends VehicleEntity {
             if (stack.isEmpty()) return ItemStack.EMPTY;
             ItemStack moved = stack.copy();
             boolean fuel = stack.is(VehicleFuel.DIESEL);
-            if (!moveItemStackTo(stack, fuel ? BORE_FUEL_SLOT : RAIL_SUPPLY, fuel ? 9 : BORE_FUEL_SLOT, false)) {
+            if (dieselOnly && !fuel || !moveItemStackTo(stack, dieselOnly ? 0 : fuel ? BORE_FUEL_SLOT : RAIL_SUPPLY,
+                fuel ? 9 : BORE_FUEL_SLOT, false)) {
                 return ItemStack.EMPTY;
             }
             if (stack.isEmpty()) slot.setByPlayer(ItemStack.EMPTY);
@@ -3622,6 +3639,7 @@ final class TrainVehicle extends VehicleEntity {
             return super.addSlot(new Slot(slot.container, index, slot.x, slot.y) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
+                    if (dieselOnly) return stack.is(VehicleFuel.DIESEL);
                     return switch (index) {
                         case RAIL_SUPPLY -> stack.is(Trainmod.RAIL.get());
                         case TIE_SUPPLY -> stack.is(Trainmod.TIE_BUNDLE.get());
@@ -3631,7 +3649,7 @@ final class TrainVehicle extends VehicleEntity {
                 }
 
                 @Override
-                public int getMaxStackSize() { return index >= BORE_FUEL_SLOT ? 1 : super.getMaxStackSize(); }
+                public int getMaxStackSize() { return dieselOnly || index >= BORE_FUEL_SLOT ? 1 : super.getMaxStackSize(); }
             });
         }
     }

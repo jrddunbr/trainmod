@@ -101,7 +101,7 @@ final class TrainCargoSorter {
         if (train.size() < 2) return;
         var bins = new ArrayList<Bin>();
         for (var car : train) {
-            if (car.kind == TrainVehicle.Kind.CATENARY_CAR) continue;
+            if (car.kind == TrainVehicle.Kind.CATENARY_CAR || car.kind == TrainVehicle.Kind.BALLAST_CRUSHER) continue;
             if (car.cargo.getContainerSize() > 0) bins.add(new Bin(car, car.cargo));
             if (car.overflow.getContainerSize() > 0) bins.add(new Bin(car, car.overflow));
         }

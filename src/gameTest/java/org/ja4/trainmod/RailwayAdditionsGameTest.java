@@ -2454,7 +2454,6 @@ final class RailwayAdditionsGameTest {
         var driver = test.makeMockServerPlayerInLevel();
         driver.setGameMode(GameType.SURVIVAL);
         var trussCargo = new SimpleContainer(27);
-        trussCargo.addItem(new ItemStack(Items.STONE, 64));
         for (int i = 0; i < 12; i++) trussCargo.addItem(new ItemStack(Items.STONE_BRICKS, 64));
         trussCargo.addItem(new ItemStack(Trainmod.WIDE_STEEL_GIRDER.asItem(), 10));
         trussCargo.addItem(new ItemStack(Trainmod.STEEL_GIRDER.asItem(), 6));
@@ -2468,8 +2467,9 @@ final class RailwayAdditionsGameTest {
                 test.assertTrue(truss.is(Trainmod.UNDERDECK_TRUSS.get()) && truss.getValue(WideGirder.PART) == side + 1
                     && truss.getValue(UnderdeckTruss.UPPER) == (layer == 1), "The truss fills three lanes in both layers");
             }
-            test.assertTrue(level.getBlockState(deep.offset(side, -9, 1)).is(Blocks.STONE_BRICKS),
-                "The full-width pier extends through a second longitudinal block down to the footing");
+            test.assertTrue(level.getBlockState(deep.offset(side, -9, 1)).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(deep.offset(side, -13, 1)).is(Blocks.STONE_BRICKS),
+                "The full-width pier reaches the natural footing in stone bricks");
         }
         test.assertTrue(level.getBlockState(deep.offset(2, -1, 0)).is(Blocks.STONE_BRICKS)
             && level.getBlockState(deep.offset(-2, -1, 9)).is(Blocks.STONE_BRICKS)
@@ -2480,8 +2480,9 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(level.getBlockState(deep.offset(-2, 0, -2)).is(Blocks.STONE_BRICKS)
             && level.getBlockState(deep.offset(-2, 1, -2)).is(Blocks.STONE_BRICKS)
             && level.getBlockState(suspendedFill).is(Blocks.STONE_BRICKS)
-            && level.getBlockState(suspendedFill.below(9)).is(Blocks.STONE),
-            "The retaining wall reaches the roadbed and the approach is founded below the old ballast");
+            && level.getBlockState(suspendedFill.below(9)).is(Blocks.STONE_BRICKS)
+            && level.getBlockState(suspendedFill.below(10)).is(Blocks.STONE),
+            "The approach masonry reaches the natural footing below the old ballast");
         test.assertTrue(level.getBlockState(pierBrush).is(Blocks.STONE_BRICKS)
             && level.getBlockState(trussBrush).is(Trainmod.UNDERDECK_TRUSS.get())
             && level.getBlockState(approachBrush).is(Blocks.STONE_BRICKS),
@@ -2499,7 +2500,7 @@ final class RailwayAdditionsGameTest {
         test.assertTrue(BridgeWork.build(level, driver, List.of(cargo), crossing, Direction.SOUTH, shortSurvey, shortSurvey.design()) != null
             && cargo.countItem(Items.STONE) == 16 && level.getBlockState(crossing.below(6)).isAir()
             && level.getBlockState(litter).is(Blocks.LEAF_LITTER), "Missing materials leave the footing, plants, and inventory untouched");
-        cargo.setItem(0, new ItemStack(Items.STONE, 64));
+        cargo.setItem(0, ItemStack.EMPTY);
         cargo.setItem(1, new ItemStack(Trainmod.RAIL.get(), 40));
         cargo.setItem(2, new ItemStack(Trainmod.TIE_BUNDLE.get(), 10));
         for (int slot = 3; slot < 11; slot++) cargo.setItem(slot, new ItemStack(Items.STONE_BRICKS, 64));
@@ -2514,7 +2515,8 @@ final class RailwayAdditionsGameTest {
         test.onEachTick(() -> engine.receiveControls(driver, TrainControls.FORWARD));
         test.succeedWhen(() -> {
             test.assertTrue(engine.getZ() > crossing.getZ() + 2, "The locomotive drives onto the newly built bridge");
-            test.assertTrue(level.getBlockState(crossing.below(6)).is(Blocks.STONE)
+            test.assertTrue(level.getBlockState(crossing.below(6)).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(crossing.below(7)).is(Blocks.STONE)
                 && level.getBlockState(crossing.below()).is(Blocks.STONE_BRICKS)
                 && level.getBlockState(crossing.south(4)).is(Blocks.STONE_BRICKS)
                 && level.getBlockState(crossing.south(4).east()).is(Blocks.STONE_BRICKS)

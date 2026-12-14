@@ -72,11 +72,18 @@ final class VehicleFuel {
     }
 
     void burnDiesel(SimpleContainer supplies) {
-        if (diesel == 0) {
-            returnBucket(supplies, bucketSlot(supplies, firstDieselSlot, stack -> stack.is(DIESEL)));
-            diesel = DIESEL_TICKS;
+        burnDiesel(supplies, 1);
+    }
+
+    boolean burnDiesel(SimpleContainer supplies, int ticks) {
+        if (diesel < ticks) {
+            int slot = bucketSlot(supplies, firstDieselSlot, stack -> stack.is(DIESEL));
+            if (slot < 0) return false;
+            returnBucket(supplies, slot);
+            diesel += DIESEL_TICKS;
         }
-        diesel--;
+        diesel -= ticks;
+        return true;
     }
 
     int batteryRoom() { return batteryCapacity - batteryEnergy; }

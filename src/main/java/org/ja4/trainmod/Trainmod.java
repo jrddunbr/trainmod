@@ -237,6 +237,8 @@ public final class Trainmod {
     static final DeferredItem<Item> RAIL = ITEMS.registerSimpleItem("rail");
     static final DeferredItem<Item> TIE_BUNDLE = ITEMS.registerSimpleItem("tie_bundle");
     static final DeferredItem<Item> TRACK_SCRAP = ITEMS.registerSimpleItem("track_scrap");
+    static final DeferredBlock<BridgeFlag> BRIDGE_FLAG = BLOCKS.registerBlock("bridge_flag", BridgeFlag::new,
+        p -> p.strength(0.5f).sound(SoundType.WOOD).noCollision().noOcclusion());
     static final DeferredBlock<RailwayBlocks.Stand> STAND =
         BLOCKS.registerBlock("switch_stand", RailwayBlocks.Stand::new, p -> p.strength(1.5f).noOcclusion().noCollision());
     static final DeferredHolder<net.minecraft.world.level.block.entity.BlockEntityType<?>,
@@ -401,6 +403,7 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(CROSSING_FLAT);
         ITEMS.registerSimpleBlockItem(CROSSING_RAMP);
         ITEMS.registerSimpleBlockItem(CROSSING_GATE);
+        ITEMS.registerSimpleBlockItem(BRIDGE_FLAG);
         ITEMS.registerSimpleBlockItem(STAND);
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
         ITEMS.registerSimpleBlockItem(BLUE_SIGN);
@@ -455,7 +458,7 @@ public final class Trainmod {
         tab("railway", TRACK_ITEMS.get(TrackGeometry.Kind.STRAIGHT))
             .displayItems((parameters, output) -> {
                 TrackGeometry.Kind.KITS.forEach(kind -> output.accept(TRACK_ITEMS.get(kind)));
-                for (var item : List.<ItemLike>of(BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER,
+                for (var item : List.<ItemLike>of(STAND, BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER, BRIDGE_FLAG,
                     CROSSING_FLAT, CROSSING_RAMP, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
                     CLOCKWISE_ASCENDING_HELIX, DESCENDING_HELIX, COUNTERCLOCKWISE_DESCENDING_HELIX,
                     RAIL_EXTRUDER, RAIL, TIE_BUNDLE, TRACK_SCRAP)) output.accept(item);
@@ -465,13 +468,13 @@ public final class Trainmod {
                 for (var kind : List.of(LOCOMOTIVE, STEAM_LOCOMOTIVE, TENDER, MODEL_60, MODEL_60_TENDER,
                     PRR_P5A, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TROLLEY, OPEN_PASSENGER_CAR, N6B_CABOOSE,
                     FLATCAR, LONG_FLATCAR, GONDOLA, BOXCAR, TANK_CAR, WELL_CAR,
-                    TUNNEL_BORE, BALLAST_CAR, BRIDGE_CAR, CATENARY_CAR, TREECUTTERS_PASSENGER_CAR)) {
+                    TUNNEL_BORE, BALLAST_CAR, BALLAST_CRUSHER, BRIDGE_CAR, CATENARY_CAR, TREECUTTERS_PASSENGER_CAR)) {
                     output.accept(VEHICLE_ITEMS.get(kind));
                 }
                 output.accept(COUPLER);
                 output.accept(ROSTER);
             });
-        populatedTab("signals", SEARCHLIGHT, "rolling_stock", STAND, SEARCHLIGHT, POSITION_SIGNAL, SIGNAL_CABIN,
+        populatedTab("signals", SEARCHLIGHT, "rolling_stock", SEARCHLIGHT, POSITION_SIGNAL, SIGNAL_CABIN,
             CROSSING_GATE, DEFECT_DETECTOR_KIT, BLUE_SIGN, WHISTLE_BOARD, INTERLOCKING_SIGN, TRACK_LOCATION_SIGN,
             CTC_BOARD, CTC_TERMINAL, DECAPOST, TAPE_MEASURE);
         tab("power", BATTERY_PACK, "signals").displayItems((parameters, output) -> {

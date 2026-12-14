@@ -9,10 +9,12 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.minecraft.world.level.GameType;
@@ -22,6 +24,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 
@@ -125,15 +128,725 @@ final class TerrainWorkGameTest {
                 test.assertTrue(issue == null && level.getBlockState(firstDeck).is(Trainmod.WIDE_STEEL_GIRDER.get()),
                     "The bridge car builds a steel span under the existing long straight");
                 var island = firstDeck.below(8);
-                test.assertTrue(level.getBlockState(island).is(Blocks.DIRT)
-                    && level.getBlockState(island.east(5)).is(Blocks.DIRT)
+                test.assertTrue(level.getBlockState(island).is(Blocks.GRASS_BLOCK)
+                    && !level.getBlockState(island.east(5)).is(Blocks.GRASS_BLOCK)
                     && level.getBlockState(island.below()).is(Blocks.STONE)
                     && level.getBlockState(island.above()).is(Blocks.STONE_BRICKS),
-                    "A wide dirt and stone island anchors the pier eight blocks below the deck");
+                    "A rounded grass crown anchors the pier eight blocks below the deck");
+                long belly = java.util.stream.IntStream.rangeClosed(1, 5)
+                    .mapToLong(depth -> islandWidth(level, island.below(depth))).max().orElseThrow();
+                test.assertTrue(belly > islandWidth(level, island)
+                    && islandWidth(level, island.below(9)) < islandWidth(level, island),
+                    "The island has a rounded belly and tapers toward its bottom");
+                checkIslandPlanting(test, level, island);
             } finally {
                 car.discard();
             }
         } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    private static long islandWidth(ServerLevel level, BlockPos center) {
+        return java.util.stream.IntStream.rangeClosed(-10, 10).mapToObj(center::east).map(level::getBlockState)
+            .filter(state -> state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.STONE)).count();
+    }
+
+    private static void checkIslandPlanting(GameTestHelper test, ServerLevel level, BlockPos top) {
+        int planted = 0, grass = 0, stumps = 0, wildflowers = 0;
+        for (int x = -8; x <= 8; x++) for (int z = -8; z <= 8; z++) {
+            for (int depth = 0; depth <= 5; depth++) {
+                var ground = top.offset(x, -depth, z);
+                if (!level.getBlockState(ground).is(Blocks.GRASS_BLOCK)) continue;
+                var cover = level.getBlockState(ground.above());
+                if (cover.is(Blocks.STONE_BRICKS)) break;
+                grass++;
+                if (cover.is(Blocks.OAK_LEAVES) || cover.is(Blocks.OAK_LOG)) planted++;
+                var canopy = level.getBlockState(ground.above(2));
+                if (cover.is(Blocks.OAK_LOG) && canopy.is(Blocks.OAK_LEAVES)
+                    && canopy.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT)) stumps++;
+                if (cover.is(net.minecraft.tags.BlockTags.FLOWERS) || cover.is(Blocks.TALL_GRASS)) wildflowers++;
+                break;
+            }
+        }
+        test.assertTrue(grass > 0 && planted >= grass * 0.60 && planted <= grass * 0.80,
+            "Oak leaves and logs cover 60–80% of the exposed crown (" + planted + "/" + grass + ")");
+        test.assertTrue(stumps > 0 && wildflowers > 0, "Persistent oak foliage surrounds the stumps, with grass or flowers in the gaps");
+    }
+
+    static void trussBridgeIslandSpacing(GameTestHelper test) {
+        var level = test.getLevel();
+        var lastTrack = test.absolutePos(new BlockPos(10, 225, 2));
+        RailwayGameTests.straight(level, lastTrack, 0);
+        var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BRIDGE_CAR, lastTrack);
+        car.cargo.addItem(Trainmod.STEEL_GIRDER.asItem().getDefaultInstance());
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            var issue = BridgeWork.ahead(level, driver, car, RailwayGameTests.at(level, lastTrack), 0.1, car.kind.length);
+            test.assertTrue(issue == null, "The bridge crew builds the long air span: " + issue);
+            var first = lastTrack.south().below();
+            var middle = lastTrack.south(13).below();
+            var end = lastTrack.south(26).below();
+            test.assertTrue(level.getBlockState(first.below()).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(end.below()).is(Blocks.STONE_BRICKS),
+                "Floating islands support the far ends of a 26-row truss section");
+            test.assertTrue(level.getBlockState(middle.below()).is(Trainmod.UNDERDECK_TRUSS.get())
+                && level.getBlockState(middle.below(8)).isAir(),
+                "The underside truss carries the bridge across the middle without an island");
+        } finally {
+            car.discard();
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void flaggedBridge(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(14, 126, 8));
+        var center = start.south(BridgeFlag.HALF_SPAN);
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (int row = -1; row <= BridgeFlag.SPAN; row++) {
+                var deck = start.south(row);
+                RailwayGameTests.straight(level, deck.above(), 0);
+                for (int side = -2; side <= 2; side++) {
+                    level.setBlockAndUpdate(deck.east(side), Blocks.COBBLESTONE.defaultBlockState());
+                    level.setBlockAndUpdate(deck.east(side).below(1), Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(deck.east(side).below(2), Blocks.STONE.defaultBlockState());
+                }
+            }
+            var end = start.south(BridgeFlag.SPAN - 1);
+            var ballast = Trainmod.BALLAST.get().defaultBlockState();
+            for (var bank : List.of(start.north(), start, end, end.south())) {
+                level.setBlockAndUpdate(bank.east(2), ballast);
+                level.setBlockAndUpdate(bank.west(2), ballast);
+            }
+            var spilled = center.east(4).below(2);
+            level.setBlockAndUpdate(spilled, ballast);
+            level.setBlockAndUpdate(center.east().above(), Trainmod.BRIDGE_FLAG.get().defaultBlockState()
+                .setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, Direction.WEST)
+                .setValue(BridgeFlag.DESIGN, BridgeWork.Design.STEEL.ordinal()));
+            var inventory = new SimpleContainer(9);
+            TrackWork.ballast(level, driver, start, 32, TrainVehicle.BallastMode.WIDE, List.of(inventory));
+            test.assertTrue(level.getBlockState(start).is(Blocks.COBBLESTONE), "The ballast regulator leaves the flagged footprint open");
+            var crossing = BridgeWork.survey(level, start, Direction.SOUTH);
+            test.assertTrue(crossing.depths().size() == BridgeFlag.SPAN && crossing.flag() != null
+                && crossing.design() == BridgeWork.Design.STEEL, "The flag overrides the shallow survey and selects steel");
+            var issue = BridgeWork.build(level, driver, List.of(inventory), start, Direction.SOUTH, crossing, crossing.design());
+            test.assertTrue(issue == null, "The bridge can be installed through shallow fill: " + issue);
+            for (int row = 0; row < BridgeFlag.SPAN; row++) {
+                var deck = start.south(row);
+                test.assertTrue(level.getBlockState(deck).is(Trainmod.WIDE_STEEL_GIRDER.get()), "The marked length uses steel");
+                test.assertTrue(level.getBlockState(deck.below()).isAir() == (row >= 2 && row < BridgeFlag.SPAN - 2),
+                    "The five clear bays are centered on the flag");
+            }
+            test.assertTrue(level.getBlockState(spilled).isAir()
+                && level.getBlockState(start.east(2)).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(end.west(2)).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(start.north().east(2)).is(Blocks.STONE_BRICKS)
+                && level.getBlockState(end.south().west(2)).is(Blocks.STONE_BRICKS),
+                "Flagged bridges remove spilled ballast and retain both approaches with masonry");
+            test.assertTrue(BridgeWork.survey(level, start, Direction.SOUTH).depths().isEmpty(), "A finished flagged span is not rebuilt");
+            level.setBlockAndUpdate(start.east(2), ballast);
+            level.setBlockAndUpdate(spilled, ballast);
+            GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+            inventory.addItem(new ItemStack(Items.STONE_BRICKS, 16));
+            var unfinished = BridgeWork.survey(level, start, Direction.SOUTH);
+            test.assertTrue(unfinished.flag() != null
+                && BridgeWork.build(level, driver, List.of(inventory), start, Direction.SOUTH, unfinished, unfinished.design()) == null
+                && level.getBlockState(start.east(2)).is(Blocks.STONE_BRICKS) && level.getBlockState(spilled).isAir(),
+                "A second pass finishes an already built span using masonry supplies and no new deck kits");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void flagInCut(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(14, 126, 8));
+        var center = start.south(BridgeFlag.HALF_SPAN);
+        var marker = center.west().below(2);
+        var ballast = Trainmod.BALLAST.get().defaultBlockState();
+        for (int row = -4; row <= 12; row++) {
+            var deck = start.south(row);
+            RailwayGameTests.straight(level, deck.above(), 0);
+            for (int side = -6; side <= 6; side++) {
+                var floor = deck.east(side).below(3);
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+                level.setBlockAndUpdate(floor.below(), Blocks.DIRT.defaultBlockState());
+                if (Math.abs(side) <= 1) level.setBlockAndUpdate(deck.east(side), ballast);
+            }
+        }
+        var flags = Trainmod.BRIDGE_FLAG.get();
+        var flag = flags.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, Direction.SOUTH)
+            .setValue(BridgeFlag.DESIGN, BridgeWork.Design.MASONRY.ordinal());
+        level.setBlockAndUpdate(marker, flag);
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (int row = 0; row < BridgeFlag.SPAN; row++) {
+                TrackWork.ballast(level, driver, start.south(row), 64, TrainVehicle.BallastMode.WIDE, List.of());
+            }
+            test.assertTrue(level.getBlockState(marker.above()).isAir()
+                && level.getBlockState(marker.north()).isAir(), "The regulator keeps a low flag exposed across the reserved span");
+
+            var under = start.south(11);
+            var unaligned = under.below(3);
+            level.setBlockAndUpdate(unaligned, flag);
+            level.setBlockAndUpdate(under.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(under, Blocks.AIR.defaultBlockState());
+            TrackWork.ballast(level, driver, under, 128, TrainVehicle.BallastMode.WIDE, List.of());
+            test.assertTrue(level.getBlockState(under).isAir(), "A flag outside the span matching range still prevents ballast above it");
+
+            // Recreate the old ballast fill around the flag in the saved cut.
+            for (var buried : List.of(marker.above(), marker.north(), marker.south(), marker.west(), marker.east())) {
+                level.setBlockAndUpdate(buried, ballast);
+            }
+            var crossing = BridgeWork.survey(level, start, Direction.SOUTH);
+            test.assertTrue(crossing.flag() != null && crossing.flag().marker().equals(marker)
+                && crossing.design() == BridgeWork.Design.MASONRY, "A flag three blocks below the rail reserves its selected bridge even when facing along the track");
+            var issue = BridgeWork.build(level, driver, List.of(), start, Direction.SOUTH, crossing, crossing.design());
+            test.assertTrue(issue == null && level.getBlockState(marker) == flag
+                && level.getBlockState(marker.above()).isAir() && level.getBlockState(marker.below()).is(Blocks.GRASS_BLOCK)
+                && level.getBlockState(marker.west()).isAir(), "The bridge crew uncovers the flag and leaves its footing intact: " + issue);
+            test.assertTrue(level.getBlockState(center).is(Blocks.STONE_BRICKS)
+                && BridgeWork.survey(level, start, Direction.SOUTH).depths().isEmpty(),
+                "The completed span remains centered on the flag and needs no repeat excavation");
+
+            var upper = start.above(28);
+            var upperMarker = upper.south(BridgeFlag.HALF_SPAN).west();
+            var steelFlag = flag.setValue(BridgeFlag.DESIGN, BridgeWork.Design.STEEL.ordinal());
+            for (int row = -4; row <= 12; row++) {
+                var deck = upper.south(row);
+                RailwayGameTests.straight(level, deck.above(), 0);
+                for (int side = -5; side <= 5; side++) {
+                    level.setBlockAndUpdate(deck.east(side).below(2), Blocks.STONE.defaultBlockState());
+                }
+            }
+            level.setBlockAndUpdate(upperMarker, steelFlag);
+            var farApproach = upper.south(BridgeFlag.SPAN);
+            var approachMarker = farApproach.east(2).below();
+            level.setBlockAndUpdate(approachMarker, steelFlag);
+            var muddyDeck = farApproach.north().west();
+            var muddyOpening = upper.south(3).west().below();
+            level.setBlockAndUpdate(muddyDeck, Blocks.MUD.defaultBlockState());
+            level.setBlockAndUpdate(muddyOpening, Blocks.MUD.defaultBlockState());
+            var steel = BridgeWork.survey(level, upper, Direction.SOUTH);
+            issue = BridgeWork.build(level, driver, List.of(), upper, Direction.SOUTH, steel, steel.design());
+            test.assertTrue(issue == null && level.getBlockState(upperMarker).is(Trainmod.WIDE_STEEL_GIRDER.get())
+                && level.getBlockState(upperMarker.above()) == steelFlag, "A marker in the deck footprint moves onto it with its design preserved: " + issue);
+            test.assertTrue(level.getBlockState(approachMarker) == steelFlag
+                && level.getBlockState(approachMarker.above()).isAir()
+                && level.getBlockState(farApproach.west(2)).is(Blocks.STONE_BRICKS),
+                "The approach leaves another flag exposed and retains the rest of the bank");
+            test.assertTrue(level.getBlockState(muddyDeck).is(Trainmod.WIDE_STEEL_GIRDER.get())
+                && level.getBlockState(muddyOpening).isAir(), "The bridge crew clears mud from the deck and the passage below");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void steppedEmbankment(GameTestHelper test) {
+        var level = test.getLevel();
+        var crest = test.absolutePos(new BlockPos(12, 145, 12));
+        crest = crest.north(Math.floorMod(crest.getZ(), 3));
+        for (int row = 0; row <= 3; row++) {
+            var section = crest.south(row);
+            RailwayGameTests.straight(level, section.above(), 0);
+            level.setBlockAndUpdate(section.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(section.east(7).below(19), Blocks.STONE.defaultBlockState());
+        }
+        level.setBlockAndUpdate(crest, Blocks.DIAMOND_ORE.defaultBlockState());
+        var spill = crest.south(1).east(4).below();
+        var retained = crest.west();
+        var ballast = Trainmod.BALLAST.get();
+        level.setBlockAndUpdate(spill, ballast.defaultBlockState());
+        level.setBlockAndUpdate(retained, ballast.defaultBlockState());
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        try {
+            var supplies = new SimpleContainer(9);
+            supplies.addItem(new ItemStack(Items.STONE_BRICKS, 64));
+            supplies.addItem(new ItemStack(Items.COBBLESTONE, 64));
+            supplies.addItem(new ItemStack(Items.COBBLESTONE, 64));
+            supplies.addItem(new ItemStack(Items.COBBLESTONE, 64));
+            TrackWork.ballast(level, driver, crest, 32, TrainVehicle.BallastMode.TRACK_ONLY, List.of(supplies));
+            test.assertTrue(level.getBlockState(crest).is(Blocks.DIAMOND_ORE), "Track Only preserves the floor");
+            for (int row = 0; row <= 3; row++) {
+                TrackWork.ballast(level, driver, crest.south(row), 32, TrainVehicle.BallastMode.NARROW, List.of(supplies));
+            }
+            test.assertTrue(level.getBlockState(crest).is(ballast) && supplies.countItem(Items.DIAMOND) == 1,
+                "The regulator replaces ore and puts the drop into work cargo");
+            for (int step = 0; step < 6; step++) {
+                var face = crest.east(step + 1).below(1 + step * 3);
+                for (int row = 0; row <= 3; row++) {
+                    var cobble = face.south(row);
+                    var support = cobble.east();
+                    test.assertTrue(level.getBlockState(cobble.below(2)).is(Blocks.COBBLESTONE),
+                        "A continuous cobblestone wall backs every bay");
+                    if (row % 3 == 0) {
+                        test.assertTrue(level.getBlockState(support).is(Blocks.STONE_BRICK_STAIRS)
+                            && level.getBlockState(support.below(2)).is(Blocks.STONE_BRICKS),
+                            "Brick buttresses with stair caps project in front of the wall");
+                    } else {
+                        test.assertTrue(level.getBlockState(support).isAir(),
+                            "Two rows of cobblestone remain exposed between each pair of supports");
+                    }
+                }
+            }
+            test.assertTrue(level.getBlockState(crest.east(6).below(19)).is(Blocks.COBBLESTONE)
+                && supplies.countItem(Items.STONE_BRICKS) == 28,
+                "The wall anchors at the 18-block toe and uses bricks for two rows of buttresses");
+            test.assertTrue(level.getBlockState(crest.east(2)).isAir(), "The top of the downhill masonry starts one block below the crest");
+            test.assertTrue(level.getBlockState(spill).isAir() && level.getBlockState(retained).is(ballast)
+                && supplies.countItem(ballast.asItem()) == 1,
+                "Old ballast in front is recovered while the roadbed behind the wall stays in place");
+            level.setBlockAndUpdate(spill, ballast.defaultBlockState());
+            TrackWork.ballast(level, driver, crest.south(1), 0, TrainVehicle.BallastMode.NARROW, List.of(supplies));
+            test.assertTrue(level.getBlockState(spill).isAir() && supplies.countItem(ballast.asItem()) == 2
+                && supplies.countItem(Items.STONE_BRICKS) == 28,
+                "Rechecking an existing wall removes spilled ballast without rebuilding its buttresses");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void uphillEmbankment(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(10, 0, 10)).atY(64);
+        start = start.north(Math.floorMod(start.getZ(), 3));
+        var low = start.north(5).below();
+        for (var rail : List.of(start, start.south(), start.south(2), low, start.south(5), start.south(7))) {
+            RailwayGameTests.straight(level, rail, 0);
+            for (int side = 2; side <= 7; side++) {
+                for (int height = -1; height <= 12; height++) {
+                    level.setBlockAndUpdate(rail.offset(side, height, 0), Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var parallel = start.south(5).east(3);
+        RailwayGameTests.straight(level, parallel, 0);
+        RailwayGameTests.straight(level, start.south(7).east(5).above(5), 0);
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        var regulatorType = Trainmod.VEHICLES.get(TrainVehicle.Kind.BALLAST_CAR).get();
+        var car = new TrainVehicle(regulatorType, level, TrainVehicle.Kind.BALLAST_CAR);
+        try {
+            // Leave a void where the lower bank should sit, with a natural ledge above it.
+            for (int side = 1; side <= 6; side++) {
+                for (int height = -1; height <= 2; height++) {
+                    level.removeBlock(start.south(2).offset(side, height, 0), false);
+                }
+            }
+            var menu = new BallastRegulatorMenu(1, driver.getInventory(), car.cargo, car);
+            test.assertTrue(menu.uphill() && menu.clickMenuButton(driver, BallastRegulatorMenu.TOGGLE_UPHILL) && !menu.uphill(),
+                "New regulators enable uphill work and the cargo menu can turn it off");
+            var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            car.addAdditionalSaveData(save);
+            var restored = new TrainVehicle(regulatorType, level, TrainVehicle.Kind.BALLAST_CAR);
+            restored.readAdditionalSaveData(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
+            test.assertTrue(!restored.uphillBallast(), "The disabled setting survives reloading the regulator");
+            car.cargo.addItem(new ItemStack(Items.STONE_BRICKS, 64));
+            car.cargo.addItem(new ItemStack(Items.COBBLESTONE, 64));
+            car.regulate(level, driver, start.below());
+            test.assertTrue(level.getBlockState(start.east(2)).is(Blocks.STONE), "Turning uphill work off preserves the upper bank");
+            menu.clickMenuButton(driver, BallastRegulatorMenu.TOGGLE_UPHILL);
+            car.regulate(level, driver, low.below());
+            car.regulate(level, driver, start.south(5).below());
+            car.regulate(level, driver, start.south(7).below());
+            test.assertTrue(level.getBlockState(low.east(2)).is(Blocks.STONE), "Uphill work starts at rail Y64");
+            test.assertTrue(level.getBlockState(start.south(5).east(2)).is(Blocks.STONE),
+                "A neighboring rail protects its three-block corridor too");
+            test.assertTrue(level.getBlockState(start.south(7).east(4).above(5)).is(Blocks.STONE),
+                "An elevated neighboring rail also protects its corridor");
+            for (int row = 0; row <= 2; row++) car.regulate(level, driver, start.south(row).below());
+            for (int height = 0; height < 12; height++) {
+                int step = height / 3;
+                var support = start.east(2 + step).above(height);
+                test.assertTrue(level.getBlockState(support).is(height % 3 == 2 ? Blocks.STONE_BRICK_STAIRS : Blocks.STONE_BRICKS),
+                    "Stone-brick supports project in front of the wall and cap each three-course step");
+                for (int row = 0; row <= 2; row++) {
+                    var rail = start.south(row);
+                    test.assertTrue(level.getBlockState(rail.east(3 + step).above(height)).is(Blocks.COBBLESTONE),
+                        "The uphill backing runs continuously across the two exposed bays and support");
+                    test.assertTrue(level.getBlockState(rail.east().above(height)).isAir()
+                        && level.getBlockState(rail.west().above(height)).isAir()
+                        && (height == 0 || level.getBlockState(rail.above(height)).isAir()),
+                        "The track corridor stays clear");
+                }
+            }
+            test.assertTrue(level.getBlockState(start.east(6).above(12)).is(Blocks.STONE),
+                "The regulator stops after twelve courses and leaves the higher bank alone");
+            test.assertTrue(level.getBlockState(start.south(2).east().below()).is(Blocks.COBBLESTONE)
+                && level.getBlockState(start.south(2).east(2).below()).is(Blocks.COBBLESTONE),
+                "A cobblestone shoulder closes the cave between the ballast and the wall");
+            int bricks = car.cargo.countItem(Items.STONE_BRICKS);
+            car.regulate(level, driver, start.below());
+            test.assertTrue(bricks == 52 && car.cargo.countItem(Items.STONE_BRICKS) == bricks,
+                "The wall uses twelve bricks for one rib and spends no more on a repeat pass");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void uphillPortals(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(10, 0, 10)).atY(84);
+        for (int row = 0; row <= 11; row++) RailwayGameTests.straight(level, start.south(row), 0);
+        for (int row = 0; row <= 11; row++) {
+            for (int side = -3; side <= 3; side++) {
+                var base = start.offset(side, 0, row);
+                level.setBlockAndUpdate(base.below(), Blocks.STONE.defaultBlockState());
+                int thickness = switch (row) {
+                    case 1 -> 1;
+                    case 2, 7 -> 2;
+                    case 3, 4, 5, 6, 9, 10 -> 3;
+                    default -> 0;
+                };
+                for (int height = 4; height < 4 + thickness; height++) {
+                    level.setBlockAndUpdate(base.above(height), Blocks.DIRT.defaultBlockState());
+                }
+            }
+        }
+        var builtRoof = start.south(11).above(4);
+        level.setBlockAndUpdate(builtRoof, Blocks.OAK_PLANKS.defaultBlockState());
+        var oreJamb = start.south(3).west(2);
+        level.setBlockAndUpdate(oreJamb, Blocks.COPPER_ORE.defaultBlockState());
+        level.setBlockAndUpdate(oreJamb.above(), Blocks.COPPER_ORE.defaultBlockState());
+        var roofOre = start.south(4).above(4);
+        level.setBlockAndUpdate(roofOre, Blocks.COAL_ORE.defaultBlockState());
+        level.setBlockAndUpdate(start.south(2).above(4), Blocks.DIAMOND_ORE.defaultBlockState());
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        try {
+            var supplies = new SimpleContainer(9);
+            TrackWork.ballast(level, driver, start.south(2).below(), 0, TrainVehicle.BallastMode.WIDE, List.of(supplies));
+            test.assertTrue(level.getBlockState(start.south(2).above(4)).is(Blocks.DIAMOND_ORE),
+                "The adjacent roof stays in place until the regulator has materials for the portal");
+            supplies.addItem(new ItemStack(Items.STONE_BRICKS, 64));
+            TrackWork.ballast(level, driver, start.south(2).below(), 0, TrainVehicle.BallastMode.TRACK_ONLY, List.of(supplies));
+            TrackWork.ballast(level, driver, start.south(2).below(), 0, TrainVehicle.BallastMode.WIDE, List.of(supplies), false);
+            test.assertTrue(level.getBlockState(start.south(2).above(4)).is(Blocks.DIAMOND_ORE),
+                "Track Only and a disabled Uphill setting both preserve thin roofs");
+            for (int row = 0; row <= 11; row++) {
+                TrackWork.ballast(level, driver, start.south(row).below(), 0, TrainVehicle.BallastMode.WIDE, List.of(supplies));
+            }
+            for (int row : new int[]{1, 2, 7, 9, 10}) {
+                for (int side = -1; side <= 1; side++) {
+                    test.assertTrue(level.getBlockState(start.offset(side, 4, row)).isAir()
+                        && level.getBlockState(start.offset(side, 5, row)).isAir(),
+                        "One- and two-layer natural roofs open across the full track corridor");
+                }
+            }
+            for (int row : new int[]{3, 6}) {
+                var portal = start.south(row);
+                for (int side = -3; side <= 3; side++) {
+                    test.assertTrue(level.getBlockState(portal.offset(side, 4, 0)).is(Blocks.STONE_BRICKS),
+                        "A stone-brick lintel spans each entrance");
+                    if (Math.abs(side) == 2) {
+                        test.assertTrue(level.getBlockState(portal.offset(side, 0, 0)).is(Blocks.STONE_BRICKS),
+                            "Portal jambs sit outside the gauge");
+                    } else if (Math.abs(side) < 2) {
+                        test.assertTrue(level.getBlockState(portal.offset(side, 3, 0)).isAir(),
+                            "Both portals retain all four blocks of tunnel clearance");
+                    }
+                }
+                test.assertTrue(level.getBlockState(portal.east(3).above(3)).is(Blocks.STONE_BRICKS)
+                    && level.getBlockState(portal.east(2).above(5)).is(Blocks.STONE_BRICKS)
+                    && !level.getBlockState(portal.east(3).above(5)).is(Blocks.STONE_BRICKS),
+                    "The crown and shoulders follow the stepped portal in the reference world");
+                test.assertTrue(level.getBlockState(portal.above(6)).is(Blocks.DIRT), "A thicker tunnel keeps its roof");
+            }
+            test.assertTrue(level.getBlockState(builtRoof).is(Blocks.OAK_PLANKS) && supplies.countItem(Items.DIRT) >= 50,
+                "Player construction stays in place and the regulator collects the excavated dirt");
+            test.assertTrue(level.getBlockState(oreJamb.above()).is(Blocks.STONE_BRICKS)
+                && supplies.countItem(Items.RAW_COPPER) >= 4 && supplies.countItem(Items.DIAMOND) == 1
+                && level.getBlockState(roofOre).is(Blocks.COAL_ORE),
+                "The portal mines and collects exposed ore while leaving the tunnel's covered interior intact");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void uphillCutBelowCanopy(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(10, 0, 10)).atY(84);
+        for (int row = 0; row <= 4; row++) {
+            var rail = start.south(row);
+            RailwayGameTests.straight(level, rail, 0);
+            for (int side = 2; side <= 5; side++) {
+                for (int height = 0; height <= 5; height++) {
+                    level.setBlockAndUpdate(rail.offset(side, height, 0), Blocks.DIRT.defaultBlockState());
+                }
+            }
+        }
+        for (int side = -1; side <= 1; side++) {
+            level.setBlockAndUpdate(start.offset(side, 4, 1), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(start.offset(side, 4, 2), Blocks.DIRT.defaultBlockState());
+            level.setBlockAndUpdate(start.offset(side, 5, 2), Blocks.GRASS_BLOCK.defaultBlockState());
+        }
+        var highBranch = start.south().above(12);
+        var lowBranch = start.south(2).above(11);
+        var rootedLog = start.south(4).above(5);
+        level.setBlockAndUpdate(highBranch, Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(lowBranch, Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(lowBranch.above(), Blocks.OAK_LEAVES.defaultBlockState());
+        level.setBlockAndUpdate(rootedLog.below(), Blocks.DIRT.defaultBlockState());
+        level.setBlockAndUpdate(rootedLog, Blocks.OAK_LOG.defaultBlockState());
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (int row = 0; row <= 4; row++) {
+                TrackWork.ballast(level, driver, start.south(row).below(), 0, TrainVehicle.BallastMode.WIDE, List.of());
+            }
+            for (int row = 0; row <= 3; row++) {
+                var rail = start.south(row);
+                for (int side = -1; side <= 1; side++) {
+                    test.assertTrue(level.getBlockState(rail.offset(side, 4, 0)).isAir()
+                        && level.getBlockState(rail.offset(side, 5, 0)).isAir(),
+                        "The open cut has no thin roofs beneath the tree canopy");
+                }
+                test.assertTrue(level.getBlockState(rail.east(3)).is(Blocks.COBBLESTONE)
+                    && level.getBlockState(rail.east(4).above(3)).is(Blocks.COBBLESTONE),
+                    "The stepped retaining wall has no gaps at the cleared rows");
+            }
+            test.assertTrue(level.getBlockState(highBranch).is(Blocks.OAK_LOG) && level.getBlockState(lowBranch).is(Blocks.OAK_LOG),
+                "A cut leaves the separate overhead branches for the treecutters");
+            test.assertTrue(level.getBlockState(rootedLog).is(Blocks.OAK_LOG) && level.getBlockState(rootedLog.below()).is(Blocks.DIRT),
+                "A trunk rooted on a roof still protects its ground");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void diagonalBridge(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(9, 142, 6));
+        var along = new BridgeAlignment(1, 1);
+        for (int row = -4; row <= 16; row++) {
+            var deck = along.row(start, row);
+            for (int x = -5; x <= 5; x++) {
+                level.setBlockAndUpdate(deck.east(x).below(8), Blocks.STONE.defaultBlockState());
+                if (row < 0 || row >= 12) level.setBlockAndUpdate(deck.east(x), Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (int x = -5; x <= 8; x++) RailwayGameTests.straight(level, start.offset(x, -7, 1), 4);
+        var lower = level.getBlockState(start.offset(1, -7, 1));
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            var crossing = BridgeWork.survey(level, start, along, 24);
+            test.assertTrue(crossing.depths().size() == 12 && crossing.design() == BridgeWork.Design.MASONRY,
+                "The bridge car surveys the diagonal even when another railway runs underneath");
+            var issue = BridgeWork.build(level, driver, List.of(), start, along, crossing, crossing.design());
+            test.assertTrue(issue == null, "The diagonal masonry bridge finds alternate bearing positions: " + issue);
+            test.assertTrue(level.getBlockState(start.offset(1, -7, 1)) == lower
+                && level.getBlockState(start.offset(1, -8, 1)).is(Blocks.STONE)
+                && level.getBlockState(start.offset(1, -4, 1)).isAir(),
+                "The lower railway, its footing, and its overhead clearance stay intact");
+            test.assertTrue(level.getBlockState(along.row(start, 3).below()).is(Blocks.STONE_BRICKS),
+                "The first bearing shifts past the lower railway");
+            for (int row = 4; row <= 8; row++) {
+                var deck = along.row(start, row);
+                test.assertTrue(level.getBlockState(deck.above()).is(Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get()),
+                    "Guard rails extend along the diagonal deck");
+                for (int side = -2; side <= 2; side++) {
+                    for (int depth = 1; depth <= 3; depth++) {
+                        test.assertTrue(level.getBlockState(deck.east(side).below(depth)).isAir(),
+                            "Five full rows are open for passage under the masonry bridge");
+                    }
+                }
+            }
+
+            var steel = start.above(26);
+            for (int row = -4; row <= 11; row++) {
+                var deck = along.row(steel, row);
+                for (int side = -3; side <= 3; side++) {
+                    level.setBlockAndUpdate(deck.east(side).below(13), Blocks.STONE.defaultBlockState());
+                    if (row < 0 || row >= 8) level.setBlockAndUpdate(deck.east(side), Blocks.STONE.defaultBlockState());
+                }
+            }
+            var lead = along.row(steel, -1).above();
+            RailwayGameTests.straight(level, lead, 6);
+            var car = new TrainVehicle(Trainmod.VEHICLES.get(TrainVehicle.Kind.BRIDGE_CAR).get(), level, TrainVehicle.Kind.BRIDGE_CAR);
+            car.cargo.addItem(Trainmod.STEEL_GIRDER.toStack());
+            var position = RailNetwork.locate(level, lead, TrackGeometry.origin(lead), new Vec3(1, 0, 1));
+            test.assertTrue(position != null, "The bridge work train has a diagonal approach");
+            issue = BridgeWork.ahead(level, driver, car, position, 0.25, 4);
+            var steelDeck = along.row(steel, 3);
+            var center = level.getBlockState(steelDeck);
+            var truss = level.getBlockState(steelDeck.below());
+            test.assertTrue(issue == null && center.is(Trainmod.WIDE_STEEL_GIRDER.get()) && center.getValue(WideGirder.DIAGONAL)
+                && truss.is(Trainmod.UNDERDECK_TRUSS.get()) && truss.getValue(UnderdeckTruss.ANGLED),
+                "The bridge car builds a diagonal steel deck and truss ahead of the train: " + issue);
+            for (int part = 0; part < WideGirder.DIAGONAL_PARTS; part++) {
+                var cell = WideGirder.cell(steelDeck, center, part);
+                test.assertTrue(level.getBlockState(cell) == center.setValue(WideGirder.PART, part)
+                    && WideGirder.center(cell, level.getBlockState(cell)).equals(steelDeck),
+                    "Every diagonal deck part belongs to the same rail section");
+            }
+            var oldDeck = steel.above(12);
+            var old = Trainmod.WIDE_STEEL_GIRDER.get().defaultBlockState().setValue(BridgeBlock.AXIS, Direction.Axis.Z);
+            RailwayGameTests.piece(level, oldDeck.above(), TrackGeometry.Kind.BRIDGE_STRAIGHT, 6, true);
+            for (int part = 0; part < 3; part++) {
+                level.setBlockAndUpdate(WideGirder.cell(oldDeck, old, part), old.setValue(WideGirder.PART, part));
+            }
+            var oldPosition = RailNetwork.locate(level, oldDeck.above(), TrackGeometry.origin(oldDeck.above()), new Vec3(1, 0, 1));
+            test.assertTrue(oldPosition != null, "The older staggered deck still carries diagonal rail");
+            BridgeWork.ahead(level, driver, car, oldPosition, 0.25, 4);
+            test.assertTrue(level.getBlockState(oldDeck).getValue(WideGirder.DIAGONAL),
+                "An active bridge car upgrades its older staggered steel deck");
+
+            var handPlaced = oldDeck.above(12);
+            var footing = handPlaced.below();
+            level.setBlockAndUpdate(footing, Blocks.STONE.defaultBlockState());
+            var kit = Trainmod.WIDE_STEEL_GIRDER.asItem();
+            driver.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(kit));
+            driver.setYRot(45);
+            kit.useOn(new UseOnContext(driver, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(footing).add(0, 0.5, 0), Direction.UP, footing, false)));
+            var placed = level.getBlockState(handPlaced);
+            test.assertTrue(placed.is(Trainmod.WIDE_STEEL_GIRDER.get()) && placed.getValue(WideGirder.DIAGONAL)
+                && placed.getValue(BridgeBlock.AXIS) == Direction.Axis.X,
+                "The wide deck kit can place the opposite diagonal by hand");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void diagonalPortals(GameTestHelper test) {
+        var level = test.getLevel();
+        var track = test.absolutePos(new BlockPos(19, 143, 6));
+        var along = new BridgeAlignment(-1, 1);
+        for (int row = 0; row <= 11; row++) {
+            var rail = along.row(track, row);
+            RailwayGameTests.straight(level, rail, 2);
+            for (int offset = -6; offset <= 6; offset++) {
+                var cell = TrackWork.slopeCell(rail, -1, -1, offset, true);
+                level.setBlockAndUpdate(cell.below(), Blocks.STONE.defaultBlockState());
+                if (Math.abs(offset) > 2) {
+                    for (int height = 0; height < 7; height++) {
+                        level.setBlockAndUpdate(cell.above(height), Blocks.STONE.defaultBlockState());
+                    }
+                } else {
+                    int bottom = row == 4 ? 6 : 4;
+                    int thickness = switch (row) {
+                        case 3, 6, 9 -> 2;
+                        case 4, 5, 7, 8 -> 4;
+                        default -> 0;
+                    };
+                    for (int height = bottom; height < bottom + thickness; height++) {
+                        level.setBlockAndUpdate(cell.above(height), Blocks.STONE.defaultBlockState());
+                    }
+                }
+            }
+        }
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (int row = 0; row <= 11; row++) {
+                TrackWork.ballast(level, driver, along.row(track, row).below(), 0, TrainVehicle.BallastMode.NARROW, List.of());
+            }
+            for (int row : new int[]{4, 8}) {
+                var entrance = along.row(track, row);
+                for (int offset = -2; offset <= 2; offset++) {
+                    var aisle = TrackWork.slopeCell(entrance, -1, -1, offset, true);
+                    test.assertTrue(level.getBlockState(aisle.above(4)).is(Blocks.STONE_BRICKS)
+                        && level.getBlockState(aisle.above(3)).isAir(), "The stepped portal crosses the whole diagonal opening");
+                }
+                test.assertTrue(level.getBlockState(TrackWork.slopeCell(entrance, -1, -1, 3, true)).is(Blocks.STONE_BRICKS),
+                    "The diagonal jamb closes the corner next to the rail opening");
+            }
+            for (int row : new int[]{2, 3, 9, 10}) {
+                var approach = along.row(track, row);
+                test.assertTrue(level.getBlockState(approach.above(4)).isAir()
+                    && level.getBlockState(TrackWork.slopeCell(approach, -1, -1, 3, true).above()).isAir(),
+                    "The diagonal approach clears thin aprons and the missed rock strip beside the wall");
+            }
+            test.assertTrue(level.getBlockState(along.row(track, 5).above(6)).is(Blocks.STONE)
+                && level.getBlockState(along.row(track, 6).above(4)).is(Blocks.STONE)
+                && level.getBlockState(along.row(track, 4).above(8)).is(Blocks.STONE),
+                "High and locally thin sections keep the natural roof of a continuous tunnel");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void diagonalWalls(GameTestHelper test) {
+        var level = test.getLevel();
+        var track = test.absolutePos(new BlockPos(11, 145, 11));
+        var ballast = Trainmod.BALLAST.get();
+        for (int row = 0; row <= 3; row++) {
+            var rail = track.offset(row, 0, row);
+            RailwayGameTests.straight(level, rail, 6);
+            level.setBlockAndUpdate(rail.below(), ballast.defaultBlockState().setValue(TrackBlock.ROTATION, 6));
+            for (int height = 4; height < 12; height++) {
+                for (int offset = 6; offset <= 14; offset++) {
+                    var bank = TrackWork.slopeCell(rail.above(height), -1, 1, offset, true);
+                    level.setBlockAndUpdate(bank, Blocks.STONE.defaultBlockState());
+                }
+            }
+            var toe = TrackWork.slopeCell(rail.below(20), 1, -1, 14, true);
+            level.setBlockAndUpdate(toe, Blocks.STONE.defaultBlockState());
+        }
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (int row = 0; row <= 3; row++) {
+                TrackWork.ballast(level, driver, track.offset(row, -1, row), 0, TrainVehicle.BallastMode.NARROW, List.of());
+            }
+            for (int row = 0; row <= 3; row++) {
+                var rail = track.offset(row, 0, row);
+                test.assertTrue(level.getBlockState(rail.offset(-3, 0, 3)).is(Blocks.COBBLESTONE)
+                    && level.getBlockState(rail.offset(-1, -1, 1)).is(Blocks.COBBLESTONE),
+                    "The diagonal upper wall and cave cap are continuous");
+                test.assertTrue(level.getBlockState(rail.offset(1, -2, -1)).is(Blocks.COBBLESTONE)
+                    && level.getBlockState(rail.offset(1, -1, -1)).isAir(),
+                    "The diagonal downhill wall starts one course lower");
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void ballastCrusher(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(8, 126, 8));
+        for (int row = -2; row <= 9; row++) RailwayGameTests.straight(level, start.south(row), 0);
+        var crusher = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CRUSHER, start);
+        var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, start.south(4));
+        var driver = test.makeMockServerPlayerInLevel();
+        try {
+            RailwayAdditionsGameTest.couple(driver, crusher, 1, regulator, -1);
+            crusher.cargo.addItem(new ItemStack(Items.COBBLESTONE));
+            crusher.cargo.addItem(new ItemStack(Items.GRAVEL));
+            test.assertTrue(java.util.stream.IntStream.range(0, 20).filter(BallastCrusher::scheduled).count() == 12,
+                "The crusher runs twelve processing cycles per second");
+            var fuel = new VehicleFuel();
+            test.assertTrue(!BallastCrusher.process(level, crusher, fuel) && crusher.cargo.countItem(Items.COBBLESTONE) == 1,
+                "An unfueled crusher leaves its input in place");
+            crusher.supplies.setItem(0, Trainmod.DIESEL_BUCKET.toStack());
+            test.assertTrue(BallastCrusher.process(level, crusher, fuel) && BallastCrusher.process(level, crusher, fuel),
+                "Diesel powers conversion of both inputs");
+            test.assertTrue(crusher.cargo.isEmpty() && crusher.supplies.getItem(0).is(Items.BUCKET)
+                && regulator.cargo.countItem(Trainmod.BALLAST.asItem()) == 2,
+                "The crusher returns the empty bucket and transfers ballast to the attached regulator");
+        } finally {
+            crusher.discard();
+            regulator.discard();
             level.getServer().getPlayerList().remove(driver);
         }
         test.succeed();
@@ -223,7 +936,7 @@ final class TerrainWorkGameTest {
             && nether.getBlockState(approachFire).is(Blocks.FIRE), "Both kinds of fire are present before the bridge survey");
         test.assertTrue(nether.getBlockState(roots).is(Blocks.CRIMSON_ROOTS) && nether.getBlockState(sprouts).is(Blocks.NETHER_SPROUTS),
             "The Nether forest plants are present before the bridge survey");
-        var stock = new SimpleContainer(9);
+        var stock = new SimpleContainer(8);
         stock.setItem(0, new ItemStack(Items.STONE, 64));
         stock.setItem(1, new ItemStack(Items.STONE_BRICKS, 64));
         stock.setItem(2, new ItemStack(Trainmod.RAIL.get(), 32));
@@ -235,24 +948,30 @@ final class TerrainWorkGameTest {
         var issue = BridgeWork.build(nether, engineer, List.of(stock), deck, Direction.SOUTH, crossing, crossing.design());
         test.assertTrue(issue != null && issue.key().equals("bridge_supplies") && nether.getBlockState(deck).is(Blocks.GRAVEL)
             && nether.getBlockState(deckFire).is(Blocks.FIRE) && nether.getBlockState(shoulder.above()).is(Blocks.WARPED_WART_BLOCK),
-            "An unfunded Nether crossing leaves the fire and terrain in place");
+            "An unfunded Nether crossing leaves the fire and terrain in place. Result: " + issue);
         stock.setItem(4, new ItemStack(Items.NETHER_BRICKS, 64));
         stock.setItem(5, new ItemStack(Items.NETHER_BRICKS, 64));
         stock.setItem(6, new ItemStack(Items.NETHER_BRICKS, 64));
         stock.setItem(7, new ItemStack(Items.NETHER_BRICKS, 64));
         issue = BridgeWork.build(nether, engineer, List.of(stock), deck, Direction.SOUTH, crossing, crossing.design());
         test.assertTrue(issue == null && nether.getBlockState(deck).is(Blocks.NETHER_BRICKS)
-            && nether.getBlockState(deck.below()).is(Blocks.NETHER_BRICKS) && stock.countItem(Items.STONE_BRICKS) == 64,
+            && nether.getBlockState(deck.below()).is(Blocks.NETHER_BRICKS)
+            && stock.countItem(Items.STONE_BRICKS) == 64 && stock.countItem(Items.STONE) == 64,
             "A funded Nether crossing uses Nether Bricks throughout its masonry. Result: " + issue);
         var bridgeRail = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get();
-        test.assertTrue(nether.getBlockState(deckFire).is(bridgeRail) && nether.getBlockState(footingFire).is(Blocks.STONE)
-            && nether.getBlockState(approachFire).isAir(), "The bridge clears fire from the deck, pier footing, and approach");
+        test.assertTrue(nether.getBlockState(deckFire).is(bridgeRail) && nether.getBlockState(footingFire).is(Blocks.NETHER_BRICKS)
+            && nether.getBlockState(footingFire.below()).is(Blocks.SOUL_SOIL)
+            && nether.getBlockState(approachFire).is(bridgeRail), "The bridge clears the fire and lays Nether Bricks down to the existing footing");
         test.assertTrue(nether.getBlockState(shoulder).is(Blocks.NETHER_BRICKS) && nether.getBlockState(shoulder.above()).isAir()
             && nether.getBlockState(shoulder.above(2)).isAir() && nether.getBlockState(raisedRailCell).is(bridgeRail),
             "The deck and rail continue through uneven terrain within the track clearance");
         test.assertTrue(nether.getBlockState(sprouts).isAir() && nether.getBlockState(roots).isAir()
-            && nether.getBlockState(roots.below()).is(Blocks.CRIMSON_NYLIUM) && nether.getBlockState(canopy).is(bridgeRail),
-            "The bridge clears roots, sprouts, and fungal canopy while keeping the solid bank");
+            && nether.getBlockState(roots.below()).is(Blocks.NETHER_BRICKS) && nether.getBlockState(canopy).is(bridgeRail),
+            "The bridge clears roots, sprouts, and fungal canopy where it extends the deck");
+        for (int row = 1; row <= 5; row++) {
+            test.assertTrue(nether.getBlockState(deck.south(row).below()).isAir(),
+                "A short Nether span extends far enough to leave five open rows");
+        }
         test.assertTrue(!nether.getEntitiesOfClass(ItemEntity.class, new AABB(deck).inflate(4),
             item -> item.getItem().is(Items.NETHERRACK) || item.getItem().is(Items.GRAVEL)).isEmpty(),
             "Excess excavated material drops beside the bridge when there is no freight space");

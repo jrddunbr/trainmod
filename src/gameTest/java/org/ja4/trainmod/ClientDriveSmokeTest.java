@@ -443,7 +443,7 @@ final class ClientDriveSmokeTest {
 
     private static boolean checkCreativeInventory(Minecraft client) {
         CreativeModeTabs.tryRebuildTabContents(client.level.enabledFeatures(), true, client.level.registryAccess());
-        var examples = Map.of("railway", "straight_rail", "rolling_stock", "locomotive", "signals", "switch_stand",
+        var examples = Map.of("railway", "switch_stand", "rolling_stock", "locomotive", "signals", "searchlight_signal",
             "power", "battery_pack", "stations", "station_platform", "decorations", "wreath");
         Set<Identifier> found = new HashSet<>();
         for (var entry : examples.entrySet()) {

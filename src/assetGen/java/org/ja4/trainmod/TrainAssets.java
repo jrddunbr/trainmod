@@ -597,6 +597,7 @@ public final class TrainAssets {
     private void infrastructure() throws IOException {
         signalCabin();
         bridgeModels();
+        bridgeFlag();
         catenaryTowers();
         for (String id : List.of("wood_trestle", "steel_girder", "stone_arch", "catenary_single",
             "catenary_double", "catenary_gantry")) {
@@ -756,12 +757,51 @@ public final class TrainAssets {
             }
             model(name, textures, wideGirderSection(part, 0));
             inventory.addAll(wideGirderSection(part, 16 * (part - WideGirder.CENTER)));
-            states.put("axis=z,part=" + part, bridgeVariant(Map.of("base", ref(name), "foot", ref(foot), "column", ref(column))));
-            states.put("axis=x,part=" + part, bridgeVariant(Map.of("base", directionRef(name, 90),
+            states.put("axis=z,part=" + part + ",diagonal=false", bridgeVariant(Map.of("base", ref(name), "foot", ref(foot), "column", ref(column))));
+            states.put("axis=x,part=" + part + ",diagonal=false", bridgeVariant(Map.of("base", directionRef(name, 90),
                 "foot", directionRef(foot, 90), "column", directionRef(column, 90))));
+        }
+        var empty = ref("wide_steel_girder_empty");
+        for (var axis : List.of("x", "z")) {
+            double yaw = axis.equals("z") ? 45 : -45;
+            String name = "wide_steel_girder_diagonal_" + axis;
+            model(name, textures, diagonalGirderDeck(yaw));
+            for (int part = 0; part < WideGirder.DIAGONAL_PARTS; part++) {
+                var base = part == WideGirder.CENTER ? ref(name) : empty;
+                states.put("axis=" + axis + ",part=" + part + ",diagonal=true",
+                    bridgeVariant(Map.of("base", base, "foot", empty, "column", empty)));
+                if (part >= 3) states.put("axis=" + axis + ",part=" + part + ",diagonal=false",
+                    bridgeVariant(Map.of("base", empty, "foot", empty, "column", empty)));
+            }
         }
         model("wide_steel_girder", textures, inventory);
         write("assets/trainmod/blockstates/wide_steel_girder.json", Map.of("variants", states));
+    }
+
+    private static List<Map<String, Object>> diagonalGirderDeck(double yaw) {
+        var boxes = new ArrayList<Map<String, Object>>();
+        double width = 16 * Math.sqrt(2);
+        double halfLength = 8 * Math.sqrt(2);
+        double first = 8 - halfLength, last = 8 + halfLength;
+        for (int side : new int[]{-1, 1}) {
+            double x = 8 + side * (width - 2);
+            boxes.add(rotated(x - 2, 8, first, x + 2, 9.5, last, "flange", 8, 8, 8, yaw, 0));
+            boxes.add(rotated(x - 1, 9.5, first, x + 1, 14.5, last, "metal", 8, 8, 8, yaw, 0));
+            boxes.add(rotated(x - 2, 14.5, first, x + 2, 16, last, "flange", 8, 8, 8, yaw, 0));
+        }
+        for (int tie = 0; tie < 4; tie++) {
+            double z = first + (tie + 0.5) * (last - first) / 4;
+            boxes.add(rotated(10 - width, 10.5, z - 0.65, 6 + width, 12, z + 0.65, "metal", 8, 8, 8, yaw, 0));
+            for (double x = 12 - width; x < 4 + width; x += 16) {
+                double end = Math.min(x + 16, 4 + width);
+                var plank = rotated(x, 12, z - 2, end, 16, z + 2, "tie", 8, 8, 8, yaw, 0);
+                plank.put("faces", Map.of("up", cubeUv("#tie", end - x, 4), "down", cubeUv("#tie", end - x, 4),
+                    "north", cubeUv("#tie", end - x, 4), "south", cubeUv("#tie", end - x, 4),
+                    "east", cubeUv("#tie", 4, 4), "west", cubeUv("#tie", 4, 4)));
+                boxes.add(plank);
+            }
+        }
+        return boxes;
     }
 
     private void underdeckTrussModels(Map<String, String> steel) throws IOException {
@@ -782,13 +822,52 @@ public final class TrainAssets {
                     }
                 }
                 String name = "underdeck_truss_" + part + "_" + (upper ? "upper" : "lower") + "_" + diagonal;
-                String variant = ",part=" + part + ",upper=" + upper + ",diagonal=" + diagonal;
+                String variant = ",part=" + part + ",upper=" + upper + ",diagonal=" + diagonal + ",angled=false";
                 model(name, steel, boxes);
                 states.put("axis=z" + variant, ref(name));
                 states.put("axis=x" + variant, directionRef(name, 90));
             }
         }
+        for (int part = 3; part < WideGirder.DIAGONAL_PARTS; part++) for (boolean upper : new boolean[]{true, false}) {
+            for (int diagonal = 0; diagonal < 3; diagonal++) for (var axis : List.of("x", "z")) {
+                states.put("axis=" + axis + ",part=" + part + ",upper=" + upper + ",diagonal=" + diagonal + ",angled=false",
+                    ref("wide_steel_girder_empty"));
+            }
+        }
+        for (var axis : List.of("x", "z")) for (boolean upper : new boolean[]{false, true}) {
+            for (int brace = 0; brace < 3; brace++) {
+                String name = "underdeck_truss_angled_" + axis + "_" + upper + "_" + brace;
+                model(name, steel, angledTruss(axis.equals("z") ? 45 : -45, upper, brace));
+                for (int part = 0; part < WideGirder.DIAGONAL_PARTS; part++) {
+                    states.put("axis=" + axis + ",part=" + part + ",upper=" + upper + ",diagonal=" + brace + ",angled=true",
+                        ref(part == WideGirder.CENTER ? name : "wide_steel_girder_empty"));
+                }
+            }
+        }
         write("assets/trainmod/blockstates/underdeck_truss.json", Map.of("variants", states));
+    }
+
+    private static List<Map<String, Object>> angledTruss(double yaw, boolean upper, int brace) {
+        var boxes = new ArrayList<Map<String, Object>>();
+        double width = 16 * Math.sqrt(2);
+        double reach = 8 * Math.sqrt(2);
+        double y = upper ? 16 - UnderdeckTruss.CHORD_THICKNESS : 0;
+        double top = y + UnderdeckTruss.CHORD_THICKNESS;
+        boxes.add(rotated(8 - width, y, 8 - reach, 8 + width, top, 12 - reach, "flange", 8, 8, 8, yaw, 0));
+        for (int side : new int[]{-1, 1}) {
+            double x = 8 + side * (width - 2);
+            boxes.add(rotated(x - 2, y, 8 - reach, x + 2, top, 8 + reach, "flange", 8, 8, 8, yaw, 0));
+            if (brace != UnderdeckTruss.NO_DIAGONAL) {
+                // Sample the brace beneath the 45-degree span in short sections so it meets the chord at each end.
+                for (int step = 0; step < 8; step++) {
+                    int rise = brace == UnderdeckTruss.RISING ? step * 2 : (7 - step) * 2;
+                    double z = 8 - reach + step * reach / 4;
+                    boxes.add(rotated(x - 1, rise, z, x + 1, rise + 2.2, z + reach / 4,
+                        "metal", 8, 8, 8, yaw, 0));
+                }
+            }
+        }
+        return boxes;
     }
 
     private static List<Map<String, Object>> wideGirderSupport(int part, int height) {
@@ -940,6 +1019,23 @@ public final class TrainAssets {
         write("assets/trainmod/blockstates/buffer_stop.json", Map.of("variants", states));
         item("buffer_stop", "block/buffer_stop");
         loot("buffer_stop", "trainmod:buffer_stop");
+    }
+
+    private void bridgeFlag() throws IOException {
+        String id = "bridge_flag";
+        var variants = new LinkedHashMap<String, Object>();
+        var colors = List.of("white_wool", "yellow_wool", "red_wool");
+        for (var design : BridgeWork.Design.values()) {
+            String name = id + "_" + design.id();
+            model(name, Map.of("pole", "minecraft:block/spruce_planks", "flag", "minecraft:block/" + colors.get(design.ordinal()),
+                "particle", "minecraft:block/spruce_planks"),
+                List.of(cube(7, 0, 7, 9, 15, 9, "pole"), cube(9, 9, 7.6, 15, 15, 8.4, "flag"),
+                    cube(15, 11, 7.6, 16, 15, 8.4, "flag")));
+            variants.putAll(stationFacing(name, "design=" + design.ordinal() + ","));
+        }
+        write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
+        item(id, "block/" + id + "_steel");
+        loot(id, "trainmod:" + id);
     }
 
     private static Map<String, Object> bufferPart(double x1, double y1, double z1, double x2, double y2,
@@ -1841,6 +1937,9 @@ public final class TrainAssets {
         recipe("tunnel_bore", 1, List.of("IBI", "PHP", "MLM"), Map.of("I", "iron_block", "B", "diamond_pickaxe",
             "P", "piston", "H", "hopper", "M", "minecart", "L", "trainmod:locomotive"));
         recipe("ballast_car", 1, List.of(" H ", "PFP"), Map.of("H", "hopper", "P", "piston", "F", "trainmod:flatcar"));
+        recipe("ballast_crusher", 1, List.of(" H ", "PBP", " F "), Map.of("H", "hopper", "P", "piston",
+            "B", "blast_furnace", "F", "trainmod:flatcar"));
+        recipe("bridge_flag", 4, List.of("SW", "S "), Map.of("S", "stick", "W", "#minecraft:wool"));
         recipe("bridge_car", 1, List.of("IPI", "BFB"), Map.of("I", "iron_ingot", "P", "piston",
             "B", "stone_bricks", "F", "trainmod:long_flatcar"));
         recipe("treecutters_passenger_car", 1, List.of("PPP", "F F", " C "),

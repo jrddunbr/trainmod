@@ -20,7 +20,10 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class ClientBridgeSmokeTest {
     private static final String SITE = System.getProperty("trainmod.clientBridgeSite");
-    private static final List<String> FILES = List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png");
+    private static final List<String> FILES = SITE == null
+        ? List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png", "bridge-wide-diagonal.png")
+        : List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png");
+    private static final BridgeAlignment DIAGONAL = new BridgeAlignment(1, 1);
     private static BlockPos site;
     private static boolean ready;
     private static boolean started;
@@ -82,7 +85,7 @@ final class ClientBridgeSmokeTest {
             String[] xyz = SITE.split(",");
             site = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
         }
-        for (int index = 0; index < FILES.size(); index++) {
+        for (int index = 0; index < 3; index++) {
             var start = sampleStart(index);
             int length = index == 2 ? 17 : 24;
             for (int x : new int[]{-2, 2}) for (int z = -2; z <= 30; z += 8) level.getChunkAt(start.offset(x, 0, z));
@@ -107,6 +110,32 @@ final class ClientBridgeSmokeTest {
             var issue = BridgeWork.build(level, player, List.of(), start, Direction.SOUTH, section, design);
             if (issue != null) throw new IllegalStateException(issue.message().getString());
         }
+        if (SITE == null) {
+            var start = sampleStart(3);
+            int length = 14;
+            for (int row = -4; row <= length + 4; row++) {
+                var deck = DIAGONAL.row(start, row);
+                for (int side = -6; side <= 6; side++) {
+                    var floor = deck.east(side).below(8);
+                    level.getChunkAt(floor);
+                    level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+                    for (int depth = 1; depth <= 6; depth++) {
+                        var material = row < 0 || row >= length ? Blocks.STONE : depth <= 5 ? Blocks.WATER : Blocks.AIR;
+                        level.setBlock(floor.above(depth), material.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    }
+                    if (row < 0 || row >= length) {
+                        level.setBlockAndUpdate(deck.east(side), Blocks.STONE.defaultBlockState());
+                        level.setBlockAndUpdate(deck.east(side).below(), Blocks.STONE.defaultBlockState());
+                    }
+                }
+            }
+            var survey = BridgeWork.survey(level, start, DIAGONAL, 24);
+            var issue = BridgeWork.build(level, player, List.of(), start, DIAGONAL, survey, BridgeWork.Design.STEEL);
+            if (issue != null) throw new IllegalStateException(issue.message().getString());
+            if (!level.getBlockState(DIAGONAL.row(start, 8)).getOptionalValue(WideGirder.DIAGONAL).orElse(false)) {
+                throw new IllegalStateException("Bridge preview has no wide diagonal deck");
+            }
+        }
         var tracks = site.south(11).above();
         var car = Trainmod.VEHICLES.get(TrainVehicle.Kind.BRIDGE_CAR).get().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
         if (car == null) throw new IllegalStateException("Unable to create bridge engineering car");
@@ -118,14 +147,16 @@ final class ClientBridgeSmokeTest {
     }
 
     private static BlockPos sampleStart(int index) {
+        if (index == 3) return site.west(20).south(104);
         return site.south(38 * index + (index == 2 && SITE != null ? 1 : 0));
     }
 
     private static void camera(ServerPlayer player, int index) {
-        var center = Vec3.atCenterOf(sampleStart(index).south(12));
+        var center = Vec3.atCenterOf(index == 3 ? DIAGONAL.row(sampleStart(index), 7) : sampleStart(index).south(12));
         var eye = switch (index) {
             case 0 -> center.add(16, 7, 10);
             case 1 -> center.add(15, 4, 6);
+            case 3 -> center.add(13, 8, -13);
             default -> center.add(14, 7, -7);
         };
         var direction = center.subtract(eye);
