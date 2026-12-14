@@ -1107,18 +1107,29 @@ final class TrafficControl extends SavedData {
                                           List<RailRouting.Goal> goals, List<RailRouting.Goal> reverseGoals, double trainLength,
                                           double frontLength, double rearLength, List<RailOccupancy.Range> occupied,
                                           Set<BlockPos> releasablePoints) {
-        return RailRouting.planService(level, start, goals, reverseGoals, trainLength, frontLength, rearLength, occupied, span -> {
-            var footprint = List.of(RailOccupancy.exactRange(level, span));
-            if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
-                && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
-            for (var point : approachPoints(level, span).entrySet()) {
-                var stand = pointDevice(point.getKey());
-                if ((stand == null || underManualControl(stand)
-                    || pointInterlocked(point.getKey()) && !releasablePoints.contains(point.getKey()))
-                    && !aligned(level, point.getKey(), point.getValue())) return false;
-            }
-            return true;
-        });
+        return RailRouting.planService(level, start, goals, reverseGoals, trainLength, frontLength, rearLength, occupied,
+            span -> serviceSpanAllowed(level, train, span, releasablePoints));
+    }
+
+    RailRouting.@Nullable Path passingRefuge(ServerLevel level, TrainVehicle train, RailNetwork.Position start,
+                                            int direction, RailRouting.Path passingTrack) {
+        var occupied = occupiedRoutes(level, train);
+        var main = passingTrack.spans().stream().map(span -> RailOccupancy.exactRange(level, span)).toList();
+        return RailRouting.passingRefuge(level, start, train.consistLength(level), train.automaticEndLength(level, direction) / 2,
+            main, occupied, span -> serviceSpanAllowed(level, train, span, Set.of()));
+    }
+
+    private boolean serviceSpanAllowed(ServerLevel level, TrainVehicle train, RailRouting.Span span, Set<BlockPos> releasablePoints) {
+        var footprint = List.of(RailOccupancy.exactRange(level, span));
+        if (manualInterlocks.values().stream().anyMatch(route -> route.train != null && !belongsToTrain(level, train, route.train)
+            && RailOccupancy.intersects(level, footprint, route.blocks))) return false;
+        for (var point : approachPoints(level, span).entrySet()) {
+            var stand = pointDevice(point.getKey());
+            if ((stand == null || underManualControl(stand)
+                || pointInterlocked(point.getKey()) && !releasablePoints.contains(point.getKey()))
+                && !aligned(level, point.getKey(), point.getValue())) return false;
+        }
+        return true;
     }
 
     boolean serviceRouteExists(ServerLevel level, TrainVehicle train, RailNetwork.Position front, RailNetwork.@Nullable Position rear,

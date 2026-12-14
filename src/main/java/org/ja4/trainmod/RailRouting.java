@@ -97,6 +97,7 @@ final class RailRouting {
     private record Step(RailNetwork.Rail rail, int direction, double entry, double cost, @Nullable Step previous,
                         @Nullable Path beforeReversal) {}
     private record TrainLength(double total, double front, double rear, List<Goal> reverseGoals) {}
+    private record RefugeStep(Step step, double clearLength, boolean separateTrack) {}
     private record Restrictions(Map<BlockPos, List<RailOccupancy.Range>> occupied, Map<BlockPos, List<RailOccupancy.Range>> work) {
         boolean clear(ServerLevel level, Step step, double to, double distance) {
             var active = work.get(step.rail.root());
@@ -109,6 +110,63 @@ final class RailRouting {
     }
 
     private RailRouting() {}
+
+    static @Nullable Path passingRefuge(ServerLevel level, RailNetwork.Position start, double trainLength, double nose,
+                                       List<RailOccupancy.Range> passingTrack, List<RailOccupancy.Range> occupied,
+                                       java.util.function.Predicate<Span> permitted) {
+        var restrictions = new Restrictions(index(occupied), index(TrackProtection.activeWork(level)));
+        var main = index(passingTrack);
+        var queue = new PriorityQueue<>(Comparator.comparingDouble((RefugeStep entry) -> entry.step.cost)
+            .thenComparing(entry -> entry.step.rail.root()).thenComparingInt(entry -> entry.step.rail.route()));
+        for (var step : startingSteps(level, start)) queue.add(new RefugeStep(step, 0, false));
+        Set<Entry> visited = new LinkedHashSet<>();
+        double required = trainLength + 2 * TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE;
+        Path best = null;
+        while (!queue.isEmpty()) {
+            var entry = queue.remove();
+            var step = entry.step;
+            if (step.cost > TrafficControl.DISPATCH_LOOKAHEAD
+                || best != null && step.cost > best.length + nose + TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE) break;
+            if (!visited.add(new Entry(Key.of(step.rail), step.direction, false))) continue;
+            boolean end = step.direction > 0;
+            double exit = end ? step.rail.path().length : 0;
+            var span = new Span(step.rail, step.entry, exit, step.direction);
+            var conflicts = main.getOrDefault(step.rail.root(), List.of());
+            var range = RailOccupancy.exactRange(level, span);
+            boolean shared = conflicts.stream().anyMatch(other -> range.intersects(level, other));
+            var state = level.getBlockState(step.rail.root());
+            boolean plain = !(state.getBlock() instanceof TrackBlock track) || !(track.kind.turnout() || track.kind.crossing());
+            double clear = !shared && plain ? entry.clearLength + span.length() : 0;
+            if (entry.separateTrack && clear >= required) {
+                double to = exit - step.direction * (clear - required);
+                if (usable(level, step, to, true, true, null, restrictions)
+                    && restrictions.clear(level, step, to, Double.POSITIVE_INFINITY)
+                    && permitted.test(new Span(step.rail, step.entry, to, step.direction))) {
+                    var refuge = trimEnd(path(step, to), nose + TrainVehicle.AUTOMATIC_TRAIN_CLEARANCE);
+                    if (best == null || refuge.length < best.length) best = refuge;
+                    continue;
+                }
+            }
+            if (!usable(level, step, exit, true, true, null, restrictions) || !permitted.test(span)) continue;
+            boolean separateTrack = entry.separateTrack;
+            if (state.getBlock() instanceof TrackBlock.Turnout && !conflicts.isEmpty()) {
+                separateTrack = conflicts.stream().allMatch(other -> other.route() >= 0 && other.route() != step.rail.route());
+            }
+            for (var next : RailNetwork.physicalConnections(level, step.rail, end)) {
+                queue.add(new RefugeStep(new Step(next.rail(), next.forward(), next.distance(),
+                    step.cost + span.length(), step, null), clear, separateTrack));
+            }
+        }
+        return best;
+    }
+
+    private static Path trimEnd(Path path, double length) {
+        var spans = new ArrayList<>(path.spans);
+        while (spans.getLast().length() <= length) length -= spans.removeLast().length();
+        var last = spans.removeLast();
+        spans.add(new Span(last.rail, last.from, last.to - last.direction * length, last.direction));
+        return new Path(List.copyOf(spans), spans.stream().mapToDouble(Span::length).sum());
+    }
 
     static RailNetwork.@Nullable Rail physical(ServerLevel level, Key key) {
         return RailNetwork.physicalRailsAt(level, key.root()).stream()
@@ -188,21 +246,7 @@ final class RailRouting {
         Set<Long> unloaded = new LinkedHashSet<>();
         var restrictions = forService ? new Restrictions(index(occupiedRoutes), index(TrackProtection.activeWork(level)))
             : new Restrictions(Map.of(), Map.of());
-        // A cab on the common approach can take either route before its wheels reach the points.
-        var routes = RailNetwork.physicalRailsAt(level, start.rail().root());
-        var current = routes.stream().filter(rail -> rail.route() == start.rail().route()).findFirst().orElse(null);
-        var point = start.point();
-        for (var rail : routes) {
-            double at = rail.project(point);
-            double dot = start.tangent().dot(rail.path().tangent(at));
-            boolean forward = dot >= 0;
-            if (rail != current) {
-                if (Math.abs(dot) <= 0.995 || rail.point(at).distanceToSqr(point) >= 0.01 * 0.01) continue;
-                // Routes toward the same exit must use the track the train already occupies.
-                if (current != null && rail.end(forward).distanceToSqr(current.end(start.forward() > 0)) < 1e-8) continue;
-            }
-            queue.add(new Step(rail, forward ? 1 : -1, at, 0, null, null));
-        }
+        queue.addAll(startingSteps(level, start));
         int visited = 0;
         while (!queue.isEmpty() && visited++ < MAX_RAILS) {
             Step step = queue.remove();
@@ -239,6 +283,26 @@ final class RailRouting {
             }
         }
         return new Search(null, unloaded);
+    }
+
+    private static List<Step> startingSteps(ServerLevel level, RailNetwork.Position start) {
+        // A cab on the common approach can take either route before its wheels reach the points.
+        var steps = new ArrayList<Step>();
+        var routes = RailNetwork.physicalRailsAt(level, start.rail().root());
+        var current = routes.stream().filter(rail -> rail.route() == start.rail().route()).findFirst().orElse(null);
+        var point = start.point();
+        for (var rail : routes) {
+            double at = rail.project(point);
+            double dot = start.tangent().dot(rail.path().tangent(at));
+            boolean forward = dot >= 0;
+            if (rail != current) {
+                if (Math.abs(dot) <= 0.995 || rail.point(at).distanceToSqr(point) >= 0.01 * 0.01) continue;
+                // Routes toward the same exit must use the track the train already occupies.
+                if (current != null && rail.end(forward).distanceToSqr(current.end(start.forward() > 0)) < 1e-8) continue;
+            }
+            steps.add(new Step(rail, forward ? 1 : -1, at, 0, null, null));
+        }
+        return steps;
     }
 
     private static Map<BlockPos, List<RailOccupancy.Range>> index(List<RailOccupancy.Range> ranges) {

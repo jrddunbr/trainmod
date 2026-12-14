@@ -1,6 +1,7 @@
 package org.ja4.trainmod;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -33,6 +34,13 @@ final class TrolleyOperation {
     private static final double STOP_TOLERANCE = 0.005;
     private static final double ARRIVAL_CHIME_DISTANCE = 8;
     private static final Codec<Map<UUID, UUID>> RIDERS = Codec.unboundedMap(UUIDUtil.STRING_CODEC, UUIDUtil.CODEC);
+
+    private record PassingMove(UUID opponent, RailRouting.Goal refuge) {
+        private static final Codec<PassingMove> CODEC = RecordCodecBuilder.create(i -> i.group(
+            UUIDUtil.CODEC.fieldOf("opponent").forGetter(PassingMove::opponent),
+            RailRouting.Goal.CODEC.fieldOf("refuge").forGetter(PassingMove::refuge)
+        ).apply(i, PassingMove::new));
+    }
 
     record Movement(int direction, double distance, double speedLimit, StationDestinations.@Nullable Stop announcement) {
         private static final Movement STOP = new Movement(0, 0, 0);
@@ -76,6 +84,8 @@ final class TrolleyOperation {
     private long nextSearch;
     private RailRouting.@Nullable Path path;
     private RailRouting.@Nullable Goal reverseAt;
+    private @Nullable PassingMove passing;
+    private @Nullable UUID trainBackingIntoSiding;
     private Set<Long> returnChunks = Set.of();
     private boolean changedEnds;
     private List<RailRouting.Goal> berths;
@@ -122,7 +132,7 @@ final class TrolleyOperation {
             return false;
         if (freight != null) freight.restart(trolley.loadedTrain(level).stream().map(TrainVehicle::getUUID).toList());
         TrafficControl.get(level).cancelCabApproach(level, trolley);
-        next = 0;
+        if (freight != null || next >= route.stops().size()) next = 0;
         running = true;
         automatic = true;
         crewAssigned = true;
@@ -187,7 +197,40 @@ final class TrolleyOperation {
 
     @Nullable UUID terminus() { return route == null || route.stops().isEmpty() ? null : route.stops().getLast(); }
 
-    @Nullable UUID destination() { return running && route != null && next < route.stops().size() ? route.stops().get(next) : null; }
+    @Nullable UUID nextScheduledStop() { return route != null && next < route.stops().size() ? route.stops().get(next) : null; }
+
+    @Nullable UUID destination() { return running ? nextScheduledStop() : null; }
+
+    private boolean recoverMissingStops(ServerLevel level, TrainVehicle train) {
+        if (route == null) return false;
+        var stations = StationDestinations.get(level);
+        Timetable.Route recovered = null;
+        for (var car : train.loadedTrain(level)) {
+            var candidate = car.installedTimetable();
+            if (car == train || candidate == null || !candidate.belongsTo(level) || !candidate.name().equals(route.name())
+                || candidate.loop() != route.loop() || candidate.stops().size() != route.stops().size()) continue;
+            boolean matches = true;
+            for (int i = 0; i < route.stops().size(); i++) {
+                var old = route.stops().get(i);
+                var replacement = candidate.stops().get(i);
+                if (stations.byId(replacement) == null || stations.byId(old) != null && !old.equals(replacement)) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (!matches) continue;
+            if (recovered != null && !recovered.equals(candidate)) return false;
+            recovered = candidate;
+        }
+        if (recovered == null) return false;
+        route = recovered;
+        train.shareTimetableProgress(level, route, next);
+        return true;
+    }
+
+    void followTimetableProgress(Timetable.Route active, int next) {
+        if (!automatic && active.equals(route)) this.next = next;
+    }
 
     boolean canBoard(TrainVehicle trolley, Player player) {
         return destination() != null && dwell > 0 && trolley.trafficSpeed() == 0 && player.getVehicle() == null;
@@ -246,7 +289,22 @@ final class TrolleyOperation {
         }
         if (TrolleyTickets.restoring(level, trolley.getUUID())) return Movement.STOP;
         if (searchingChunks.stream().anyMatch(chunk -> !level.areEntitiesLoaded(chunk))) return Movement.STOP;
+        if (trainBackingIntoSiding != null) {
+            if (level.getEntity(trainBackingIntoSiding) instanceof TrainVehicle other
+                && other.backingIntoSidingFor(level, trolley.getUUID())) {
+                status = "Waiting for the opposing train to clear the main track";
+                return Movement.STOP;
+            }
+            trainBackingIntoSiding = null;
+        }
         var station = StationDestinations.get(level).byId(destination);
+        if (station == null && recoverMissingStops(level, trolley)) {
+            station = StationDestinations.get(level).byId(nextScheduledStop());
+            path = null;
+            berths = null;
+            rearBerths = null;
+            nextSearch = 0;
+        }
         if (station == null) return unavailable(level, trolley,
             route.name() + " stop " + (next + 1) + " is missing. Reinstall the updated timetable.");
         if (berths == null) {
@@ -260,6 +318,9 @@ final class TrolleyOperation {
             }
         }
         var goals = berths == null ? List.of(new RailRouting.Goal(new RailRouting.Key(station.rail(), station.route()), station.distance(), 0)) : berths;
+        var frontGoals = goals;
+        var rearGoals = rearBerths == null ? goals : rearBerths;
+        if (passing != null) return passingMovement(level, trolley, front, rear, frontGoals, rearGoals, trainLength);
         boolean canChangeDirection = path == null && !departed && reverseAt == null && !changedEnds;
         var cursor = travel > 0 ? front : rear;
         if (reverseAt != null && atGoal(level, cursor, List.of(reverseAt))) {
@@ -274,8 +335,6 @@ final class TrolleyOperation {
             }
             return Movement.STOP;
         }
-        var frontGoals = goals;
-        var rearGoals = rearBerths == null ? goals : rearBerths;
         if (reverseAt == null && trolley.trafficSpeed() == 0
             && ((canChangeDirection || travel > 0) && atGoal(level, front, frontGoals)
                 || (canChangeDirection || travel < 0) && atGoal(level, rear, rearGoals))) {
@@ -304,6 +363,11 @@ final class TrolleyOperation {
                         reverseAt == null ? frontGoals : routeGoals, reverseAt == null ? rearGoals : routeGoals, reversalLength, List.of())
                     : dispatch.planService(level, trolley, front, rear, travel, canChangeDirection, routeGoals, reversalLength, List.of());
                 result = plan.search();
+                if (result.path() != null && plan.direction() == travel && reverseAt == null
+                    && trolley.stoppedTimetableService() != null
+                    && beginPassing(level, trolley, cursor, travel > 0 ? rear : front, result.path())) {
+                    return passingMovement(level, trolley, front, rear, frontGoals, rearGoals, trainLength);
+                }
             }
             if (result.path() == null && remaining == null && trolley.trafficSpeed() == 0) {
                 var recovered = trolley.roadLocomotive() ? null : dispatch.recoverServiceAlignment(level, trolley, front, rear, travel,
@@ -360,6 +424,103 @@ final class TrolleyOperation {
             return new Movement(movement.direction, movement.distance, movement.speedLimit, station);
         }
         return movement;
+    }
+
+    private boolean beginPassing(ServerLevel level, TrainVehicle train, RailNetwork.@Nullable Position leading,
+                                 RailNetwork.@Nullable Position backing, RailRouting.Path ahead) {
+        if (leading == null || backing == null) return false;
+        var dispatch = TrafficControl.get(level);
+        for (var entity : level.getAllEntities()) {
+            if (!(entity instanceof TrainVehicle other) || other == train) continue;
+            var service = other.stoppedTimetableService();
+            if (service == null || service.passing != null || service.reverseAt != null || service.dwell > 0) continue;
+            var opponent = other.serviceEnd(level, service.travel);
+            if (!facesOn(ahead, opponent)) continue;
+            var opposingPath = service.remainder(opponent);
+            if (opposingPath == null || !facesOn(opposingPath, leading)) continue;
+            var refuge = dispatch.passingRefuge(level, train, backing, -travel, opposingPath);
+            if (refuge == null) return false;
+            var otherBacking = other.serviceEnd(level, -service.travel);
+            var alternate = otherBacking == null ? null : dispatch.passingRefuge(level, other, otherBacking, -service.travel, ahead);
+            if (alternate != null && (alternate.length() < refuge.length() - 1e-5
+                || Math.abs(alternate.length() - refuge.length()) <= 1e-5 && other.getUUID().compareTo(train.getUUID()) < 0)) return false;
+            var last = refuge.spans().getLast();
+            passing = new PassingMove(other.getUUID(), new RailRouting.Goal(last.key(), last.to(), last.direction()));
+            service.trainBackingIntoSiding = train.getUUID();
+            dispatch.cancelCabApproach(level, other);
+            dispatch.changeServiceEnds(level, train);
+            travel = -travel;
+            path = refuge;
+            updateTickets(level, train, refuge.chunks());
+            return true;
+        }
+        return false;
+    }
+
+    boolean backingIntoSidingFor(ServerLevel level, TrainVehicle train, UUID opponent) {
+        return passing != null && passing.opponent.equals(opponent)
+            && (train.trafficSpeed() != 0 || !atGoal(level, train.serviceEnd(level, travel), List.of(passing.refuge)));
+    }
+
+    private static boolean facesOn(RailRouting.Path path, RailNetwork.@Nullable Position train) {
+        if (train == null) return false;
+        double distance = 0;
+        for (var span : path.spans()) {
+            if (distance > TrafficControl.DISPATCH_LOOKAHEAD) break;
+            if (span.key().equals(RailRouting.Key.of(train.rail())) && span.direction() != train.forward()) {
+                double at = span.rail().project(train.point());
+                if (span.contains(at) && distance + Math.abs(at - span.from()) <= TrafficControl.DISPATCH_LOOKAHEAD) return true;
+            }
+            distance += span.length();
+        }
+        return false;
+    }
+
+    private Movement passingMovement(ServerLevel level, TrainVehicle train, RailNetwork.Position front,
+                                     RailNetwork.@Nullable Position rear, List<RailRouting.Goal> frontGoals,
+                                     List<RailRouting.Goal> rearGoals, double length) {
+        var cursor = travel > 0 ? front : rear;
+        if (cursor == null || rear == null) return Movement.STOP;
+        var dispatch = TrafficControl.get(level);
+        long now = level.getGameTime();
+        if (atGoal(level, cursor, List.of(passing.refuge))) {
+            status = "Waiting in the siding for the opposing train";
+            if (now < nextSearch || train.trafficSpeed() != 0) return Movement.STOP;
+            nextSearch = now + 10;
+            var clear = dispatch.planFromEitherEnd(level, train, front, rear, -travel, false,
+                frontGoals, rearGoals, length, dispatch.occupiedRoutes(level, train)).search().path();
+            if (clear == null) return Movement.STOP;
+            if (level.getEntity(passing.opponent) instanceof TrainVehicle opponent) {
+                var other = opponent.loadedTrain(level).stream().flatMap(car -> RailOccupancy.train(level, car).stream()).toList();
+                var route = clear.spans().stream().map(span -> RailOccupancy.exactRange(level, span)).toList();
+                if (RailOccupancy.intersects(level, route, other)) return Movement.STOP;
+            }
+            dispatch.changeServiceEnds(level, train);
+            travel = -travel;
+            path = clear;
+            passing = null;
+            changedEnds = false;
+            nextSearch = 0;
+            updateTickets(level, train, clear.chunks());
+            return Movement.STOP;
+        }
+        var remaining = remainder(cursor);
+        if (remaining == null && now >= nextSearch) {
+            nextSearch = now + 10;
+            var goals = List.of(passing.refuge);
+            path = dispatch.planFromEitherEnd(level, train, front, rear, travel, false,
+                goals, goals, 0, dispatch.occupiedRoutes(level, train)).search().path();
+            if (path != null) updateTickets(level, train, path.chunks());
+            remaining = path;
+        }
+        if (remaining == null) {
+            status = "Waiting for the route into the siding";
+            return Movement.STOP;
+        }
+        status = "Backing into a siding to clear an opposing train";
+        var authority = RailRouting.continueLined(level, remaining, train.automaticEndLength(level, travel) / 2 + 0.15);
+        dispatch.prepareServiceRoute(level, train, authority, true);
+        return movementAuthority(level, train, authority, remaining.length());
     }
 
     private record FreightBerth(FreightSchedule.Site site, CargoStation.@Nullable Machine machine,
@@ -672,6 +833,8 @@ final class TrolleyOperation {
 
     private void resetReversal() {
         reverseAt = null;
+        passing = null;
+        trainBackingIntoSiding = null;
         returnChunks = Set.of();
         changedEnds = false;
     }
@@ -695,6 +858,7 @@ final class TrolleyOperation {
             // The final stop is also the first stop of the next circuit, with one dwell for both.
             if (route.loop()) next = 1;
         }
+        trolley.shareTimetableProgress(level, route, next);
         departed = false;
         arrivalChimed = false;
         path = null;
@@ -902,6 +1066,8 @@ final class TrolleyOperation {
         travel = input.getBooleanOr("Reversing", false) ? -1 : 1;
         reverseAt = input.read("TimetableReverseAt", RailRouting.Goal.CODEC).orElse(null);
         changedEnds = input.getBooleanOr("TimetableChangedEnds", false);
+        passing = input.read("TimetablePassing", PassingMove.CODEC).orElse(null);
+        trainBackingIntoSiding = input.read("TimetableYieldingTrain", UUIDUtil.CODEC).orElse(null);
         riders.putAll(input.read("TicketedRiders", RIDERS).orElse(Map.of()));
     }
 
@@ -921,6 +1087,8 @@ final class TrolleyOperation {
         output.putBoolean("Reversing", travel < 0);
         if (reverseAt != null) output.store("TimetableReverseAt", RailRouting.Goal.CODEC, reverseAt);
         if (changedEnds) output.putBoolean("TimetableChangedEnds", true);
+        if (passing != null) output.store("TimetablePassing", PassingMove.CODEC, passing);
+        if (trainBackingIntoSiding != null) output.store("TimetableYieldingTrain", UUIDUtil.CODEC, trainBackingIntoSiding);
         output.store("TicketedRiders", RIDERS, riders);
     }
 }

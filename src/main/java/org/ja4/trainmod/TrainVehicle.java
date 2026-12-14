@@ -1671,8 +1671,44 @@ final class TrainVehicle extends VehicleEntity {
 
     void installService(Timetable.Route route, int first) {
         if (trolley == null) return;
-        trolley.install(route, first);
+        route = route.named();
+        if (kind == Kind.TROLLEY && level() instanceof ServerLevel server) {
+            for (var car : loadedTrain(server)) {
+                if (car.kind == Kind.TROLLEY) car.trolley.install(route, first);
+            }
+        } else {
+            trolley.install(route, first);
+        }
         if (roadLocomotive()) seatInstalledConductor();
+    }
+
+    Timetable.@Nullable Route installedTimetable() {
+        return trolley == null ? null : trolley.installedRoute();
+    }
+
+    void shareTimetableProgress(ServerLevel level, Timetable.Route route, int next) {
+        if (kind != Kind.TROLLEY) return;
+        for (var car : loadedTrain(level)) {
+            if (car != this && car.kind == Kind.TROLLEY) car.trolley.followTimetableProgress(route, next);
+        }
+    }
+
+    @Nullable TrolleyOperation stoppedTimetableService() {
+        return trolleyRunning() && trolley.passengerService() && speed == 0 && !heldOnTrack() ? trolley : null;
+    }
+
+    boolean backingIntoSidingFor(ServerLevel level, UUID opponent) {
+        return trolleyRunning() && trolley.backingIntoSidingFor(level, this, opponent);
+    }
+
+    RailNetwork.@Nullable Position serviceEnd(ServerLevel level, int direction) {
+        var train = consist(level);
+        if (train == null) return null;
+        if (roadLocomotive()) return automaticLead(train, direction);
+        var opposite = train.getLast();
+        return direction > 0 ? cursor()
+            : opposite.vehicle != this && opposite.vehicle.kind == Kind.TROLLEY && opposite.movement < 0
+                ? opposite.vehicle.cursor() : null;
     }
 
     private void seatInstalledConductor() {
@@ -1778,9 +1814,8 @@ final class TrainVehicle extends VehicleEntity {
 
     private void updateTimetableDisplay(ServerLevel level, @Nullable TrainVehicle service) {
         var coach = timetableCoach(level, service);
-        var route = coach == null ? null : coach.trolley.installedRoute();
         entityData.set(TIMETABLE_NAME, coach == null ? "" : coach.trolley.serviceName());
-        var next = service == null ? route == null ? null : route.stops().getFirst() : service.trolley.destination();
+        var next = coach == null ? null : coach.trolley.nextScheduledStop();
         var station = next == null ? null : StationDestinations.get(level).cabById(next);
         String freight = service == null ? "" : service.trolley.freightDestination(level);
         entityData.set(TIMETABLE_NEXT_STOP, !freight.isEmpty() ? Optional.of(Component.literal(freight))

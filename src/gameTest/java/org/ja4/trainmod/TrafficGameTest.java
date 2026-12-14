@@ -1153,6 +1153,105 @@ final class TrafficGameTest {
         });
     }
 
+    static void recoverTimetable(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 25);
+        var first = station(test, root.south(6), "First");
+        var repairedStop = station(test, root.south(19), "Repaired stop");
+        var dimension = level.dimension().identifier();
+        var stale = new Timetable.Route(dimension, List.of(first, UUID.randomUUID(), first), true, "Cedar Local");
+        var repaired = new Timetable.Route(dimension, List.of(first, repairedStop, first), true, "Cedar Local");
+        var front = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(6));
+        var back = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(3));
+        var reverse = back.cursor();
+        back.moveToRail(new RailNetwork.Position(reverse.rail(), reverse.distance(), -reverse.forward()));
+        front.installService(stale, 0);
+        back.installService(repaired, 0);
+        var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+            net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess());
+        front.addAdditionalSaveData(output);
+        output.putInt("NextStop", 1);
+        front.readAdditionalSaveData(net.minecraft.world.level.storage.TagValueInput.create(
+            net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), output.buildResult()));
+        var operator = test.makeMockServerPlayerInLevel();
+        couple(operator, front, 1, back, 1);
+        test.assertTrue(front.trailingConsist(level).contains(back), "Both copies are on the same consist");
+        operator.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        clickLever(front, operator);
+        test.runAtTickTime(18, () -> {
+            test.assertTrue(front.trolleyRunning() && repaired.equals(front.installedTimetable())
+                && front.nextTimetableStop().orElseThrow().getString().equals("Repaired stop"),
+                "A matching copy on the other cab repairs a stale station ID and resumes at the saved stop. "
+                    + front.trolleyDriverStatus());
+            clickLever(front, operator);
+            front.installService(repaired, 1);
+            test.assertTrue(front.installedTimetable().equals(back.installedTimetable())
+                && back.installedTimetable().stops().getFirst().equals(repairedStop),
+                "Installing from either cab updates the whole coupled timetable");
+            front.discard();
+            back.discard();
+            level.getServer().getPlayerList().remove(operator);
+            test.succeed();
+        });
+    }
+
+    static void headOnMeet(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(10, 22, 3));
+        var end = root.south(35);
+        var kind = TrackGeometry.Kind.TURNOUT_PARALLEL;
+        RailwayGameTests.piece(level, root, kind, 0, false);
+        RailwayGameTests.piece(level, end, kind, 8, true);
+        CatenaryPowerGameTest.straightLine(level, root, -20, -1);
+        CatenaryPowerGameTest.straightLine(level, root, 9, 26);
+        CatenaryPowerGameTest.straightLine(level, root.west(3), 9, 26);
+        CatenaryPowerGameTest.straightLine(level, root, 36, 69);
+        var ctc = TrafficControl.get(level);
+        var board = root.east(5);
+        level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var tower = ctc.towerAt(board);
+        for (var point : List.of(root, end)) {
+            var stand = point.east();
+            level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+            test.assertTrue(ctc.pair(level, stand, tower, point, 0, 0, 0), "Pair each passing-track switch");
+        }
+
+        var southStop = root.south(65);
+        var northStop = root.north(15);
+        var south = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.south(43));
+        var north = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, root.south(51));
+        var reverse = north.cursor();
+        north.moveToRail(new RailNetwork.Position(reverse.rail(), reverse.distance(), -reverse.forward()));
+        var operator = test.makeMockPlayer(GameType.SURVIVAL);
+        var southId = station(test, southStop, "South terminal");
+        var northId = station(test, northStop, "North terminal");
+        var dimension = level.dimension().identifier();
+        var southRoute = new Timetable.Route(dimension, List.of(southId, southId), false, "Southbound");
+        var northRoute = new Timetable.Route(dimension, List.of(northId, northId), false, "Northbound");
+        south.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
+        north.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
+        south.installService(southRoute, 0);
+        north.installService(northRoute, 0);
+        south.toggleTrolley(level, operator);
+        north.toggleTrolley(level, operator);
+        boolean[] usedSiding = {false};
+        test.onEachTick(() -> {
+            if (south.getX() < root.getX() - 1) usedSiding[0] = true;
+        });
+        test.succeedWhen(() -> {
+            test.assertTrue(usedSiding[0]
+                && south.position().distanceToSqr(TrackGeometry.origin(southStop)) < 0.0001
+                && north.position().distanceToSqr(TrackGeometry.origin(northStop)) < 0.0001,
+                "The southbound backs into the passing track and both trains resume their timetables. "
+                    + south.trolleyDriverStatus() + " / " + north.trolleyDriverStatus()
+                    + " at " + south.position() + " / " + north.position());
+            south.discard();
+            north.discard();
+        });
+    }
+
     static void trolleyPassingTrack(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(10, 105, 9));
