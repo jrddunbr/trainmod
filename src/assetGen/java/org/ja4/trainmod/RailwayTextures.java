@@ -100,7 +100,7 @@ final class RailwayTextures {
             case STRAIGHT_12 -> "12";
             case BRIDGE_STRAIGHT -> "B";
             case CURVE_SMALL, TURNOUT_45, WYE, TURNOUT_PARALLEL, SCISSORS -> "S";
-            case CURVE_MEDIUM, CURVE_MEDIUM_GRADE, TURNOUT_45_MEDIUM, WYE_MEDIUM -> "M";
+            case CURVE_MEDIUM, CURVE_MEDIUM_GRADE, TURNOUT_45_MEDIUM, WYE_MEDIUM, SCISSORS_MEDIUM -> "M";
             case CURVE_LARGE, CURVE_LARGE_GRADE, TURNOUT_45_LARGE, TURNOUT_PARALLEL_LONG, SCISSORS_LONG -> "L";
             case TURNOUT_45_COMPACT -> "C";
             default -> "";
