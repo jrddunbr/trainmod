@@ -36,6 +36,7 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RailBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.RailShape;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -62,6 +63,7 @@ final class RailwayGameTests {
 
     private static final List<Case> TESTS = List.of(
         new Case("connections", RailwayGameTests::connections),
+        new Case("railway_map_colors", RailwayGameTests::railwayMapColors),
         new Case("custom_railcar", CustomRailcarGameTest::run),
         new Case("railcar_operations_api", CustomRailcarGameTest::operations),
         new Case("refrigeration_car", RefrigerationCarGameTest::run, 1250),
@@ -267,6 +269,33 @@ final class RailwayGameTests {
             event.registerTest(test.id(), new FunctionGameTestInstance(function,
                 new TestData<>(environment, TEST_PLOT, test.timeout, 1, true)));
         }
+    }
+
+    private static void railwayMapColors(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos pos = test.absolutePos(BlockPos.ZERO);
+        for (var track : Trainmod.TRACK.values()) {
+            for (var condition : TrackBlock.Condition.values()) {
+                var state = track.get().defaultBlockState().setValue(TrackBlock.CONDITION, condition);
+                test.assertTrue(state.getMapColor(level, pos) != MapColor.NONE, state + " should be visible on maps");
+            }
+        }
+        for (var block : List.of(Trainmod.BALLAST, Trainmod.CARGO_STATION_RAIL, Trainmod.CROSSING_FLAT, Trainmod.CROSSING_RAMP,
+            Trainmod.TURNTABLE, Trainmod.WOOD_TRESTLE, Trainmod.STEEL_GIRDER, Trainmod.WIDE_STEEL_GIRDER,
+            Trainmod.UNDERDECK_TRUSS, Trainmod.STONE_ARCH)) {
+            var state = block.get().defaultBlockState();
+            test.assertTrue(state.getMapColor(level, pos) != MapColor.NONE, state + " should be visible on maps");
+        }
+        var platformColors = List.of(Trainmod.STATION_PLATFORM, Trainmod.DARK_WOOD_PLATFORM, Trainmod.STONE_PLATFORM)
+            .stream().map(block -> block.get().defaultBlockState().getMapColor(level, pos)).toList();
+        var terrainColors = List.of(MapColor.NONE, MapColor.GRASS, MapColor.DIRT, MapColor.STONE, MapColor.SAND);
+        test.assertTrue(platformColors.stream().noneMatch(terrainColors::contains),
+            "Station platforms should have map colors distinct from common terrain");
+        for (var block : List.of(Trainmod.STATION_PLATFORM_EDGE, Trainmod.DARK_WOOD_PLATFORM_EDGE, Trainmod.STONE_PLATFORM_EDGE)) {
+            test.assertTrue(block.get().defaultBlockState().getMapColor(level, pos) == MapColor.COLOR_ORANGE,
+                "Station platform edges should retain their orange stripe on vanilla-color maps");
+        }
+        test.succeed();
     }
 
     private static void connections(GameTestHelper test) {

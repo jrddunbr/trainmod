@@ -24,6 +24,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -55,7 +56,7 @@ class TrackBlock extends Block {
     final TrackGeometry.Kind kind;
 
     TrackBlock(TrackGeometry.Kind kind, Properties properties) {
-        super(properties);
+        super(properties.mapColor(state -> trackMapColor(kind, state)));
         this.kind = kind;
         registerDefaultState(defaultBlockState().setValue(indexProperty(), 0).setValue(HAND, ChestType.LEFT)
             .setValue(CONDITION, kind == TrackGeometry.Kind.UNBALLASTED_STRAIGHT ? Condition.UNBALLASTED : Condition.BALLASTED)
@@ -82,8 +83,17 @@ class TrackBlock extends Block {
     int index(BlockState state) { return state.getValue(indexProperty()); }
 
     static boolean ballasted(BlockState state) {
-        return state.getBlock() instanceof TrackBlock track && track.kind.hasBallast() && !CargoStation.Track.ballastFree(state)
+        return state.getBlock() instanceof TrackBlock track && ballasted(track.kind, state);
+    }
+
+    private static boolean ballasted(TrackGeometry.Kind kind, BlockState state) {
+        return kind.hasBallast() && !CargoStation.Track.ballastFree(state)
             && (state.getValue(CONDITION) == Condition.BALLASTED || netherBallasted(state));
+    }
+
+    private static MapColor trackMapColor(TrackGeometry.Kind kind, BlockState state) {
+        if (!ballasted(kind, state)) return MapColor.COLOR_BROWN;
+        return netherBallasted(state) ? MapColor.NETHER : MapColor.COLOR_GRAY;
     }
 
     static boolean netherBallasted(BlockState state) {

@@ -22,6 +22,7 @@ import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.EventPriority;
@@ -105,11 +106,12 @@ public final class Trainmod {
                 .toArray(net.minecraft.world.level.block.Block[]::new)));
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
-        BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new, p -> p.strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+        BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new,
+            p -> p.mapColor(MapColor.STONE).strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
     static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
-        p -> new CrossingDeck(p, false), p -> p.strength(1.8f).sound(SoundType.STONE).noOcclusion());
+        p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
-        p -> p.strength(1.8f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<CrossingGate> CROSSING_GATE = BLOCKS.registerBlock("crossing_gate", CrossingGate::new,
         p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CrossingGate.Warning>> CROSSING_GATE_ENTITY =
@@ -117,7 +119,8 @@ public final class Trainmod {
     static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> CROSSING_BELL = sound("crossing_bell");
 
     static final DeferredBlock<Turntable> TURNTABLE = BLOCKS.registerBlock("turntable", Turntable::new,
-        p -> p.strength(3, 9).sound(SoundType.STONE).noOcclusion().dynamicShape().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.mapColor(MapColor.STONE).strength(3, 9).sound(SoundType.STONE).noOcclusion().dynamicShape()
+            .pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredItem<Turntable.Kit> TURNTABLE_KIT = ITEMS.registerItem("turntable",
         p -> new Turntable.Kit(TURNTABLE.get(), p.useBlockDescriptionPrefix()));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Turntable.Machine>> TURNTABLE_ENTITY =
@@ -292,17 +295,23 @@ public final class Trainmod {
     static final DeferredBlock<SignalCabin> SIGNAL_CABIN =
         BLOCKS.registerBlock("signal_cabin", SignalCabin::new, p -> p.strength(2.5f).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM = BLOCKS.registerBlock("station_platform",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
+        p -> p.mapColor(MapColor.COLOR_LIGHT_GRAY).strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM_EDGE = BLOCKS.registerBlock("station_platform_edge",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM = BLOCKS.registerBlock("dark_wood_station_platform",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
+        p -> p.mapColor(MapColor.TERRACOTTA_RED).strength(1.5f).sound(SoundType.WOOD).noOcclusion());
     static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM_EDGE = BLOCKS.registerBlock("dark_wood_station_platform_edge",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.WOOD).noOcclusion());
     static final DeferredBlock<StationFurniture> STONE_PLATFORM = BLOCKS.registerBlock("stone_station_platform",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
+        p -> p.mapColor(MapColor.CLAY).strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> STONE_PLATFORM_EDGE = BLOCKS.registerBlock("stone_station_platform_edge",
-        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p), p -> p.strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.STONE).noOcclusion());
     static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
@@ -326,17 +335,17 @@ public final class Trainmod {
     static final DeferredItem<Item> GOLDEN_TICKET = ITEMS.registerItem("golden_ticket", p ->
         new Item(p.stacksTo(1).rarity(net.minecraft.world.item.Rarity.UNCOMMON)));
     static final DeferredBlock<BridgeBlock> WOOD_TRESTLE = bridge("wood_trestle", BridgeBlock.Kind.TRESTLE,
-        net.minecraft.world.level.block.SoundType.WOOD);
+        SoundType.WOOD, MapColor.WOOD);
     static final DeferredBlock<BridgeBlock> STEEL_GIRDER = bridge("steel_girder", BridgeBlock.Kind.GIRDER,
-        net.minecraft.world.level.block.SoundType.METAL);
+        SoundType.METAL, MapColor.METAL);
     static final DeferredBlock<WideGirder> WIDE_STEEL_GIRDER = BLOCKS.registerBlock("wide_steel_girder", WideGirder::new,
-        p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().dynamicShape()
+        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(SoundType.METAL).noOcclusion().dynamicShape()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredBlock<UnderdeckTruss> UNDERDECK_TRUSS = BLOCKS.registerBlock("underdeck_truss", UnderdeckTruss::new,
-        p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion()
+        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(SoundType.METAL).noOcclusion()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredBlock<BridgeBlock> STONE_ARCH = bridge("stone_arch", BridgeBlock.Kind.STONE,
-        net.minecraft.world.level.block.SoundType.STONE);
+        SoundType.STONE, MapColor.STONE);
     static final DeferredBlock<CatenaryTower> CATENARY_SINGLE = tower("catenary_single", CatenaryTower.Kind.SINGLE);
     static final DeferredBlock<CatenaryTower> CATENARY_DOUBLE = tower("catenary_double", CatenaryTower.Kind.DOUBLE);
     static final DeferredBlock<CatenaryTower> CATENARY_GANTRY = tower("catenary_gantry", CatenaryTower.Kind.GANTRY);
@@ -359,8 +368,9 @@ public final class Trainmod {
         SOUNDS.register("station_chime", () -> net.minecraft.sounds.SoundEvent.createFixedRangeEvent(
             net.minecraft.resources.Identifier.fromNamespaceAndPath(ID, "station_chime"), 28));
 
-    private static DeferredBlock<BridgeBlock> bridge(String id, BridgeBlock.Kind kind, net.minecraft.world.level.block.SoundType sound) {
-        return BLOCKS.registerBlock(id, p -> new BridgeBlock(kind, p), p -> p.strength(2.5f).sound(sound).noOcclusion().dynamicShape());
+    private static DeferredBlock<BridgeBlock> bridge(String id, BridgeBlock.Kind kind, SoundType sound, MapColor color) {
+        return BLOCKS.registerBlock(id, p -> new BridgeBlock(kind, p),
+            p -> p.mapColor(color).strength(2.5f).sound(sound).noOcclusion().dynamicShape());
     }
 
     private static DeferredBlock<CatenaryTower> tower(String id, CatenaryTower.Kind kind) {
