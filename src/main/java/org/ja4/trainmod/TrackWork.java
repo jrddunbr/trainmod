@@ -40,8 +40,8 @@ import org.jspecify.annotations.Nullable;
 final class TrackWork {
     static final int BORE_CUT_WIDTH = 3;
     static final int BORE_CUT_HEIGHT = 4;
-    private static final int RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.STRAIGHT);
-    private static final int BRIDGE_RAILS_PER_BLOCK = TrackMaterials.railsFor(TrackGeometry.Kind.BRIDGE_STRAIGHT);
+    private static final int RAILS_PER_BATCH = TrackMaterials.railsFor(TrackGeometry.Kind.STRAIGHT);
+    private static final int GUARD_RAILS = TrackMaterials.railsFor(TrackGeometry.Kind.BRIDGE_STRAIGHT) - RAILS_PER_BATCH;
     static final int BALLAST_DEPTH = 4;
     static final int BALLAST_PORTIONS = 8;
 
@@ -197,15 +197,11 @@ final class TrackWork {
         List<SimpleContainer> gondolas = trailing.stream().map(car -> car.cargo).toList();
         var inventory = new WorkCargo();
         boolean usesSupplies = !driver.hasInfiniteMaterials();
+        int trackBlocks = lay && usesSupplies ? 1 : 0;
         var supplyCargo = bore.boreSupplyCargo(level, gondolas);
-        if (lay && usesSupplies) {
-            int rails = bridge ? BRIDGE_RAILS_PER_BLOCK : RAILS_PER_BLOCK;
-            if (!inventory.supply(bore.supplies, TrainVehicle.RAIL_SUPPLY, supplyCargo, Trainmod.RAIL.get(), rails)) {
-                return new Issue("bore_need_rail", rails);
-            }
-            if (!inventory.supply(bore.supplies, TrainVehicle.TIE_SUPPLY, supplyCargo, Trainmod.TIE_BUNDLE.get(), 1)) {
-                return new Issue("bore_need_ties");
-            }
+        if (trackBlocks > 0) {
+            var issue = stageBoreTrack(bore, supplyCargo, inventory, trackBlocks, bridge ? GUARD_RAILS : 0);
+            if (issue != null) return issue;
             if (needsStone && !inventory.supply(bore.supplies, TrainVehicle.STONE_SUPPLY, supplyCargo, Items.COBBLESTONE, 1)) {
                 return new Issue("bore_need_stone");
             }
@@ -246,18 +242,31 @@ final class TrackWork {
         if (lay) changes.put(next, Trainmod.TRACK.get(trackKind).get().segment(rotation, true, 0));
         var lining = BoreLining.seal(level, cut, wet, continuation, railFloors, changes);
         if (usesSupplies) {
-            var issue = BoreLining.supply(bore, supplyCargo, inventory, lining);
+            var issue = BoreLining.supply(bore, supplyCargo, inventory, lining, changes);
             if (issue != null) return issue;
         }
         List<SimpleContainer> cargo = new ArrayList<>(gondolas);
         cargo.add(bore.cargo);
         cargo.add(bore.overflow);
-        return finishExcavation(level, driver, bore, next, cut, changes, inventory, cargo, protectedFloors);
+        return finishExcavation(level, driver, bore, next, cut, changes, inventory, cargo, protectedFloors, trackBlocks);
+    }
+
+    static @Nullable Issue stageBoreTrack(TrainVehicle bore, List<SimpleContainer> cargo, WorkCargo inventory,
+                                          int blocks, int guardRails) {
+        int batches = Math.ceilDiv(blocks - bore.boreTrackCredit(), TrackMaterials.STRAIGHT_YIELD);
+        int rails = batches * RAILS_PER_BATCH + guardRails;
+        if (!inventory.supply(bore.supplies, TrainVehicle.RAIL_SUPPLY, cargo, Trainmod.RAIL.get(), rails)) {
+            return new Issue("bore_need_rail", rails);
+        }
+        if (!inventory.supply(bore.supplies, TrainVehicle.TIE_SUPPLY, cargo, Trainmod.TIE_BUNDLE.get(), batches)) {
+            return new Issue("bore_need_ties");
+        }
+        return null;
     }
 
     static Issue finishExcavation(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos next,
                                   Set<BlockPos> cut, Map<BlockPos, BlockState> changes, WorkCargo inventory,
-                                  List<SimpleContainer> cargo, Set<BlockPos> protectedFloors) {
+                                  List<SimpleContainer> cargo, Set<BlockPos> protectedFloors, int trackBlocks) {
         for (BlockPos cell : List.copyOf(changes.keySet())) {
             if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
             if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
@@ -303,6 +312,7 @@ final class TrackWork {
         }
         if (!apply(level, driver, changes, level.getBlockState(foundation))) return at("bore_place_denied", next);
         inventory.commit();
+        bore.spendBoreTrackCredit(trackBlocks);
         bore.markBoreCut();
         return null;
     }

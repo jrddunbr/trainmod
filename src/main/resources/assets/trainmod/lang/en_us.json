@@ -566,6 +566,7 @@
   "message.trainmod.helix_materials": "The helix needs %s Rising Medium 45° Curves and %s stone bricks.",
   "message.trainmod.helix_site": "Cannot build the helix beyond the world boundary at %s.",
   "message.trainmod.bore_lining_supplies": "Tunnel lining needs %s × %s",
+  "message.trainmod.bore_need_panels": "Tunnel lining needs %s more panels. Load glass or cobblestone.",
   "menu.trainmod.cargo_filter_help": "Click with a sample. Right-click to clear.",
   "message.trainmod.track_plan_site": "The track ghost overlaps another plan or extends outside the buildable area.",
   "message.trainmod.track_plan_saved": "Track ghost saved",

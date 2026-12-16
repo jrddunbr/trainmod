@@ -33,14 +33,19 @@ final class WorkCargo {
     }
 
     boolean supply(List<SimpleContainer> cargo, ItemLike ingredient, int count) {
+        return takeUpTo(cargo, ingredient, count) == count;
+    }
+
+    int takeUpTo(List<SimpleContainer> cargo, ItemLike ingredient, int count) {
         Item item = ingredient.asItem();
+        int remaining = count;
         for (var inventory : cargo) {
-            for (int i = 0; count > 0 && i < inventory.getContainerSize(); i++) {
-                count -= take(inventory, i, item, count);
+            for (int i = 0; remaining > 0 && i < inventory.getContainerSize(); i++) {
+                remaining -= take(inventory, i, item, remaining);
             }
-            if (count == 0) break;
+            if (remaining == 0) break;
         }
-        return count == 0;
+        return count - remaining;
     }
 
     boolean collect(List<SimpleContainer> cargo, ItemStack drop) {

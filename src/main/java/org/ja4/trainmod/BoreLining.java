@@ -1,5 +1,6 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,7 @@ import org.jspecify.annotations.Nullable;
 
 final class BoreLining {
     private static final int LAVA_FEED_HEIGHT = 8;
-    record Supplies(int glass, int bricks, int stone) {}
+    record Supplies(List<BlockPos> panels, int bricks, int stone) {}
 
     private BoreLining() {}
 
@@ -56,7 +57,8 @@ final class BoreLining {
 
     static Supplies seal(ServerLevel level, Set<BlockPos> cut, Map<BlockPos, Integer> wetCut, Set<BlockPos> continuation,
                          Set<BlockPos> railFloors, Map<BlockPos, BlockState> changes) {
-        int glass = 0, bricks = 0, stone = catchRoofLava(level, cut, changes);
+        var panels = new ArrayList<BlockPos>();
+        int bricks = 0, stone = catchRoofLava(level, cut, changes);
         for (var row : wetCut.entrySet()) {
             BlockPos cell = row.getKey();
             boolean ring = Math.floorMod(row.getValue(), 4) == 0;
@@ -84,7 +86,7 @@ final class BoreLining {
                         }
                     }
                 } else {
-                    glass++;
+                    panels.add(boundary);
                 }
             }
         }
@@ -106,7 +108,7 @@ final class BoreLining {
                 }
             }
         }
-        return new Supplies(glass, bricks, stone);
+        return new Supplies(panels, bricks, stone);
     }
 
     static boolean roofLava(ServerLevel level, BlockPos floor) {
@@ -162,15 +164,20 @@ final class BoreLining {
     }
 
     static TrackWork.@Nullable Issue supply(TrainVehicle bore, List<SimpleContainer> cargo,
-                                            WorkCargo inventory, Supplies lining) {
-        if (!inventory.supply(cargo, Items.GLASS, lining.glass())) {
-            return new TrackWork.Issue("bore_lining_supplies", lining.glass(), new ItemStack(Items.GLASS).getHoverName());
-        }
+                                            WorkCargo inventory, Supplies lining, Map<BlockPos, BlockState> changes) {
         if (!inventory.supply(cargo, Items.STONE_BRICKS, lining.bricks())) {
             return new TrackWork.Issue("bore_lining_supplies", lining.bricks(), new ItemStack(Items.STONE_BRICKS).getHoverName());
         }
         if (!inventory.supply(bore.supplies, TrainVehicle.STONE_SUPPLY, cargo, Items.COBBLESTONE, lining.stone())) {
             return new TrackWork.Issue("bore_need_stone");
+        }
+        int glass = inventory.takeUpTo(cargo, Items.GLASS, lining.panels().size());
+        int cobble = lining.panels().size() - glass;
+        if (!inventory.supply(bore.supplies, TrainVehicle.STONE_SUPPLY, cargo, Items.COBBLESTONE, cobble)) {
+            return new TrackWork.Issue("bore_need_panels", cobble);
+        }
+        for (int panel = glass; panel < lining.panels().size(); panel++) {
+            changes.put(lining.panels().get(panel), Blocks.COBBLESTONE.defaultBlockState());
         }
         return null;
     }

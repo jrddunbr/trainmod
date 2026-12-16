@@ -1853,7 +1853,7 @@ public final class TrainAssets {
         recipe("switch_stand", 1, List.of(" T ", " L ", " I "), Map.of("T", "redstone_torch", "L", "lever", "I", "iron_ingot"));
         recipe("signal_cabin", 1, List.of("III", "IDI", "III"), Map.of("I", "iron_ingot", "D", "iron_door"));
         recipe("steel_girder", 4, List.of("III", " I ", "III"), Map.of("I", "iron_ingot"));
-        recipe("wide_steel_girder", 1, List.of(" T ", "G G"), Map.of("T", "trainmod:tie_bundle", "G", "trainmod:steel_girder"));
+        recipe("wide_steel_girder", 2, List.of(" T ", "G G"), Map.of("T", "trainmod:tie_bundle", "G", "trainmod:steel_girder"));
         recipe("fuel_generator", 1, List.of("IRI", "CFC", "III"),
             Map.of("I", "iron_ingot", "R", "redstone", "C", "copper_ingot", "F", "furnace"));
         recipe("battery_pack", 1, List.of("ICI", "CRC", "ICI"),

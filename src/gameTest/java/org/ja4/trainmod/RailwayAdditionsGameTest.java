@@ -1092,6 +1092,8 @@ final class RailwayAdditionsGameTest {
         }
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, start.south(2));
         var driver = test.makeMockServerPlayerInLevel();
+        test.assertTrue(regulator.ballastMode() == TrainVehicle.BallastMode.TRACK_ONLY, "New regulators default to Track Only");
+        for (int step = 0; step < 2; step++) regulator.cycleBallastMode();
         regulator.regulate(level, driver, start.below());
         test.assertTrue(level.getBlockState(start.below()).is(Blocks.SAND), "An empty regulator leaves the rail bed untouched");
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 2));
@@ -1166,9 +1168,10 @@ final class RailwayAdditionsGameTest {
         var menu = new BallastRegulatorMenu(1, driver.getInventory(), regulator.cargo, regulator);
         test.assertTrue(!menu.working() && menu.clickMenuButton(driver, BallastRegulatorMenu.TOGGLE_WORK) && menu.working(),
             "The cargo screen can activate the regulator");
-        test.assertTrue(menu.mode() == TrainVehicle.BallastMode.NARROW && menu.clickMenuButton(driver, BallastRegulatorMenu.CYCLE_MODE)
+        test.assertTrue(menu.mode() == TrainVehicle.BallastMode.NARROW
+            && menu.clickMenuButton(driver, BallastRegulatorMenu.CYCLE_MODE)
             && menu.mode() == TrainVehicle.BallastMode.WIDE,
-            "The cargo screen toggles the regulator from narrow to wide");
+            "The cargo screen allows switching from Narrow to Wide");
         level.setBlockAndUpdate(wide.east(), Blocks.WILDFLOWERS.defaultBlockState());
         level.setBlockAndUpdate(wide.west(), Blocks.LEAF_LITTER.defaultBlockState());
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 3));
@@ -1300,8 +1303,6 @@ final class RailwayAdditionsGameTest {
             level.setBlockAndUpdate(cell, level.getBlockState(cell).setValue(TrackBlock.CONDITION, TrackBlock.Condition.UNBALLASTED));
         }
         var pushed = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, pushTrack.south(2));
-        pushed.cycleBallastMode();
-        pushed.cycleBallastMode();
         pushed.toggleBallastWork(driver);
         pushed.cargo.setItem(0, new ItemStack(Items.GRAVEL));
         for (int tick = 0; tick < 12; tick++) {
@@ -1327,7 +1328,7 @@ final class RailwayAdditionsGameTest {
 
         var player = test.makeMockServerPlayerInLevel();
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, start.south(2));
-        regulator.cycleBallastMode();
+        for (int step = 0; step < 3; step++) regulator.cycleBallastMode();
         regulator.toggleBallastWork(player);
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 64));
         for (int tick = 0; tick < 24; tick++) {
@@ -1470,8 +1471,6 @@ final class RailwayAdditionsGameTest {
         var guarded = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, protectedStart.north(3));
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, protectedStart.north(6));
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 2));
-        regulator.cycleBallastMode();
-        regulator.cycleBallastMode();
         couple(protectedDriver, guarded, -1, regulator, 1);
         protectedDriver.setPos(regulator.position());
         regulator.interact(protectedDriver, InteractionHand.MAIN_HAND, Vec3.ZERO);
@@ -1572,6 +1571,7 @@ final class RailwayAdditionsGameTest {
         for (int i = 1; i <= 9; i++) RailwayGameTests.straight(level, bridge.south(i), 0);
         var engine = RailwayGameTests.vehicle(level, TrainVehicle.Kind.LOCOMOTIVE, low.north(2));
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, low.north(5));
+        for (int step = 0; step < 2; step++) regulator.cycleBallastMode();
         engine.supplies.setItem(0, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 32));
         couple(driver, engine, -1, regulator, 1);
@@ -1793,10 +1793,9 @@ final class RailwayAdditionsGameTest {
             couple(driver, gondola, -1, flatcar, 1);
             test.assertTrue(gondola.coupledId(1) == flatcar.getId(), "The sorted track supplies can ride in a coupled flatcar");
             bore.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 1));
-            gondola.cargo.setItem(0, new ItemStack(Trainmod.RAIL.get(), 5));
-            gondola.cargo.setItem(1, new ItemStack(Trainmod.TIE_BUNDLE.get(), 2));
-            flatcar.cargo.setItem(0, new ItemStack(Trainmod.RAIL.get(), 6));
-            flatcar.cargo.setItem(1, new ItemStack(Trainmod.TIE_BUNDLE.get(), 2));
+            gondola.cargo.setItem(0, new ItemStack(Trainmod.RAIL.get(), 3));
+            flatcar.cargo.setItem(0, new ItemStack(Trainmod.RAIL.get(), 2));
+            flatcar.cargo.setItem(1, new ItemStack(Trainmod.TIE_BUNDLE.get()));
             flatcar.cargo.setItem(2, new ItemStack(Items.COBBLESTONE));
             driver.setPos(bore.position());
             bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
@@ -1820,8 +1819,8 @@ final class RailwayAdditionsGameTest {
                 && bore.supplies.getItem(TrainVehicle.BORE_FUEL_SLOT).is(Items.BUCKET)
                 && gondola.cargo.countItem(Trainmod.RAIL.get()) == 0
                 && gondola.cargo.countItem(Trainmod.TIE_BUNDLE.get()) == 0
-                && gondola.cargo.countItem(Items.COBBLESTONE) == 0 && flatcar.cargo.isEmpty(),
-                "Four sections spend twelve rails, four tie bundles, and one cobblestone across the three cars");
+                && gondola.cargo.countItem(Items.COBBLESTONE) == 0 && flatcar.cargo.isEmpty() && bore.boreTrackCredit() == 0,
+                "Four sections spend two running rails, four guard rails, one tie bundle, and one cobblestone");
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 8 && level.getBlockState(branch).isAir(),
                 "The excavation follows logs above and diagonally beyond its face");
             double clearance = (bore.kind.width + pig.getBbWidth()) / 2;
@@ -2188,7 +2187,7 @@ final class RailwayAdditionsGameTest {
         var player = test.makeMockServerPlayerInLevel();
         test.runAtTickTime(4, () -> {
             couple(player, regulator, -1, crew, 1);
-            regulator.cycleBallastMode();
+            for (int step = 0; step < 3; step++) regulator.cycleBallastMode();
             regulator.toggleBallastWork(player);
             regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 16));
             for (int i = 1; i < regulator.cargo.getContainerSize(); i++) {

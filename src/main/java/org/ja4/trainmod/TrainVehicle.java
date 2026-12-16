@@ -180,7 +180,7 @@ final class TrainVehicle extends VehicleEntity {
 
         private static final BallastMode[] MODES = values();
 
-        static BallastMode byId(int id) { return id >= 0 && id < MODES.length ? MODES[id] : NARROW; }
+        static BallastMode byId(int id) { return id >= 0 && id < MODES.length ? MODES[id] : TRACK_ONLY; }
 
         BallastMode next() { return MODES[(ordinal() + 1) % MODES.length]; }
 
@@ -401,12 +401,13 @@ final class TrainVehicle extends VehicleEntity {
     private PartMotion boreTireMotion = new PartMotion(0);
     private PartMotion boreCutterMotion = new PartMotion(0);
     private boolean boreCutThisTick;
+    private int boreTrackCredit;
     private float boreTurn;
     private float previousBoreTurn;
     private boolean boardFront;
     private final java.util.Map<UUID, Integer> sneakBoarders = new java.util.HashMap<>();
     private boolean working;
-    private BallastMode ballastMode = BallastMode.NARROW;
+    private BallastMode ballastMode = BallastMode.TRACK_ONLY;
     private boolean uphillBallast = true;
     private @Nullable BallastMode netherBallastMode;
     private int netherBallastRemainder;
@@ -2739,7 +2740,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     BallastMode ballastMode() {
-        return level().dimension() == Level.NETHER && netherBallastMode != null ? netherBallastMode : ballastMode.forLevel(level());
+        if (level().dimension() != Level.NETHER) return ballastMode;
+        return netherBallastMode != null ? netherBallastMode : BallastMode.NETHER;
     }
 
     boolean ballastWorking() { return working; }
@@ -3179,6 +3181,12 @@ final class TrainVehicle extends VehicleEntity {
         return inventories;
     }
 
+    int boreTrackCredit() { return boreTrackCredit; }
+
+    void spendBoreTrackCredit(int blocks) {
+        boreTrackCredit = Math.floorMod(boreTrackCredit - blocks, TrackMaterials.STRAIGHT_YIELD);
+    }
+
     List<SimpleContainer> boreSupplyCargo(ServerLevel level, List<SimpleContainer> trailing) {
         if (!working) return trailing;
         var inventories = new LinkedHashSet<>(trailing);
@@ -3507,8 +3515,11 @@ final class TrainVehicle extends VehicleEntity {
             entityData.set(CRANE_ENABLED, working);
             craneOwner = input.read("CraneOwner", UUIDUtil.CODEC).orElse(null);
         }
+        if (kind == Kind.TUNNEL_BORE) {
+            boreTrackCredit = Math.clamp(input.getIntOr("BoreTrackCredit", 0), 0, TrackMaterials.STRAIGHT_YIELD - 1);
+        }
         if (kind == Kind.BALLAST_CAR) {
-            int legacyMode = input.getBooleanOr("WideBallast", false) ? BallastMode.WIDE.ordinal() : BallastMode.NARROW.ordinal();
+            int legacyMode = input.getBooleanOr("WideBallast", false) ? BallastMode.WIDE.ordinal() : BallastMode.TRACK_ONLY.ordinal();
             ballastMode = BallastMode.byId(input.getIntOr("BallastMode", legacyMode));
             uphillBallast = input.getBooleanOr("UphillBallast", true);
             netherBallastMode = input.getInt("NetherBallastMode").map(id ->
@@ -3562,6 +3573,7 @@ final class TrainVehicle extends VehicleEntity {
         }
         output.putBoolean("Working", treecuttersCrew != null ? treecuttersActive() : working);
         if (craneOwner != null) output.store("CraneOwner", UUIDUtil.CODEC, craneOwner);
+        if (kind == Kind.TUNNEL_BORE && boreTrackCredit > 0) output.putInt("BoreTrackCredit", boreTrackCredit);
         if (kind == Kind.BALLAST_CAR) {
             output.putInt("BallastMode", ballastMode.ordinal());
             if (!uphillBallast) output.putBoolean("UphillBallast", false);

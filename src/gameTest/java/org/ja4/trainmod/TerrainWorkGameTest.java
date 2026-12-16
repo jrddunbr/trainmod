@@ -15,6 +15,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.minecraft.world.level.GameType;
@@ -31,6 +33,122 @@ import net.neoforged.neoforge.common.util.FakePlayerFactory;
 final class TerrainWorkGameTest {
     private TerrainWorkGameTest() {}
 
+    static void boreTrackCredit(GameTestHelper test) {
+        var level = test.getLevel();
+        var approach = test.absolutePos(new BlockPos(8, 95, 8));
+        RailwayGameTests.straight(level, approach, 0);
+        for (int row = 1; row <= 9; row++) {
+            level.setBlockAndUpdate(approach.south(row).below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(approach.south(row).above(2), Blocks.STONE.defaultBlockState());
+        }
+        var type = Trainmod.VEHICLES.get(TrainVehicle.Kind.TUNNEL_BORE).get();
+        var bore = new TrainVehicle(type, level, TrainVehicle.Kind.TUNNEL_BORE);
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        driver.setPos(Vec3.atBottomCenterOf(approach.west(4)));
+        try {
+            bore.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 2));
+            bore.supplies.setItem(TrainVehicle.TIE_SUPPLY, new ItemStack(Trainmod.TIE_BUNDLE.get()));
+            var origin = RailNetwork.advanceBore(level, RailwayGameTests.at(level, approach), 0.7);
+            var issue = TrackWork.extendIfNeeded(level, driver, bore, origin, 0, List.of());
+            test.assertTrue(issue == null && RailNetwork.railAt(level, approach.south()) != null
+                && bore.boreTrackCredit() == 3 && bore.supplies.isEmpty(),
+                "The first dry block buys a four-block batch for two rails and one tie bundle: " + issue);
+            var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            bore.addAdditionalSaveData(save);
+            var restored = new TrainVehicle(type, level, TrainVehicle.Kind.TUNNEL_BORE);
+            restored.readAdditionalSaveData(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), save.buildResult()));
+            test.assertTrue(restored.boreTrackCredit() == 3 && restored.supplies.isEmpty(),
+                "Reload restores the three prepaid blocks");
+            var obstruction = approach.south(2).above(2);
+            level.setBlockAndUpdate(obstruction, Blocks.BEDROCK.defaultBlockState());
+            origin = RailNetwork.advanceBore(level, RailwayGameTests.at(level, approach.south()), 0.7);
+            issue = TrackWork.extendIfNeeded(level, driver, restored, origin, 0, List.of());
+            test.assertTrue(issue != null && issue.key().equals("bore_unbreakable")
+                && restored.boreTrackCredit() == 3 && restored.supplies.isEmpty()
+                && RailNetwork.railAt(level, approach.south(2)) == null && level.getBlockState(obstruction).is(Blocks.BEDROCK),
+                "Bedrock leaves the track, supplies and saved credit untouched: " + issue);
+            level.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+            for (int row = 2; row <= 4; row++) {
+                origin = RailNetwork.advanceBore(level, RailwayGameTests.at(level, approach.south(row - 1)), 0.7);
+                issue = TrackWork.extendIfNeeded(level, driver, restored, origin, 0, List.of());
+                test.assertTrue(issue == null && RailNetwork.railAt(level, approach.south(row)) != null
+                    && restored.boreTrackCredit() == 4 - row, "The bore spends one saved block of credit at row " + row + ": " + issue);
+            }
+            origin = RailNetwork.advanceBore(level, RailwayGameTests.at(level, approach.south(4)), 0.7);
+            restored.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 2));
+            issue = TrackWork.extendIfNeeded(level, driver, restored, origin, 0, List.of());
+            test.assertTrue(issue != null && issue.key().equals("bore_need_ties") && restored.boreTrackCredit() == 0
+                && restored.supplies.getItem(TrainVehicle.RAIL_SUPPLY).getCount() == 2
+                && RailNetwork.railAt(level, approach.south(5)) == null,
+                "The fifth block needs a fresh batch and a missing tie bundle leaves the staged rails untouched");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
+    static void steelRiverCrossing(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absolutePos(new BlockPos(9, 170, 7));
+        int length = 8;
+        int depthToBed = 12;
+        for (int row = -4; row < length + 4; row++) {
+            var deck = start.south(row);
+            boolean river = row >= 0 && row < length;
+            for (int side = -2; side <= 2; side++) {
+                var cell = deck.east(side);
+                level.setBlockAndUpdate(cell.below(depthToBed), Blocks.STONE.defaultBlockState());
+                for (int depth = river ? 2 : 0; depth < depthToBed; depth++) {
+                    level.setBlock(cell.below(depth), (river ? Blocks.WATER : Blocks.STONE).defaultBlockState(),
+                        Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                }
+            }
+        }
+        var recipes = level.getServer().getRecipeManager();
+        var iron = new ItemStack(Items.IRON_INGOT);
+        var empty = ItemStack.EMPTY;
+        var girderInput = CraftingInput.of(3, 3, List.of(iron, iron, iron, empty, iron, empty, iron, iron, iron));
+        var girders = recipes.getRecipeFor(RecipeType.CRAFTING, girderInput, level).orElseThrow().value().assemble(girderInput);
+        var ties = new ItemStack(Trainmod.TIE_BUNDLE.get());
+        var deckInput = CraftingInput.of(3, 2, List.of(empty, ties, empty, girders, empty, girders));
+        var decks = recipes.getRecipeFor(RecipeType.CRAFTING, deckInput, level).orElseThrow().value().assemble(deckInput);
+        test.assertTrue(girders.is(Trainmod.STEEL_GIRDER.asItem()) && girders.getCount() == 4
+            && decks.is(Trainmod.WIDE_STEEL_GIRDER.asItem()) && decks.getCount() == 2,
+            "Seven iron make four girders, which craft into four wide decks");
+
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        try {
+            var crossing = BridgeWork.survey(level, start, Direction.SOUTH);
+            test.assertTrue(crossing.design() == BridgeWork.Design.STEEL && crossing.depths().size() == length,
+                "The deep river calls for eight steel sections: " + crossing);
+            var stock = new SimpleContainer(9);
+            stock.setItem(0, decks.copyWithCount(length));
+            stock.setItem(1, new ItemStack(Trainmod.RAIL.get(), length * 4));
+            stock.setItem(2, ties.copyWithCount(length));
+            var issue = BridgeWork.build(level, driver, List.of(stock), start, Direction.SOUTH, crossing, crossing.design());
+            test.assertTrue(issue != null && stock.getItem(0).getCount() == length
+                && level.getBlockState(start).isAir() && level.getBlockState(start.below(2)).is(Blocks.WATER),
+                "Missing pier bricks leave the river and deck stock untouched");
+            for (int slot = 3; slot < stock.getContainerSize(); slot++) stock.setItem(slot, new ItemStack(Items.STONE_BRICKS, 64));
+            issue = BridgeWork.build(level, driver, List.of(stock), start, Direction.SOUTH, crossing, crossing.design());
+            test.assertTrue(issue == null && stock.getItem(0).isEmpty() && stock.getItem(1).isEmpty() && stock.getItem(2).isEmpty()
+                && stock.countItem(Items.STONE_BRICKS) < 6 * 64, "Survival construction spends the deck kits, reinforced track and pier bricks: " + issue);
+            for (int row = 0; row < length; row++) {
+                var deck = start.south(row);
+                test.assertTrue(level.getBlockState(deck).is(Trainmod.WIDE_STEEL_GIRDER.get())
+                    && level.getBlockState(deck.above()).is(Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get())
+                    && RailNetwork.railAt(level, deck.above()) != null, "The river crossing has usable reinforced rail at row " + row);
+            }
+            test.assertTrue(level.getBlockState(start.south(length / 2).below(2)).is(Blocks.WATER),
+                "Water remains under the open span");
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
+        test.succeed();
+    }
+
     static void submergedBore(GameTestHelper test) {
         var level = test.getLevel();
         var start = test.absolutePos(new BlockPos(8, 44, 7));
@@ -46,12 +164,19 @@ final class TerrainWorkGameTest {
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, start.north(5));
         regulator.moveToRail(RailNetwork.advance(level, bore.cursor(), -(bore.kind.length + regulator.kind.length) / 2));
         var driver = test.makeMockServerPlayerInLevel();
-        GameType.CREATIVE.updatePlayerAbilities(driver.getAbilities());
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
         regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 64));
         regulator.toggleBallastWork(driver);
         RailwayAdditionsGameTest.couple(driver, bore, -1, regulator, 1);
         test.assertTrue(bore.coupledId(1) == regulator.getId(), "The work train couples a stocked regulator behind the bore");
         driver.setPos(bore.position());
+        bore.supplies.setItem(TrainVehicle.RAIL_SUPPLY, new ItemStack(Trainmod.RAIL.get(), 8));
+        bore.supplies.setItem(TrainVehicle.TIE_SUPPLY, new ItemStack(Trainmod.TIE_BUNDLE.get(), 4));
+        bore.supplies.setItem(TrainVehicle.STONE_SUPPLY, new ItemStack(Items.COBBLESTONE, 64));
+        for (int slot = 0; slot < 4; slot++) {
+            bore.cargo.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+            bore.cargo.setItem(slot + 4, new ItemStack(Items.STONE_BRICKS, 64));
+        }
         bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         test.assertTrue(driver.startRiding(bore), "Board the bore at the submerged approach");
         try {
@@ -61,14 +186,15 @@ final class TerrainWorkGameTest {
             }
             test.assertTrue(bore.getZ() > start.getZ() + 6, "The bore advances from existing track into a water-filled cut");
             test.assertTrue(level.getBlockState(dryBulkhead).isAir(), "The bore removes its temporary cap after the water has drained");
+            test.assertTrue(bore.supplies.getItem(TrainVehicle.STONE_SUPPLY).getCount() < 64, "The cut spends cobblestone");
             for (int row = 1; row <= 6; row++) {
                 var rail = start.south(row);
-                var lining = Math.floorMod(rail.getZ(), 4) == 0 ? Blocks.STONE_BRICKS : Blocks.GLASS;
+                var lining = Math.floorMod(rail.getZ(), 4) == 0 ? Blocks.STONE_BRICKS : Blocks.COBBLESTONE;
                 test.assertTrue(RailNetwork.railAt(level, rail) != null, "The cut retains usable track at row " + row);
                 test.assertTrue(level.getBlockState(rail.east(2).above()).is(lining)
                     && level.getBlockState(rail.west(2).above()).is(lining)
                     && level.getBlockState(rail.above(4)).is(lining),
-                    "Glass and support rings form the side walls and roof at row " + row);
+                    "Cobblestone and support rings form the side walls and roof at row " + row);
                 test.assertTrue(level.getFluidState(rail.above()).isEmpty() && level.getFluidState(rail.east()).isEmpty(),
                     "The tunnel interior is dry at row " + row);
                 level.scheduleTick(rail.east(3).above(), net.minecraft.world.level.material.Fluids.WATER, 1);
@@ -454,6 +580,7 @@ final class TerrainWorkGameTest {
                 }
             }
             var menu = new BallastRegulatorMenu(1, driver.getInventory(), car.cargo, car);
+            for (int step = 0; step < 2; step++) car.cycleBallastMode();
             test.assertTrue(menu.uphill() && menu.clickMenuButton(driver, BallastRegulatorMenu.TOGGLE_UPHILL) && !menu.uphill(),
                 "New regulators enable uphill work and the cargo menu can turn it off");
             var save = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
@@ -875,7 +1002,7 @@ final class TerrainWorkGameTest {
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, rail);
         var driver = test.makeMockServerPlayerInLevel();
         try {
-            for (int step = 0; step < 3; step++) regulator.cycleBallastMode();
+            regulator.cycleBallastMode();
             regulator.cargo.setItem(0, new ItemStack(Items.NETHERRACK, 3));
             regulator.cargo.setItem(1, new ItemStack(Trainmod.NETHER_BALLAST.get()));
             regulator.cargo.setItem(2, new ItemStack(Items.GRAVEL));
@@ -900,8 +1027,11 @@ final class TerrainWorkGameTest {
         var nether = level.getServer().getLevel(Level.NETHER);
         var regulatorType = Trainmod.VEHICLES.get(TrainVehicle.Kind.BALLAST_CAR).get();
         var netherRegulator = new TrainVehicle(regulatorType, nether, TrainVehicle.Kind.BALLAST_CAR);
+        var preset = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, nether.registryAccess());
+        preset.putInt("BallastMode", TrainVehicle.BallastMode.NARROW.ordinal());
+        netherRegulator.readAdditionalSaveData(TagValueInput.create(ProblemReporter.DISCARDING, nether.registryAccess(), preset.buildResult()));
         test.assertTrue(netherRegulator.ballastMode() == TrainVehicle.BallastMode.NETHER,
-            "An existing Narrow regulator defaults to Nether operation on entering the Nether");
+            "Nether operation defaults independently of the saved Overworld mode");
         netherRegulator.cycleBallastMode();
         test.assertTrue(netherRegulator.ballastMode() == TrainVehicle.BallastMode.TRACK_ONLY,
             "Nether regulators can switch to Track Only without enabling an Overworld slope");

@@ -117,6 +117,8 @@ final class RailwayGameTests {
         new Case("bore_drives_and_lays_rail", RailwayGameTests::boreDrivesAndLaysRail),
         new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
         new Case("submerged_bore", TerrainWorkGameTest::submergedBore),
+        new Case("bore_track_credit", TerrainWorkGameTest::boreTrackCredit),
+        new Case("survival_steel_river_crossing", TerrainWorkGameTest::steelRiverCrossing),
         new Case("ballast_and_deep_bridge_footings", TerrainWorkGameTest::footings),
         new Case("construction_truss_bridge_island_spacing", TerrainWorkGameTest::trussBridgeIslandSpacing),
         new Case("construction_flagged_bridge", TerrainWorkGameTest::flaggedBridge),
@@ -612,8 +614,6 @@ final class RailwayGameTests {
             bore.supplies.setItem(TrainVehicle.TIE_SUPPLY, new ItemStack(Trainmod.TIE_BUNDLE.get(), 64));
             bore.supplies.setItem(TrainVehicle.STONE_SUPPLY, new ItemStack(Items.COBBLESTONE, 64));
             regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 64));
-            regulator.cycleBallastMode();
-            regulator.cycleBallastMode();
             regulator.toggleBallastWork(driver);
             regulator.moveToRail(RailNetwork.advance(level, bore.cursor(), -(bore.kind.length + regulator.kind.length) / 2.0));
             RailwayAdditionsGameTest.couple(driver, bore, -1, regulator, 1);
@@ -1694,13 +1694,13 @@ final class RailwayGameTests {
                 regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 2));
                 regulator.regulate(level, driver, firstRail.below());
                 var finished = at(level, firstRail);
-                test.assertTrue(regulator.cargo.countItem(Items.GRAVEL) == 0
-                    && regulator.cargo.countItem(Items.COBBLESTONE) == 1 && finished != null
+                test.assertTrue(regulator.ballastMode() == TrainVehicle.BallastMode.TRACK_ONLY
+                    && regulator.cargo.countItem(Items.GRAVEL) == 1 && regulator.ballastRemainder() == 7 && finished != null
                     && level.getBlockState(firstRail).is(Trainmod.TRACK.get(TrackGeometry.Kind.STRAIGHT).get())
                     && level.getBlockState(firstRail).getValue(TrackBlock.ROTATION) == heading
-                    && level.getBlockState(firstRail.below()).is(Trainmod.BALLAST.get())
+                    && level.getBlockState(firstRail.below()).is(Blocks.STONE)
                     && RailNetwork.next(level, finished.rail(), true) != null,
-                    "The regulator spends two gravel and preserves the connection to the next unballasted section");
+                    "The default regulator spends one eighth of a gravel on the ties and preserves the foundation and connection");
                 driver.stopRiding();
                 bore.tick();
                 test.assertTrue(!bore.boreCutting(), "The cutter folds when the operator leaves the seat");

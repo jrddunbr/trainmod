@@ -389,13 +389,10 @@ final class CurvedTrackPlans extends SavedData {
         var supplies = bore.boreSupplyCargo(level, freight);
         var inventory = new WorkCargo();
         boolean consumes = !driver.hasInfiniteMaterials();
-        int trackSize = plan.shape().cells().size();
-        int rails = TrackMaterials.railsFor(TrackGeometry.Kind.STRAIGHT) * trackSize;
-        if (consumes && !existing && !inventory.supply(bore.supplies, TrainVehicle.RAIL_SUPPLY, supplies, Trainmod.RAIL.get(), rails)) {
-            return new TrackWork.Issue("bore_need_rail", rails);
-        }
-        if (consumes && !existing && !inventory.supply(bore.supplies, TrainVehicle.TIE_SUPPLY, supplies, Trainmod.TIE_BUNDLE.get(), trackSize)) {
-            return new TrackWork.Issue("bore_need_ties");
+        int trackBlocks = consumes && !existing ? plan.shape().cells().size() : 0;
+        if (trackBlocks > 0) {
+            var issue = TrackWork.stageBoreTrack(bore, supplies, inventory, trackBlocks, 0);
+            if (issue != null) return issue;
         }
         var corridor = plan.corridor();
         var tracks = Set.copyOf(plan.railCells());
@@ -445,7 +442,7 @@ final class CurvedTrackPlans extends SavedData {
         for (var cell : corridor.continuation()) continuation.add(plan.root().offset(cell));
         var lining = BoreLining.seal(level, cut, wetCut, continuation, floors, changes);
         if (consumes) {
-            var issue = BoreLining.supply(bore, supplies, inventory, lining);
+            var issue = BoreLining.supply(bore, supplies, inventory, lining, changes);
             if (issue != null) return issue;
         }
         var cargo = new ArrayList<>(freight);
@@ -453,7 +450,7 @@ final class CurvedTrackPlans extends SavedData {
         cargo.add(bore.overflow);
         protectedFloors.addAll(floors);
         changes.entrySet().removeIf(entry -> level.getBlockState(entry.getKey()) == entry.getValue());
-        return TrackWork.finishExcavation(level, driver, bore, plan.root(), cut, changes, inventory, cargo, protectedFloors);
+        return TrackWork.finishExcavation(level, driver, bore, plan.root(), cut, changes, inventory, cargo, protectedFloors, trackBlocks);
     }
 
     static boolean partOfApproach(Level level, Plan plan, BlockPos cell) {
