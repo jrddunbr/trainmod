@@ -26,17 +26,17 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
             .bounds(leftPos + 8, topPos + 60, 88, 12).build());
         power = addRenderableWidget(Button.builder(powerLabel(), button -> minecraft.gameMode.handleInventoryButtonClick(menu.containerId, 2))
             .bounds(leftPos + 8, topPos + 76, 88, 12).build());
-        power.visible = menu.crate();
-        direction.visible = hasTransferControl();
+        power.setVisible(menu.crate());
+        direction.setVisible(hasTransferControl());
     }
 
     @Override
     protected void containerTick() {
         super.containerTick();
         mode.setMessage(modeLabel());
-        direction.visible = hasTransferControl();
+        direction.setVisible(hasTransferControl());
         direction.setMessage(directionLabel());
-        power.visible = menu.crate();
+        power.setVisible(menu.crate());
         power.setMessage(powerLabel());
     }
 
@@ -57,8 +57,8 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xff373737);
         graphics.fill(leftPos + 1, topPos + 1, leftPos + imageWidth - 1, topPos + imageHeight - 1, 0xffefefef);
         graphics.fill(leftPos + 3, topPos + 3, leftPos + imageWidth - 1, topPos + imageHeight - 1, 0xff626262);
@@ -77,8 +77,8 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         graphics.text(font, Component.translatable(menu.fluid() ? "menu.trainmod.cargo_fluid_filter" : "menu.trainmod.cargo_item_filter"),
             8, 20, 0xff404040, false);
         graphics.text(font, Component.translatable("menu.trainmod.cargo_filter_help"), 8, 52, 0xff404040, false);
@@ -90,8 +90,8 @@ final class CargoStationScreen extends AbstractContainerScreen<CargoStationMenu>
         int placementY = CargoStationMenu.PLACEMENT_ROW + menu.extraBufferHeight();
         var placement = menu.placement();
         if (placement != null) {
-            placementLine(graphics, placement.status(), placementY, mouseX, mouseY);
-            placementLine(graphics, placement.track(), placementY + 11, mouseX, mouseY);
+            placementLine(graphics, placement.status(), placementY, graphics.mouseX(), graphics.mouseY());
+            placementLine(graphics, placement.track(), placementY + 11, graphics.mouseX(), graphics.mouseY());
         }
     }
 

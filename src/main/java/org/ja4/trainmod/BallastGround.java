@@ -90,7 +90,7 @@ final class BallastGround {
             if (ground != nominalGround) {
                 Vec3 point = new Vec3(segment.getX() + vertex.x() - 0.5, 0, segment.getZ() + vertex.z() - 0.5);
                 double across = point.subtract(path.point(path.projectHorizontally(point))).horizontalDistance();
-                double weight = Mth.clamp((across - 0.48) / (1.29 - 0.48), 0, 1);
+                double weight = Math.clamp((across - 0.48) / (1.29 - 0.48), 0, 1);
                 if (height <= nominalGround + BallastProfile.FOOT + 1e-4) weight = 1;
                 height += (ground - nominalGround) * smooth(weight);
             }

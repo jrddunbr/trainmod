@@ -1,8 +1,8 @@
 package org.ja4.trainmod;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
@@ -16,10 +16,10 @@ final class FuelGeneratorScreen extends AbstractContainerScreen<FuelGeneratorMen
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         int x = leftPos, y = topPos;
-        graphics.blit(RenderPipelines.GUI_TEXTURED, BACKGROUND, x, y, 0, 0, imageWidth, imageHeight, 256, 256);
+        graphics.blit(GuiPipeline.TEXTURED, BACKGROUND, x, y, 0, 0, imageWidth, imageHeight, 256, 256);
         graphics.fill(x + 8, y + 15, x + 168, y + 72, 0xffc6c6c6);
         for (int slotX : new int[]{FuelGeneratorMenu.FUEL_X, FuelGeneratorMenu.RETURN_X, FuelGeneratorMenu.BATTERY_X}) {
             int slotY = FuelGeneratorMenu.SLOT_Y;
@@ -28,7 +28,7 @@ final class FuelGeneratorScreen extends AbstractContainerScreen<FuelGeneratorMen
         }
         int height = (menu.burnPercent() * 14 + 99) / 100;
         if (height > 0) {
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, LIT, 14, 14, 0, 14 - height,
+            graphics.blitSprite(GuiPipeline.TEXTURED, LIT, 14, 14, 0, 14 - height,
                 x + 50, y + 34 + 14 - height, 14, height);
         }
         graphics.fill(x + 42, y + 64, x + 134, y + 69, 0xff555555);
@@ -36,8 +36,8 @@ final class FuelGeneratorScreen extends AbstractContainerScreen<FuelGeneratorMen
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         slotLabel(graphics, "menu.trainmod.fuel_generator.fuel", FuelGeneratorMenu.FUEL_X);
         slotLabel(graphics, "menu.trainmod.fuel_generator.return", FuelGeneratorMenu.RETURN_X);
         slotLabel(graphics, "menu.trainmod.fuel_generator.battery", FuelGeneratorMenu.BATTERY_X);

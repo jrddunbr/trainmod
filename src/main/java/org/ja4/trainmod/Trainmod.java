@@ -11,17 +11,20 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.syncher.EntityDataSerializer;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
@@ -107,28 +110,28 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new,
-            p -> p.mapColor(MapColor.STONE).strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+            p -> p.mapColor(MapColor.STONE).strength(0.7f).sound(BlockSoundSets.GRAVEL).noOcclusion());
     static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
-        p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion());
+        p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
-        p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<CrossingGate> CROSSING_GATE = BLOCKS.registerBlock("crossing_gate", CrossingGate::new,
-        p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.strength(2.5f).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CrossingGate.Warning>> CROSSING_GATE_ENTITY =
         BLOCK_ENTITIES.register("crossing_gate", () -> new BlockEntityType<>(CrossingGate.Warning::new, CROSSING_GATE.get()));
     static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> CROSSING_BELL = sound("crossing_bell");
 
     static final DeferredBlock<Turntable> TURNTABLE = BLOCKS.registerBlock("turntable", Turntable::new,
-        p -> p.mapColor(MapColor.STONE).strength(3, 9).sound(SoundType.STONE).noOcclusion().dynamicShape()
+        p -> p.mapColor(MapColor.STONE).strength(3, 9).sound(BlockSoundSets.STONE).noOcclusion().dynamicShape()
             .pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredItem<Turntable.Kit> TURNTABLE_KIT = ITEMS.registerItem("turntable",
         p -> new Turntable.Kit(TURNTABLE.get(), p.useBlockDescriptionPrefix()));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Turntable.Machine>> TURNTABLE_ENTITY =
         BLOCK_ENTITIES.register("turntable", () -> new BlockEntityType<>(Turntable.Machine::new, TURNTABLE.get()));
     static final DeferredBlock<ShippingContainer> CONTAINER_20 = BLOCKS.registerBlock("container_20",
-        p -> new ShippingContainer(2, p), p -> p.strength(2).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> new ShippingContainer(2, p), p -> p.strength(2).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredBlock<ShippingContainer> CONTAINER_40 = BLOCKS.registerBlock("container_40",
-        p -> new ShippingContainer(4, p), p -> p.strength(2).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> new ShippingContainer(4, p), p -> p.strength(2).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredItem<ShippingContainer.Kit> CONTAINER_20_ITEM = ITEMS.registerItem("container_20",
         p -> new ShippingContainer.Kit(CONTAINER_20.get(), p.useBlockDescriptionPrefix().stacksTo(1)));
     static final DeferredItem<ShippingContainer.Kit> CONTAINER_40_ITEM = ITEMS.registerItem("container_40",
@@ -137,7 +140,7 @@ public final class Trainmod {
         BLOCK_ENTITIES.register("shipping_container", () -> new BlockEntityType<>(ShippingContainer.Hold::new,
             CONTAINER_20.get(), CONTAINER_40.get()));
     static final DeferredBlock<ContainerCrane> CONTAINER_CRANE = BLOCKS.registerBlock("container_crane", ContainerCrane::new,
-        p -> p.strength(3).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.strength(3).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredItem<ContainerCrane.Kit> CONTAINER_CRANE_KIT = ITEMS.registerItem("container_crane",
         p -> new ContainerCrane.Kit(CONTAINER_CRANE.get(), p.useBlockDescriptionPrefix()));
     static final DeferredItem<ContainerCrane.Control> CRANE_CONTROL = ITEMS.registerItem("crane_control",
@@ -145,7 +148,7 @@ public final class Trainmod {
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ContainerCrane.Gantry>> CONTAINER_CRANE_ENTITY =
         BLOCK_ENTITIES.register("container_crane", () -> new BlockEntityType<>(ContainerCrane.Gantry::new, CONTAINER_CRANE.get()));
     static final DeferredBlock<DefectDetector> DEFECT_DETECTOR = BLOCKS.registerBlock("defect_detector", DefectDetector::new,
-        p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+        p -> p.strength(2).sound(BlockSoundSets.METAL).noOcclusion());
     static final DeferredHolder<MenuType<?>, MenuType<DefectDetectorMenu>> DEFECT_DETECTOR_MENU =
         MENUS.register("defect_detector", () -> new MenuType<>(DefectDetectorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredItem<DefectDetector.Kit> DEFECT_DETECTOR_KIT = ITEMS.registerItem("defect_detector",
@@ -154,24 +157,24 @@ public final class Trainmod {
         BLOCK_ENTITIES.register("defect_detector", () -> new BlockEntityType<>(DefectDetector.Sensors::new, DEFECT_DETECTOR.get()));
     static final DeferredItem<Item> NETHER_BALLAST = ITEMS.registerSimpleItem("nether_ballast");
     static final DeferredBlock<Block> BORE_BULKHEAD = BLOCKS.registerBlock("bore_bulkhead", Block::new,
-        p -> p.strength(2.0f, 6.0f).sound(SoundType.STONE).requiresCorrectToolForDrops()
+        p -> p.strength(2.0f, 6.0f).sound(BlockSoundSets.STONE).requiresCorrectToolForDrops()
             .overrideLootTable(net.minecraft.world.level.block.Blocks.COBBLESTONE.getLootTable()));
     static final DeferredItem<BallastBag> BALLAST_BAG = ITEMS.registerItem("ballast_bag", BallastBag::new,
         p -> p.stacksTo(1).component(BALLAST_BAG_PORTIONS.get(), TrackWork.BALLAST_PORTIONS));
     static final DeferredBlock<Block> PRESENT =
-        BLOCKS.registerBlock("present", Block::new, p -> p.strength(0.3f).sound(SoundType.WOOL).noOcclusion());
+        BLOCKS.registerBlock("present", Block::new, p -> p.strength(0.3f).sound(BlockSoundSets.WOOL).noOcclusion());
     static final DeferredBlock<ChristmasTree> CHRISTMAS_TREE =
-        BLOCKS.registerBlock("christmas_tree", ChristmasTree::new, p -> p.strength(0.4f).sound(SoundType.GRASS).noOcclusion()
+        BLOCKS.registerBlock("christmas_tree", ChristmasTree::new, p -> p.strength(0.4f).sound(BlockSoundSets.GRASS).noOcclusion()
             .pushReaction(net.minecraft.world.level.material.PushReaction.POPPED));
     static final DeferredBlock<HolidayDecoration> SLEIGH = BLOCKS.registerBlock("sleigh",
-        p -> new HolidayDecoration(HolidayDecoration.Kind.SLEIGH, p), p -> p.strength(0.7f).sound(SoundType.WOOD).noOcclusion());
+        p -> new HolidayDecoration(HolidayDecoration.Kind.SLEIGH, p), p -> p.strength(0.7f).sound(BlockSoundSets.WOOD).noOcclusion());
     static final DeferredBlock<HolidayDecoration> WREATH = BLOCKS.registerBlock("wreath",
-        p -> new HolidayDecoration(HolidayDecoration.Kind.WREATH, p), p -> p.strength(0.25f).sound(SoundType.GRASS).noOcclusion()
+        p -> new HolidayDecoration(HolidayDecoration.Kind.WREATH, p), p -> p.strength(0.25f).sound(BlockSoundSets.GRASS).noOcclusion()
             .noCollision().pushReaction(net.minecraft.world.level.material.PushReaction.POPPED));
     static final DeferredBlock<HolidayDecoration> WREATH_CRATE = BLOCKS.registerBlock("wreath_crate",
-        p -> new HolidayDecoration(HolidayDecoration.Kind.WREATH_CRATE, p), p -> p.strength(0.6f).sound(SoundType.WOOD).noOcclusion());
+        p -> new HolidayDecoration(HolidayDecoration.Kind.WREATH_CRATE, p), p -> p.strength(0.6f).sound(BlockSoundSets.WOOD).noOcclusion());
     static final DeferredBlock<RailExtruder> RAIL_EXTRUDER = BLOCKS.registerBlock("rail_extruder", RailExtruder::new,
-        p -> p.strength(3.5f).sound(SoundType.METAL).requiresCorrectToolForDrops());
+        p -> p.strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops());
     static final DeferredHolder<net.minecraft.world.level.block.entity.BlockEntityType<?>,
         net.minecraft.world.level.block.entity.BlockEntityType<RailExtruder.Machine>> RAIL_EXTRUDER_ENTITY =
         BLOCK_ENTITIES.register("rail_extruder", () -> new net.minecraft.world.level.block.entity.BlockEntityType<>(
@@ -180,7 +183,7 @@ public final class Trainmod {
         MENUS.register("rail_extruder", () -> new MenuType<>(RailExtruderMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<BallastRegulatorMenu>> BALLAST_REGULATOR_MENU =
         MENUS.register("ballast_regulator", () -> new MenuType<>(BallastRegulatorMenu::new, FeatureFlags.DEFAULT_FLAGS));
-    static final DeferredHolder<MenuType<?>, MenuType<CabooseMenu>> CABOOSE_MENU =
+    static final DeferredHolder<MenuType<?>, MenuType<ChestMenu>> CABOOSE_MENU =
         MENUS.register("caboose", () -> new MenuType<>(CabooseMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<Rs3Menu>> RS3_MENU =
         MENUS.register("rs3", () -> new MenuType<>(Rs3Menu::new, FeatureFlags.DEFAULT_FLAGS));
@@ -195,7 +198,7 @@ public final class Trainmod {
     static final DeferredHolder<MenuType<?>, MenuType<RosterMenu>> ROSTER_MENU =
         MENUS.register("roster", () -> new MenuType<>(RosterMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<FuelGenerator> FUEL_GENERATOR = BLOCKS.registerBlock("fuel_generator", FuelGenerator::new,
-        p -> p.strength(3.5f).sound(SoundType.METAL));
+        p -> p.strength(3.5f).sound(BlockSoundSets.METAL));
     static final DeferredItem<BatteryPack> BATTERY_PACK = ITEMS.registerItem("battery_pack", BatteryPack::new,
         p -> p.stacksTo(1).component(BATTERY_PACK_ENERGY.get(), 0));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FuelGenerator.Machine>> FUEL_GENERATOR_ENTITY =
@@ -217,22 +220,22 @@ public final class Trainmod {
             FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<SteamSupplyStation> WATER_TOWER = BLOCKS.registerBlock("water_tower",
         p -> new SteamSupplyStation(SteamSupplyStation.Kind.WATER_TOWER, p),
-        p -> p.strength(2.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.strength(2.5f).sound(BlockSoundSets.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredBlock<SteamSupplyStation> COAL_BUNKER = BLOCKS.registerBlock("coal_bunker",
         p -> new SteamSupplyStation(SteamSupplyStation.Kind.COAL_BUNKER, p),
-        p -> p.strength(2.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.strength(2.5f).sound(BlockSoundSets.WOOD).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SteamSupplyStation.Machine>> STEAM_SUPPLY_ENTITY =
         BLOCK_ENTITIES.register("steam_supply_station", () -> new BlockEntityType<>(SteamSupplyStation.Machine::new,
             WATER_TOWER.get(), COAL_BUNKER.get()));
     static final DeferredHolder<MenuType<?>, MenuType<FuelGeneratorMenu>> FUEL_GENERATOR_MENU =
         MENUS.register("fuel_generator", () -> new MenuType<>(FuelGeneratorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredBlock<TransformerBank> TRANSFORMER_BANK = BLOCKS.registerBlock("transformer_bank", TransformerBank::new,
-        p -> p.strength(3.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+        p -> p.strength(3.5f).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TransformerBank.Bank>> TRANSFORMER_BANK_ENTITY =
         BLOCK_ENTITIES.register("transformer_bank", () -> new BlockEntityType<>(TransformerBank.Bank::new, TRANSFORMER_BANK.get()));
     static final DeferredBlock<TransmissionExtension> TRANSMISSION_EXTENSION =
         BLOCKS.registerBlock("transmission_extension", TransmissionExtension::new,
-            p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
+            p -> p.strength(2.5f).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TransmissionExtension.Tip>> TRANSMISSION_TIP =
         BLOCK_ENTITIES.register("transmission_tip", () -> new BlockEntityType<>(TransmissionExtension.Tip::new, TRANSMISSION_EXTENSION.get()));
     static final DeferredItem<TransmissionExtension.Kit> TRANSMISSION_KIT = ITEMS.registerItem("transmission_extension",
@@ -241,7 +244,7 @@ public final class Trainmod {
     static final DeferredItem<Item> TIE_BUNDLE = ITEMS.registerSimpleItem("tie_bundle");
     static final DeferredItem<Item> TRACK_SCRAP = ITEMS.registerSimpleItem("track_scrap");
     static final DeferredBlock<BridgeFlag> BRIDGE_FLAG = BLOCKS.registerBlock("bridge_flag", BridgeFlag::new,
-        p -> p.strength(0.5f).sound(SoundType.WOOD).noCollision().noOcclusion());
+        p -> p.strength(0.5f).sound(BlockSoundSets.WOOD).noCollision().noOcclusion());
     static final DeferredBlock<RailwayBlocks.Stand> STAND =
         BLOCKS.registerBlock("switch_stand", RailwayBlocks.Stand::new, p -> p.strength(1.5f).noOcclusion().noCollision());
     static final DeferredHolder<net.minecraft.world.level.block.entity.BlockEntityType<?>,
@@ -259,11 +262,11 @@ public final class Trainmod {
         BLOCKS.registerBlock("signal", RailwayBlocks.Signal::new, p -> p.strength(1.5f).noOcclusion().noCollision());
 
     static final DeferredBlock<TrafficBoard> CTC_BOARD = BLOCKS.registerBlock("ctc_board", TrafficBoard::new,
-        p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+        p -> p.strength(2).sound(BlockSoundSets.METAL).noOcclusion());
     static final DeferredBlock<TracksideBoard> BLUE_SIGN = BLOCKS.registerBlock("blue_sign",
-        p -> new TracksideBoard(TracksideBoard.Kind.BLUE, p), p -> p.strength(1).sound(SoundType.METAL).noOcclusion().noCollision());
+        p -> new TracksideBoard(TracksideBoard.Kind.BLUE, p), p -> p.strength(1).sound(BlockSoundSets.METAL).noOcclusion().noCollision());
     static final DeferredBlock<TracksideBoard> WHISTLE_BOARD = BLOCKS.registerBlock("whistle_board",
-        p -> new TracksideBoard(TracksideBoard.Kind.WHISTLE, p), p -> p.strength(1).sound(SoundType.STONE).noOcclusion().noCollision());
+        p -> new TracksideBoard(TracksideBoard.Kind.WHISTLE, p), p -> p.strength(1).sound(BlockSoundSets.STONE).noOcclusion().noCollision());
     static final DeferredBlock<TrafficSignal> SEARCHLIGHT = BLOCKS.registerBlock("searchlight_signal", TrafficSignal::new,
         p -> p.strength(1.5f).noOcclusion().noCollision()
             .lightLevel(TrafficSignal::light));
@@ -275,7 +278,7 @@ public final class Trainmod {
     static final DeferredItem<TrafficTerminal> CTC_TERMINAL =
         ITEMS.registerItem("ctc_config_terminal", TrafficTerminal::new, p -> p.stacksTo(1));
     static final DeferredBlock<Decapost> DECAPOST = BLOCKS.registerBlock("decapost", Decapost::new,
-        p -> p.strength(1).sound(SoundType.STONE).noCollision().noOcclusion());
+        p -> p.strength(1).sound(BlockSoundSets.STONE).noCollision().noOcclusion());
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Decapost.Marker>> DECAPOST_ENTITY =
         BLOCK_ENTITIES.register("decapost", () -> new BlockEntityType<>(Decapost.Marker::new, DECAPOST.get()));
     static final DeferredItem<TapeMeasure> TAPE_MEASURE = ITEMS.registerItem("tape_measure", TapeMeasure::new, p -> p.stacksTo(1));
@@ -296,56 +299,56 @@ public final class Trainmod {
         BLOCKS.registerBlock("signal_cabin", SignalCabin::new, p -> p.strength(2.5f).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM = BLOCKS.registerBlock("station_platform",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
-        p -> p.mapColor(MapColor.COLOR_LIGHT_GRAY).strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.COLOR_LIGHT_GRAY).strength(1.5f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> STATION_PLATFORM_EDGE = BLOCKS.registerBlock("station_platform_edge",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
-        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM = BLOCKS.registerBlock("dark_wood_station_platform",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
-        p -> p.mapColor(MapColor.TERRACOTTA_RED).strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+        p -> p.mapColor(MapColor.TERRACOTTA_RED).strength(1.5f).sound(BlockSoundSets.WOOD).noOcclusion());
     static final DeferredBlock<StationFurniture> DARK_WOOD_PLATFORM_EDGE = BLOCKS.registerBlock("dark_wood_station_platform_edge",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
-        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(BlockSoundSets.WOOD).noOcclusion());
     static final DeferredBlock<StationFurniture> STONE_PLATFORM = BLOCKS.registerBlock("stone_station_platform",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM, p),
-        p -> p.mapColor(MapColor.CLAY).strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.CLAY).strength(1.5f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<StationFurniture> STONE_PLATFORM_EDGE = BLOCKS.registerBlock("stone_station_platform_edge",
         p -> new StationFurniture(StationFurniture.Kind.PLATFORM_EDGE, p),
-        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(SoundType.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.COLOR_ORANGE).strength(1.5f).sound(BlockSoundSets.STONE).noOcclusion());
     static final DeferredBlock<StationSign> STATION_SIGN = BLOCKS.registerBlock("station_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> INTERLOCKING_SIGN = BLOCKS.registerBlock("interlocking_sign", StationSign::new,
         p -> p.strength(1).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredBlock<StationSign> TRACK_LOCATION_SIGN = BLOCKS.registerBlock("track_location_sign", StationSign::new,
-        p -> p.strength(1).sound(SoundType.WOOD).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
+        p -> p.strength(1).sound(BlockSoundSets.WOOD).noCollision().noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationSign.Board>> STATION_SIGN_ENTITY =
         BLOCK_ENTITIES.register("station_sign", () -> new BlockEntityType<>(StationSign.Board::new,
             STATION_SIGN.get(), INTERLOCKING_SIGN.get(), TRACK_LOCATION_SIGN.get()));
     static final DeferredBlock<StationFurniture> STATION_BENCH = BLOCKS.registerBlock("station_bench",
-        p -> new StationFurniture(StationFurniture.Kind.BENCH, p), p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion());
+        p -> new StationFurniture(StationFurniture.Kind.BENCH, p), p -> p.strength(1.5f).sound(BlockSoundSets.WOOD).noOcclusion());
     static final DeferredHolder<EntityType<?>, EntityType<StationSeat>> STATION_SEAT =
         ENTITIES.registerEntityType("station_seat", StationSeat::new, MobCategory.MISC,
             builder -> builder.sized(0.1f, 0.1f).clientTrackingRange(6));
     static final DeferredBlock<StationLamp> STATION_LAMP = BLOCKS.registerBlock("station_lamp", StationLamp::new,
-        p -> p.strength(1).sound(SoundType.LANTERN).noOcclusion().pushReaction(PushReaction.POPPED)
+        p -> p.strength(1).sound(BlockSoundSets.LANTERN).noOcclusion().pushReaction(PushReaction.POPPED)
             .lightLevel(state -> state.getValue(StationLamp.PART) == StationGeometry.LAMP_PARTS - 1 ? 14 : 0));
     static final DeferredBlock<TicketBooth> TICKET_BOOTH = BLOCKS.registerBlock("ticket_booth", TicketBooth::new,
-        p -> p.strength(1.5f).sound(SoundType.WOOD).noOcclusion().pushReaction(PushReaction.POPPED));
+        p -> p.strength(1.5f).sound(BlockSoundSets.WOOD).noOcclusion().pushReaction(PushReaction.POPPED));
     static final DeferredItem<Item> PASSENGER_TICKET = ITEMS.registerSimpleItem("passenger_ticket");
     static final DeferredItem<Item> GOLDEN_TICKET = ITEMS.registerItem("golden_ticket", p ->
         new Item(p.stacksTo(1).rarity(net.minecraft.world.item.Rarity.UNCOMMON)));
     static final DeferredBlock<BridgeBlock> WOOD_TRESTLE = bridge("wood_trestle", BridgeBlock.Kind.TRESTLE,
-        SoundType.WOOD, MapColor.WOOD);
+        BlockSoundSets.WOOD, MapColor.WOOD);
     static final DeferredBlock<BridgeBlock> STEEL_GIRDER = bridge("steel_girder", BridgeBlock.Kind.GIRDER,
-        SoundType.METAL, MapColor.METAL);
+        BlockSoundSets.METAL, MapColor.METAL);
     static final DeferredBlock<WideGirder> WIDE_STEEL_GIRDER = BLOCKS.registerBlock("wide_steel_girder", WideGirder::new,
-        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(SoundType.METAL).noOcclusion().dynamicShape()
+        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(BlockSoundSets.METAL).noOcclusion().dynamicShape()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredBlock<UnderdeckTruss> UNDERDECK_TRUSS = BLOCKS.registerBlock("underdeck_truss", UnderdeckTruss::new,
-        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(SoundType.METAL).noOcclusion()
+        p -> p.mapColor(MapColor.METAL).strength(2.5f).sound(BlockSoundSets.METAL).noOcclusion()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredBlock<BridgeBlock> STONE_ARCH = bridge("stone_arch", BridgeBlock.Kind.STONE,
-        SoundType.STONE, MapColor.STONE);
+        BlockSoundSets.STONE, MapColor.STONE);
     static final DeferredBlock<CatenaryTower> CATENARY_SINGLE = tower("catenary_single", CatenaryTower.Kind.SINGLE);
     static final DeferredBlock<CatenaryTower> CATENARY_DOUBLE = tower("catenary_double", CatenaryTower.Kind.DOUBLE);
     static final DeferredBlock<CatenaryTower> CATENARY_GANTRY = tower("catenary_gantry", CatenaryTower.Kind.GANTRY);
@@ -368,14 +371,14 @@ public final class Trainmod {
         SOUNDS.register("station_chime", () -> net.minecraft.sounds.SoundEvent.createFixedRangeEvent(
             net.minecraft.resources.Identifier.fromNamespaceAndPath(ID, "station_chime"), 28));
 
-    private static DeferredBlock<BridgeBlock> bridge(String id, BridgeBlock.Kind kind, SoundType sound, MapColor color) {
+    private static DeferredBlock<BridgeBlock> bridge(String id, BridgeBlock.Kind kind, ResourceKey<BlockSoundSet> sound, MapColor color) {
         return BLOCKS.registerBlock(id, p -> new BridgeBlock(kind, p),
             p -> p.mapColor(color).strength(2.5f).sound(sound).noOcclusion().dynamicShape());
     }
 
     private static DeferredBlock<CatenaryTower> tower(String id, CatenaryTower.Kind kind) {
         return BLOCKS.registerBlock(id, p -> new CatenaryTower(kind, p),
-            p -> p.strength(2).sound(net.minecraft.world.level.block.SoundType.METAL).noOcclusion());
+            p -> p.strength(2).sound(BlockSoundSets.METAL).noOcclusion());
     }
 
     private static DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> sound(String name) {
@@ -402,8 +405,8 @@ public final class Trainmod {
         ITEMS.registerItem("coal_bunker", p -> new SteamSupplyStation.Kit(COAL_BUNKER.get(), p.useBlockDescriptionPrefix()));
         for (var kind : CargoStation.Kind.values()) {
             var block = BLOCKS.registerBlock(kind.id(), properties -> new CargoStation(kind, properties),
-                properties -> properties.strength(3).sound(kind == CargoStation.Kind.WOOD_LOADING_DOCK ? SoundType.WOOD
-                    : kind.dock() ? SoundType.STONE : SoundType.METAL).noOcclusion()
+                properties -> properties.strength(3).sound(kind == CargoStation.Kind.WOOD_LOADING_DOCK ? BlockSoundSets.WOOD
+                    : kind.dock() ? BlockSoundSets.STONE : BlockSoundSets.METAL).noOcclusion()
                     .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
             CARGO_STATIONS.put(kind, block);
             ITEMS.registerItem(kind.id(), properties -> new CargoStation.Kit(block.get(), properties.useBlockDescriptionPrefix()));

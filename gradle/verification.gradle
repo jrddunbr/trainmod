@@ -1,8 +1,14 @@
 def logs = layout.projectDirectory.dir('logs')
 def freightAe2 = providers.gradleProperty('freightAe2').isPresent()
 def gameTestDirectory = layout.projectDirectory.dir(freightAe2 ? 'run/game-test-freight-ae2' : 'run/game-test')
-def freightAe2Jars = files('run/mods/appliedenergistics2-26.3.2-alpha.jar', 'run/mods/guideme-26.3.7-alpha.jar')
+def freightAe2Mods = ['appliedenergistics2-26.4*.jar', 'guideme-26.4*.jar']
+def freightAe2Jars = fileTree('run/mods') { include freightAe2Mods }
 if (freightAe2) {
+    freightAe2Mods.each { pattern ->
+        if (freightAe2Jars.matching { include pattern }.files.size() != 1) {
+            throw new GradleException("AE2 freight GameTest requires exactly one run/mods/${pattern}")
+        }
+    }
     sourceSets.gameTest.java.srcDir('src/ae2GameTest/java')
     sourceSets.gameTest.compileClasspath += freightAe2Jars
 }
@@ -98,11 +104,6 @@ if (freightAe2) {
     def stageFreightAe2 = tasks.register('stageFreightAe2', Sync) {
         from freightAe2Jars
         into gameTestDirectory.dir('mods')
-        doFirst {
-            freightAe2Jars.each { jar ->
-                if (!jar.isFile()) throw new GradleException("AE2 freight GameTest requires ${jar}")
-            }
-        }
     }
     runGameTestServer.configure { dependsOn stageFreightAe2 }
 }

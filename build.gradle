@@ -1,6 +1,6 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.148'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
 repositories {
@@ -65,7 +65,7 @@ group = 'org.ja4.trainmod'
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
-    version = '26.3.0.115'
+    version = '26.4.0.34-beta'
     runs {
         client {
             client()
@@ -109,8 +109,8 @@ configurations {
 }
 
 dependencies {
-    jeiApi('mezz.jei:jei-26.3-common-api:31.17.0.113') { transitive = false }
-    jadeApi('maven.modrinth:jade:26.3.5+neoforge') { transitive = false }
+    jeiApi('mezz.jei:jei-26.4-common-api:32.5.0.10') { transitive = false }
+    jadeApi('maven.modrinth:jade:26.4.2+neoforge') { transitive = false }
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
 }

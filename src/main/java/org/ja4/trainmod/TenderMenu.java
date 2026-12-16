@@ -24,7 +24,7 @@ final class TenderMenu extends AbstractContainerMenu {
         this.capacity = TenderStock.bucketCapacity(large);
         this.water = water;
 
-        addSlot(new Slot(supplies, TenderStock.WATER_SLOT, 28, 42) {
+        addSlot(new Slot(supplies, TenderStock.WATER_SLOT, 28, 42, Slot.Section.INPUT) {
             @Override
             public boolean mayPlace(ItemStack stack) { return stack.is(Items.WATER_BUCKET); }
 
@@ -32,7 +32,7 @@ final class TenderMenu extends AbstractContainerMenu {
             public int getMaxStackSize() { return 1; }
         });
         for (int slot = TenderStock.FIRST_FUEL_SLOT; slot < supplySlots(); slot++) {
-            addSlot(new Slot(supplies, slot, 70 + 18 * (slot - TenderStock.FIRST_FUEL_SLOT), 42) {
+            addSlot(new Slot(supplies, slot, 70 + 18 * (slot - TenderStock.FIRST_FUEL_SLOT), 42, Slot.Section.FUEL) {
                 @Override
                 public boolean mayPlace(ItemStack stack) { return stack.is(Items.COAL); }
             });

@@ -456,9 +456,9 @@ final class TrackWork {
         var state = level.getBlockState(pos);
         var soundState = state.is(Blocks.NETHERRACK) || TrackBlock.netherBallasted(state)
             ? Blocks.NETHERRACK.defaultBlockState() : Trainmod.BALLAST.get().defaultBlockState();
-        var sound = soundState.getSoundType(level, pos, actor);
-        level.playSound(null, pos, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS,
-            (sound.getVolume() + 1) / 2, sound.getPitch() * 0.8f);
+        var sound = soundState.getSounds(level, pos, actor);
+        sound.placeSound().ifPresent(event -> level.playSound(null, pos, event,
+            net.minecraft.sounds.SoundSource.BLOCKS, (sound.volume() + 1) / 2, sound.pitch() * 0.8f));
     }
 
     private static boolean bridgeFoundation(BlockState state) {

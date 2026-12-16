@@ -57,6 +57,7 @@ final class PassengerStationGameTest {
         BlockPos booth = sign.south(2);
         var first = test.makeMockPlayer(GameType.SURVIVAL);
         var second = test.makeMockPlayer(GameType.SURVIVAL);
+        first.absSnapRotationTo(Direction.SOUTH.toYRot(), 0);
         first.setPos(Vec3.atBottomCenterOf(platform.north().above()));
         second.setPos(Vec3.atBottomCenterOf(platform.south().above()));
 

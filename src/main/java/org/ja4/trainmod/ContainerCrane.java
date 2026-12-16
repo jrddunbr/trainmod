@@ -8,7 +8,7 @@ import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -314,7 +314,7 @@ final class ContainerCrane extends BaseEntityBlock {
         }
 
         @Override
-        public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
             var tag = saveCustomOnly(registries);
             tag.remove("Load");
             tag.putInt("Length", displayedLength());

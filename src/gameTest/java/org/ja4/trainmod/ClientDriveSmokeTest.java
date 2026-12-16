@@ -137,7 +137,7 @@ final class ClientDriveSmokeTest {
                         finish(client, "complete detector audio clips");
                         return;
                     }
-                    detectorSound = (sound, eventData, range) -> {
+                    detectorSound = (sound, eventData, range, engineLoaded) -> {
                         if (sound.getIdentifier().getPath().equals("detector.announcement")) {
                             heardDetector = sound.getVolume() == 0.5f
                                 && sound.getSound().getAttenuationDistance() == DetectorAnnouncement.RANGE

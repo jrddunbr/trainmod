@@ -1,8 +1,8 @@
 package org.ja4.trainmod;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
@@ -16,8 +16,8 @@ final class RailExtruderScreen extends AbstractContainerScreen<RailExtruderMenu>
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         int x = leftPos, y = topPos;
         graphics.fill(x, y, x + imageWidth, y + imageHeight, 0xffc6c6c6);
         graphics.outline(x, y, imageWidth, imageHeight, 0xff373737);
@@ -32,16 +32,16 @@ final class RailExtruderScreen extends AbstractContainerScreen<RailExtruderMenu>
             graphics.fill(sx + 17, sy + 1, sx + 18, sy + 18, 0xffffffff);
         }
         int progress = menu.progress() * PROGRESS_WIDTH / RailExtruder.CYCLE_TICKS;
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, PROGRESS, x + PROGRESS_X, y + PROGRESS_Y, PROGRESS_WIDTH, PROGRESS_HEIGHT, 0.35f);
+        graphics.blitSprite(GuiPipeline.TEXTURED, PROGRESS, x + PROGRESS_X, y + PROGRESS_Y, PROGRESS_WIDTH, PROGRESS_HEIGHT, 0.35f);
         if (progress > 0) {
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, PROGRESS, PROGRESS_WIDTH, PROGRESS_HEIGHT, 0, 0,
+            graphics.blitSprite(GuiPipeline.TEXTURED, PROGRESS, PROGRESS_WIDTH, PROGRESS_HEIGHT, 0, 0,
                 x + PROGRESS_X, y + PROGRESS_Y, progress, PROGRESS_HEIGHT);
         }
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         Component recipe = Component.translatable("menu.trainmod.rail_extruder.recipe", RailExtruder.RAILS_PER_INGOT);
         Component power = menu.requiresPower()
             ? Component.translatable("menu.trainmod.rail_extruder.energy", menu.energy(), RailExtruder.ENERGY_CAPACITY)

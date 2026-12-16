@@ -24,15 +24,15 @@ final class FuelGeneratorMenu extends AbstractContainerMenu {
         super(Trainmod.FUEL_GENERATOR_MENU.get(), id);
         this.machine = machine;
         this.data = data;
-        addSlot(new Slot(machine, FuelGenerator.FUEL, FUEL_X, SLOT_Y) {
+        addSlot(new Slot(machine, FuelGenerator.FUEL, FUEL_X, SLOT_Y, Slot.Section.FUEL) {
             @Override
             public boolean mayPlace(ItemStack stack) { return stack.has(DataComponents.COOKING_FUEL); }
         });
-        addSlot(new Slot(machine, FuelGenerator.RETURN, RETURN_X, SLOT_Y) {
+        addSlot(new Slot(machine, FuelGenerator.RETURN, RETURN_X, SLOT_Y, Slot.Section.RESULT) {
             @Override
             public boolean mayPlace(ItemStack stack) { return false; }
         });
-        addSlot(new Slot(machine, FuelGenerator.BATTERY, BATTERY_X, SLOT_Y) {
+        addSlot(new Slot(machine, FuelGenerator.BATTERY, BATTERY_X, SLOT_Y, Slot.Section.INPUT) {
             @Override
             public boolean mayPlace(ItemStack stack) { return BatteryPack.isEnergyItem(stack); }
 

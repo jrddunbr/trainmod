@@ -841,7 +841,8 @@ final class RailwayGameTests {
         player.setPos(Vec3.atBottomCenterOf(first.west(2)));
         var sounds = new ArrayList<BlockPos>();
         Consumer<PlayLevelSoundEvent.AtPosition> recordSound = event -> {
-            if (event.getLevel() == level && event.getSound() != null && event.getSound().value() == SoundEvents.GRAVEL_PLACE) {
+            if (event.getLevel() == level && event.getSound() != null
+                && SoundEvents.GRAVEL.placeSound().filter(event.getSound()::equals).isPresent()) {
                 sounds.add(BlockPos.containing(event.getPosition()));
             }
         };
@@ -1331,7 +1332,7 @@ final class RailwayGameTests {
                 var state = level.getBlockState(section);
                 test.assertTrue(state.is(Trainmod.CHRISTMAS_TREE.get()) && state.getValue(ChristmasTree.PART) == part,
                     "The tree places each of its three sections");
-                var loot = Block.getDrops(state, level, section, null);
+                var loot = Block.getDrops(state, level, section, null, null, ItemStack.EMPTY);
                 test.assertTrue(part == 0 ? loot.size() == 1 && loot.getFirst().is(tree) : loot.isEmpty(),
                     "The loot table assigns the tree item to the base section only");
             }
@@ -2042,6 +2043,7 @@ final class RailwayGameTests {
         var level = test.getLevel();
         var player = test.makeMockServerPlayerInLevel();
         player.setYRot(0);
+        player.setYHeadRot(0);
         player.setKnownMovement(Vec3.ZERO);
         player.setLastClientInput(new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false));
         try {

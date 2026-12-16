@@ -173,14 +173,18 @@ final class DefectDetectorScreen extends AbstractContainerScreen<DefectDetectorM
             case TRACK -> "track";
             case MAIN -> "main";
         }));
-        trackType.visible = saveTrack.visible = !dropdown;
-        trackNumber.visible = !dropdown && trackKind != DetectorAnnouncement.TrackKind.NONE;
+        trackType.setVisible(!dropdown);
+        saveTrack.setVisible(!dropdown);
+        trackNumber.setVisible(!dropdown && trackKind != DetectorAnnouncement.TrackKind.NONE);
         saveTrack.active = track != null && !track.equals(shownTrack);
         for (int option = 0; option < switches.length; option++) {
             switches[option].setMessage(switchLabel(option));
-            switches[option].visible = !dropdown;
+            switches[option].setVisible(!dropdown);
         }
-        lower.visible = raise.visible = reset.visible = ending.visible = !dropdown;
+        lower.setVisible(!dropdown);
+        raise.setVisible(!dropdown);
+        reset.setVisible(!dropdown);
+        ending.setVisible(!dropdown);
         ending.setMessage(Component.translatable(PREFIX + switch (menu.ending()) {
             case END_OF_TRANSMISSION -> "ending_transmission";
             case DETECTOR_OUT -> "ending_detector_out";
@@ -198,15 +202,15 @@ final class DefectDetectorScreen extends AbstractContainerScreen<DefectDetectorM
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xff252c30);
         graphics.outline(leftPos, topPos, imageWidth, imageHeight, 0xff627077);
         graphics.fill(leftPos + 10, topPos + 185, leftPos + imageWidth - 10, topPos + 186, 0xff627077);
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
         graphics.text(font, title, 10, 8, 0xfff2f2f2, false);
         graphics.text(font, Component.translatable(PREFIX + "milepost"), 10, 27, 0xfff2f2f2, false);
         graphics.text(font, Component.translatable(PREFIX + "railroad"), 10, 50, 0xfff2f2f2, false);

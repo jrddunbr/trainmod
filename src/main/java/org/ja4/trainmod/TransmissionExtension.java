@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -121,7 +121,8 @@ final class TransmissionExtension extends Block implements EntityBlock {
             if (!(context.getPlayer() instanceof ServerPlayer player) || !level.mayInteract(player, pole)
                 || !PowerStructure.place(level, player, parts(pole), pole)) return InteractionResult.FAIL;
             context.getItemInHand().consume(1, player);
-            level.playSound(null, pole, net.minecraft.sounds.SoundEvents.CHAIN_PLACE, net.minecraft.sounds.SoundSource.BLOCKS);
+            net.minecraft.sounds.SoundEvents.CHAIN.placeSound().ifPresent(sound ->
+                level.playSound(null, pole, sound.value(), net.minecraft.sounds.SoundSource.BLOCKS));
             return InteractionResult.SUCCESS;
         }
     }
@@ -154,7 +155,7 @@ final class TransmissionExtension extends Block implements EntityBlock {
         }
 
         @Override
-        public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
             var tag = new CompoundTag();
             if (!neighbors.isEmpty()) tag.store("Neighbors", LINKS, neighbors);
             return tag;

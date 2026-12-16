@@ -105,6 +105,7 @@ final class FreightScheduleGameTest {
                 loose.moveToRail(RailNetwork.advance(level, engine.cursor(), -gap + 0.004));
                 player.setPos(loose.position().add(0, 0, -loose.stockLength() / 2 - 0.30));
                 player.setYRot(0);
+                player.setYHeadRot(0);
                 player.setKnownMovement(Vec3.ZERO);
                 player.setLastClientInput(new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false));
             }).thenWaitUntil(() -> test.assertTrue(engine.trailingConsist(level).equals(List.of(loose)),

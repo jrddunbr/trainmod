@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -200,7 +200,7 @@ final class ShippingContainer extends BaseEntityBlock {
         }
 
         @Override
-        public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
             var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
             output.storeNullable("CustomName", ComponentSerialization.CODEC, getCustomName());
             return output.buildResult();

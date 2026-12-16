@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.core.registries.ClientRegistries;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
@@ -45,24 +46,33 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.EntityRenderersEvent;
-import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RegisterHudLayersEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
-import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.client.gui.VanillaHudLayers;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.client.registries.DependentDeferredRegister;
+import net.neoforged.neoforge.registries.RegisterEvent;
 import org.ja4.trainmod.api.RailcarType;
 import org.jspecify.annotations.Nullable;
 
+@Mod(value = Trainmod.ID, dist = Dist.CLIENT)
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 public final class TrainClient {
+    public TrainClient(IEventBus bus) {
+        registerScreens(bus);
+        registerRenderers(bus);
+    }
+
     public static EntityHitResult pickVehicles(Entity viewer, Vec3 from, Vec3 to, AABB search,
                                                Predicate<Entity> filter, double rangeSqr, float partial) {
         EntityHitResult result = ProjectileUtil.getEntityHitResult(viewer, from, to, search,
@@ -153,29 +163,30 @@ public final class TrainClient {
             .registerExtensionPoint(IConfigScreenFactory.class, TrainConfigScreen::create);
     }
 
-    @SubscribeEvent
-    static void registerScreens(net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) {
-        event.register(Trainmod.DEFECT_DETECTOR_MENU.get(), DefectDetectorScreen::new);
-        event.register(Trainmod.RAIL_EXTRUDER_MENU.get(), RailExtruderScreen::new);
-        event.register(Trainmod.FUEL_GENERATOR_MENU.get(), FuelGeneratorScreen::new);
-        event.register(Trainmod.CARGO_STATION_MENU.get(), CargoStationScreen::new);
-        event.register(Trainmod.ROTARY_UNLOADER_MENU.get(), CargoStationScreen::new);
-        event.register(Trainmod.SIDE_CARGO_MENU.get(), CargoStationScreen::new);
-        event.register(Trainmod.BALLAST_REGULATOR_MENU.get(), BallastRegulatorScreen::new);
-        event.register(Trainmod.RS3_MENU.get(), Rs3Screen::new);
-        event.register(Trainmod.BATTERY_SHUNTER_MENU.get(), BatteryShunterScreen::new);
-        event.register(Trainmod.TENDER_MENU.get(), TenderScreen::new);
-        event.register(Trainmod.TANK_CAR_MENU.get(), TankCarScreen::new);
-        event.register(Trainmod.CABOOSE_MENU.get(), CabooseScreen::new);
-        event.register(Trainmod.MODEL_60_TENDER_MENU.get(), TenderScreen::new);
-        event.register(Trainmod.ROSTER_MENU.get(), RosterScreen::new);
+    private static void registerScreens(IEventBus bus) {
+        var screens = DependentDeferredRegister.createMenuScreens(Trainmod.ID);
+        screens.registerScreen(Trainmod.DEFECT_DETECTOR_MENU, DefectDetectorScreen::new);
+        screens.registerScreen(Trainmod.RAIL_EXTRUDER_MENU, RailExtruderScreen::new);
+        screens.registerScreen(Trainmod.FUEL_GENERATOR_MENU, FuelGeneratorScreen::new);
+        screens.registerScreen(Trainmod.CARGO_STATION_MENU, CargoStationScreen::new);
+        screens.registerScreen(Trainmod.ROTARY_UNLOADER_MENU, CargoStationScreen::new);
+        screens.registerScreen(Trainmod.SIDE_CARGO_MENU, CargoStationScreen::new);
+        screens.registerScreen(Trainmod.BALLAST_REGULATOR_MENU, BallastRegulatorScreen::new);
+        screens.registerScreen(Trainmod.RS3_MENU, Rs3Screen::new);
+        screens.registerScreen(Trainmod.BATTERY_SHUNTER_MENU, BatteryShunterScreen::new);
+        screens.registerScreen(Trainmod.TENDER_MENU, TenderScreen::new);
+        screens.registerScreen(Trainmod.TANK_CAR_MENU, TankCarScreen::new);
+        screens.registerScreen(Trainmod.CABOOSE_MENU, CabooseScreen::new);
+        screens.registerScreen(Trainmod.MODEL_60_TENDER_MENU, TenderScreen::new);
+        screens.registerScreen(Trainmod.ROSTER_MENU, RosterScreen::new);
+        screens.register(bus);
     }
 
     @SubscribeEvent
-    static void registerHud(RegisterGuiLayersEvent event) {
-        event.registerAbove(VanillaGuiLayers.HOTBAR, Identifier.fromNamespaceAndPath(Trainmod.ID, "fuel_gauges"), TrainFuelHud::extract);
+    static void registerHud(RegisterHudLayersEvent event) {
+        event.registerAbove(VanillaHudLayers.HOTBAR, Identifier.fromNamespaceAndPath(Trainmod.ID, "fuel_gauges"), TrainFuelHud::extract);
         if (!ModList.get().isLoaded("jade")) {
-            event.registerAbove(VanillaGuiLayers.CROSSHAIR, Identifier.fromNamespaceAndPath(Trainmod.ID, "timetable"), (graphics, delta) -> {
+            event.registerAbove(VanillaHudLayers.CROSSHAIR, Identifier.fromNamespaceAndPath(Trainmod.ID, "timetable"), graphics -> {
                 var client = Minecraft.getInstance();
                 if (client.player == null || client.player.isSpectator() || client.gui.hud.isHidden() || client.gui.screen() != null
                     || !(client.hitResult instanceof EntityHitResult hit) || !(hit.getEntity() instanceof TrainVehicle car)) return;
@@ -207,34 +218,44 @@ public final class TrainClient {
         });
     }
 
-    @SubscribeEvent
-    static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+    private static void registerRenderers(IEventBus bus) {
+        var entities = DependentDeferredRegister.createEntityRenderers(Trainmod.ID);
+        var blockEntities = DependentDeferredRegister.createBlockEntityRenderers(Trainmod.ID);
         Trainmod.VEHICLES.forEach((kind, type) ->
-            event.registerEntityRenderer(type.get(), context -> new VehicleRenderer<>(context, VehicleModels.withBrakeMount(kind), kind)));
-        for (var custom : RailcarRegistration.railcars()) {
-            var definition = custom.definition();
-            event.registerEntityRenderer(custom.registration().entityType().get(), context -> new VehicleRenderer<>(
-                context, VehicleModels.customCouplers(definition.width(), definition.length()), null, definition));
-        }
-        event.registerEntityRenderer(Trainmod.MOUNTED_BUFFER.get(),
+            entities.registerRenderer(type, context -> new VehicleRenderer<>(context, VehicleModels.withBrakeMount(kind), kind)));
+        entities.registerRenderer(Trainmod.MOUNTED_BUFFER,
             context -> new VehicleRenderer<>(context, VehicleModels.buffer(), null));
-        event.registerEntityRenderer(Trainmod.TREECUTTERS_WORKER.get(), context -> new CrewRenderer<>(context, "worker"));
-        event.registerEntityRenderer(Trainmod.CONDUCTOR.get(), context -> new CrewRenderer<>(context, "conductor"));
-        event.registerEntityRenderer(Trainmod.STATION_SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
-        event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
-        event.registerBlockEntityRenderer(Trainmod.CARGO_STATION_ENTITY.get(), context -> new CargoStationRenderer());
-        event.registerBlockEntityRenderer(Trainmod.STEAM_SUPPLY_ENTITY.get(), context -> new WaterSpoutRenderer());
-        event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
-        event.registerBlockEntityRenderer(Trainmod.CONTAINER_CRANE_ENTITY.get(), IntermodalRenderer.Crane::new);
-        event.registerBlockEntityRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY.get(), IntermodalRenderer.GroundContainer::new);
-        event.registerBlockEntityRenderer(Trainmod.CROSSING_GATE_ENTITY.get(), CrossingGateRenderer::new);
-        event.registerBlockEntityRenderer(Trainmod.DEFECT_DETECTOR_ENTITY.get(), IntermodalRenderer.Detector::new);
-        event.registerBlockEntityRenderer(Trainmod.SWITCH_POINTS.get(), context -> new SwitchPointRenderer());
-        event.registerBlockEntityRenderer(Trainmod.SWITCH_STAND.get(), context -> new SwitchStandRenderer());
-        event.registerBlockEntityRenderer(Trainmod.SIGNAL_LABEL.get(), context -> new DispatchLabelRenderer());
-        event.registerBlockEntityRenderer(Trainmod.DECAPOST_ENTITY.get(), DecapostRenderer::new);
-        event.registerBlockEntityRenderer(Trainmod.CATENARY_ANCHOR.get(), context -> new CatenaryRenderer());
-        event.registerBlockEntityRenderer(Trainmod.TRANSFORMER_BANK_ENTITY.get(), context -> new RailPowerRenderer.BankRenderer());
+        entities.registerRenderer(Trainmod.TREECUTTERS_WORKER, context -> new CrewRenderer<>(context, "worker"));
+        entities.registerRenderer(Trainmod.CONDUCTOR, context -> new CrewRenderer<>(context, "conductor"));
+        entities.registerRenderer(Trainmod.STATION_SEAT, net.minecraft.client.renderer.entity.NoopRenderer::new);
+        blockEntities.registerRenderer(Trainmod.STATION_SIGN_ENTITY, StationSignRenderer::new);
+        blockEntities.registerRenderer(Trainmod.CARGO_STATION_ENTITY, context -> new CargoStationRenderer());
+        blockEntities.registerRenderer(Trainmod.STEAM_SUPPLY_ENTITY, context -> new WaterSpoutRenderer());
+        blockEntities.registerRenderer(Trainmod.TURNTABLE_ENTITY, context -> new TurntableRenderer());
+        blockEntities.registerRenderer(Trainmod.CONTAINER_CRANE_ENTITY, IntermodalRenderer.Crane::new);
+        blockEntities.registerRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY, IntermodalRenderer.GroundContainer::new);
+        blockEntities.registerRenderer(Trainmod.CROSSING_GATE_ENTITY, CrossingGateRenderer::new);
+        blockEntities.registerRenderer(Trainmod.DEFECT_DETECTOR_ENTITY, IntermodalRenderer.Detector::new);
+        blockEntities.registerRenderer(Trainmod.SWITCH_POINTS, context -> new SwitchPointRenderer());
+        blockEntities.registerRenderer(Trainmod.SWITCH_STAND, context -> new SwitchStandRenderer());
+        blockEntities.registerRenderer(Trainmod.SIGNAL_LABEL, context -> new DispatchLabelRenderer());
+        blockEntities.registerRenderer(Trainmod.DECAPOST_ENTITY, DecapostRenderer::new);
+        blockEntities.registerRenderer(Trainmod.CATENARY_ANCHOR, context -> new CatenaryRenderer());
+        blockEntities.registerRenderer(Trainmod.TRANSFORMER_BANK_ENTITY, context -> new RailPowerRenderer.BankRenderer());
+        entities.register(bus);
+        blockEntities.register(bus);
+    }
+
+    @SubscribeEvent
+    static void registerAddonRenderers(RegisterEvent event) {
+        event.register(ClientRegistries.ENTITY_RENDERER, registry -> {
+            for (var custom : RailcarRegistration.railcars()) {
+                var definition = custom.definition();
+                EntityRendererProvider<Entity> renderer = context -> new VehicleRenderer<>(context,
+                    VehicleModels.customCouplers(definition.width(), definition.length()), null, definition);
+                registry.register(custom.registration().entityType().getId(), renderer);
+            }
+        });
     }
 
     @SubscribeEvent
@@ -267,7 +288,7 @@ public final class TrainClient {
     }
 
     @SubscribeEvent
-    static void registerBallastModels(net.neoforged.neoforge.client.event.RegisterBlockStateModels event) {
+    static void registerBallastModels(RegisterEvent event) {
         AdjacentBallastModel.register(event);
         BankedCurveModel.register(event);
         RailEndModel.register(event);

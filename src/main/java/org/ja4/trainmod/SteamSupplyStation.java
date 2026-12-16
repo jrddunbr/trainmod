@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -420,7 +420,7 @@ final class SteamSupplyStation extends BaseEntityBlock {
                     @Override
                     protected Slot addSlot(Slot slot) {
                         if (slot.container instanceof Inventory) return super.addSlot(slot);
-                        return super.addSlot(new Slot(slot.container, slot.getContainerSlot(), slot.x, slot.y) {
+                        return super.addSlot(new Slot(slot.container, slot.getSlotIndex(), slot.x, slot.y, slot.getSection()) {
                             @Override public boolean mayPlace(ItemStack stack) { return stack.is(Items.COAL); }
                         });
                     }
@@ -470,7 +470,7 @@ final class SteamSupplyStation extends BaseEntityBlock {
         }
 
         @Override
-        public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
             var tag = new CompoundTag();
             tag.putDouble("SpoutX", spoutTarget.x);
             tag.putDouble("SpoutZ", spoutTarget.z);

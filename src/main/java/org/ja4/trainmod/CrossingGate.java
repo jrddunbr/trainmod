@@ -211,7 +211,7 @@ final class CrossingGate extends BaseEntityBlock {
 
         private void moveArm(boolean lower) {
             previousArm = arm;
-            arm = Mth.clamp(arm + (lower ? 1 : -1), 0, ARM_TICKS);
+            arm = Math.clamp(arm + (lower ? 1 : -1), 0, ARM_TICKS);
         }
 
         float closure(float partialTick) {

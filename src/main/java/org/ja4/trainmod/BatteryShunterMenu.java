@@ -22,7 +22,7 @@ final class BatteryShunterMenu extends AbstractContainerMenu {
         super(Trainmod.BATTERY_SHUNTER_MENU.get(), id);
         this.battery = battery;
         this.charge = charge;
-        addSlot(new Slot(battery, 0, 28, 40) {
+        addSlot(new Slot(battery, 0, 28, 40, Slot.Section.INPUT) {
             @Override
             public boolean mayPlace(ItemStack stack) { return BatteryPack.isEnergyItem(stack); }
 

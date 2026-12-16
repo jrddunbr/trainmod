@@ -224,7 +224,7 @@ final class TransformerBank extends HorizontalDirectionalBlock implements Entity
         }
 
         @Override
-        public net.minecraft.nbt.CompoundTag getUpdateTag(net.minecraft.core.HolderLookup.Provider registries) {
+        public net.minecraft.nbt.CompoundTag getUpdateTag(net.minecraft.core.HolderGetter.Provider registries) {
             var tag = new net.minecraft.nbt.CompoundTag();
             tag.putLong("Available", available);
             tag.putLong("Capacity", capacity);

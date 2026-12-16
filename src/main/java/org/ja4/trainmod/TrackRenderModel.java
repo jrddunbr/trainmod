@@ -23,9 +23,10 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.client.event.RegisterBlockStateModels;
 import net.neoforged.neoforge.client.model.DynamicBlockStateModel;
 import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
+import net.neoforged.neoforge.client.registries.NeoForgeClientRegistries;
+import net.neoforged.neoforge.registries.RegisterEvent;
 import org.jspecify.annotations.Nullable;
 
 final class TrackRenderModel implements DynamicBlockStateModel {
@@ -62,8 +63,9 @@ final class TrackRenderModel implements DynamicBlockStateModel {
     private record GeometryKey(Layout layout, int bank, Part part, BlockPos cell, int pattern) {}
     private record Geometry(Map<BlockPos, MeshPart> cells, int quads) {}
 
-    static void register(RegisterBlockStateModels event) {
-        event.registerModel(Identifier.fromNamespaceAndPath(Trainmod.ID, "procedural_track"), Unbaked.CODEC);
+    static void register(RegisterEvent event) {
+        event.register(NeoForgeClientRegistries.Keys.BLOCK_STATE_MODEL_TYPE,
+            Identifier.fromNamespaceAndPath(Trainmod.ID, "procedural_track"), () -> Unbaked.CODEC);
     }
 
     private TrackRenderModel(ModelBaker baker) {

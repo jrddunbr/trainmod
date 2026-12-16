@@ -24,7 +24,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 final class ClientDopplerSmokeTest {
     private static final boolean ENABLED = Boolean.getBoolean("trainmod.clientDopplerSmoke");
     private static SoundInstance horn;
-    private static final SoundEventListener AUDIO = (sound, event, range) -> {
+    private static final SoundEventListener AUDIO = (sound, event, range, engineLoaded) -> {
         if (sound.getIdentifier().getNamespace().equals(Trainmod.ID)
             && sound.getIdentifier().getPath().equals("rs3_horn")) horn = sound;
     };

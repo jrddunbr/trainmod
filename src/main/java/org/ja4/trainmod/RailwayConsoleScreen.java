@@ -675,8 +675,8 @@ final class RailwayConsoleScreen extends Screen {
         for (var control : boardControls) {
             control.button.setX(control.bounds.left() - scrollX);
             control.button.setY(control.bounds.top() - scrollY);
-            control.button.visible = viewport.overlaps(control.button.getRectangle());
-            if (!control.button.visible && getFocused() == control.button) setFocused(null);
+            control.button.setVisible(viewport.overlaps(control.button.getRectangle()));
+            if (!control.button.isVisible() && getFocused() == control.button) setFocused(null);
         }
     }
 
@@ -700,7 +700,8 @@ final class RailwayConsoleScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX(), mouseY = graphics.mouseY();
         graphics.fill(left, top, left + span, top + panelHeight, page.board() ? 0xff484641 : 0xff17232a);
         graphics.fill(left + 2, top + 2, left + span - 2, top + 3, page.board() ? 0xffa59571 : 0xff44b899);
         graphics.centeredText(font, page.title(), width / 2, top + 10, 0xfff2e5c8);
@@ -726,7 +727,7 @@ final class RailwayConsoleScreen extends Screen {
             String hover = drawGraph(graphics, pointing ? mouseX + scrollX : -100, pointing ? mouseY + scrollY : -100);
             graphics.pose().popMatrix();
             for (var control : boardControls) if (!page.nodes().get(control.node).signal())
-                control.button.extractRenderState(graphics, pointing ? mouseX : -100, pointing ? mouseY : -100, partialTick);
+                control.button.extractRenderState(graphics);
             graphics.disableScissor();
             scrollbar(graphics, true, scrollX, overflowX);
             scrollbar(graphics, false, scrollY, overflowY);
@@ -761,7 +762,7 @@ final class RailwayConsoleScreen extends Screen {
             graphics.centeredText(font, editor.routePage(), route + column / 2, top + panelHeight - 42, 0xffd0c4ab);
             graphics.centeredText(font, editor.stationPage(), stations + column / 2, top + panelHeight - 42, 0xffd0c4ab);
         }
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
     }
 
     private String drawGraph(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {

@@ -110,6 +110,7 @@ final class CustomRailcarGameTest {
         var player = test.makeMockServerPlayerInLevel();
         player.setPos(TrackGeometry.origin(rail));
         player.setYRot(0);
+        player.setYHeadRot(0);
 
         var car = place(test, player, rail, new ItemStack(fixture.item().get()));
         test.assertTrue(car.stockLength() == 4 && car.stockWidth() == 1

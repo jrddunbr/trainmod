@@ -40,7 +40,7 @@ final class TankCarMenu extends AbstractContainerMenu {
     }
 
     private void addPort(int index, int x) {
-        addSlot(new Slot(supplies, index, x, 56) {
+        addSlot(new Slot(supplies, index, x, 56, Slot.Section.INPUT) {
             @Override
             public boolean mayPlace(ItemStack stack) { return fluidContainer(stack) != null; }
 

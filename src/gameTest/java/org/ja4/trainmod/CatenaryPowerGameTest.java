@@ -680,6 +680,7 @@ final class CatenaryPowerGameTest {
         driver.setGameMode(GameType.SURVIVAL);
         driver.setPos(Vec3.atBottomCenterOf(track.east(2)));
         driver.setYRot(0);
+        driver.setYHeadRot(0);
         var kind = TrainVehicle.Kind.BATTERY_SHUNTER;
         var kit = Trainmod.VEHICLE_ITEMS.get(kind).get();
         driver.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(kit));

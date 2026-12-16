@@ -1,15 +1,22 @@
 package org.ja4.trainmod;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -35,6 +42,7 @@ import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import org.jspecify.annotations.Nullable;
 
 @EventBusSubscriber(modid = Trainmod.ID, value = Dist.CLIENT)
 final class PlacementGhosts {
@@ -57,11 +65,32 @@ final class PlacementGhosts {
     private static Preview planned;
 
     private static final class GhostRender {
-        private static final RenderPipeline PIPELINE = RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
-            .withLocation(Identifier.fromNamespaceAndPath(Trainmod.ID, "pipeline/track_ghosts"))
-            .withDepthStencilState(Optional.empty()).build();
+        private static final RenderPipeline PIPELINE = pipeline(null);
+        private static final EnumMap<OitStage, RenderPipeline> OIT_PIPELINES = new EnumMap<>(OitStage.class);
+        static {
+            for (OitStage stage : OitStage.values()) OIT_PIPELINES.put(stage, pipeline(stage));
+        }
         private static final RenderType MATERIAL = RenderType.create("trainmod_track_ghosts",
-            RenderSetup.builder(PIPELINE).sortOnUpload().createRenderSetup());
+            RenderSetup.builder(GhostRender::forStage).sortOnUpload().createRenderSetup());
+
+        private static RenderPipeline forStage(@Nullable OitStage stage) {
+            return stage == null ? PIPELINE : OIT_PIPELINES.get(stage);
+        }
+
+        private static RenderPipeline pipeline(@Nullable OitStage stage) {
+            var builder = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+                .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                .withVertexShader("core/position_color")
+                .withFragmentShader("core/position_color")
+                .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
+                .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                .withCull(false);
+            // Saved plans remain visible through terrain in either transparency mode.
+            return RenderPipelines.finishDynamicPipeline(builder, Identifier.fromNamespaceAndPath(Trainmod.ID, "track_ghosts"),
+                true, stage, standard -> standard.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT)))
+                .toBuilder().withDepthStencilState(Optional.empty()).build();
+        }
     }
 
     private record Preview(Level level, List<Quad> faces) {}
@@ -76,7 +105,9 @@ final class PlacementGhosts {
     }
 
     @SubscribeEvent
-    static void registerPipeline(RegisterRenderPipelinesEvent event) { event.registerPipeline(GhostRender.PIPELINE); }
+    static void registerPipeline(RegisterRenderPipelinesEvent event) {
+        event.registerDynamicPipelines((registrar, context) -> registrar.registerOit(GhostRender::forStage));
+    }
 
     @SubscribeEvent
     static void registerPlans(RegisterClientPayloadHandlersEvent event) {

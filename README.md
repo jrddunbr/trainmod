@@ -1,6 +1,6 @@
 # jrddunbr's train mod
 
-jrddunbr's train mod runs on Minecraft Java Edition 26.3 with NeoForge 26.3.0.115 and Java 25. Install the `trainmod-<version>.jar` from [GitHub Releases](https://github.com/jrddunbr/trainmod/releases) in the `mods` folder on the client and server. WorldEdit 7.4.6 is optional.
+jrddunbr's train mod runs on Minecraft Java Edition 26.4 with NeoForge 26.4.0.34-beta and Java 25. Install the `trainmod-<version>.jar` in the `mods` folder on the client and server. WorldEdit 7.4.7 Beta 1 is optional.
 
 This project uses the [MIT License](LICENSE).
 
@@ -118,7 +118,7 @@ The smallest curve uses a 20 mph design reference and eases into cant over one b
 - A freight train keeps its cars coupled and spots each compatible car at a cargo controller in turn. Leave enough straight track at the berth for every car to reach the equipment with the full train still on the rails. **Timed wait** pauses at each car. **Until full** and **Until empty** use the current cargo equipment and its filters. A timeout of zero waits indefinitely. With a timeout, choose whether to depart or keep waiting.
 - Give a pickup or dropoff step several destinations to share work between sites. **Priority order** serves the first available site. **Round-robin** moves to the site after the last completed visit for that step and skips unavailable sites. Pickup and dropoff rotate independently. Turn on **Redstone required** for a site and feed its cargo controller or named sign with a signal when the site requests service. A withdrawn request can redirect an approaching train. Service continues after the train begins work at the berth.
 
-The opt-in AE2 integration GameTest runs with `./gradlew runGameTestServer --offline -PfreightAe2`. It uses the AE2 26.3.2-alpha and GuideME 26.3.7-alpha jars in `run/mods/`.
+The opt-in AE2 integration GameTest runs with `./gradlew runGameTestServer --offline -PfreightAe2` when compatible NeoForge builds of AE2 and GuideME are available. Place one `appliedenergistics2-26.4*.jar` and one `guideme-26.4*.jar` in `run/mods/`.
 
 ## CTC towers
 
@@ -268,7 +268,7 @@ This builds the JAR in `build/libs/`, runs the JUnit tests, and launches the hea
 
 - JUnit writes its HTML report to `build/reports/tests/test/index.html`.
 - The GameTest run writes its text log to `logs/game-test.log` and its XML report to `logs/game-test.xml`. Gradle replaces these files on each GameTest launch. The repository ignores `logs/`.
-- The headless fixture lives in `run/game-test/gametestserver/` and is recreated on launch. Each test receives a 32-by-32 plot so track built outside its starting block has room. Keep optional server mods in `run/game-test/mods/`. Add the NeoForge WorldEdit 7.4.6 JAR there to include the WorldEdit compatibility test.
+- The headless fixture lives in `run/game-test/gametestserver/` and is recreated on launch. Each test receives a 32-by-32 plot so track built outside its starting block has room. Keep optional server mods in `run/game-test/mods/`. Add the NeoForge WorldEdit 7.4.7 Beta 1 JAR there to include the WorldEdit compatibility test.
 - Use `./gradlew runGameTestServer --offline -PgameTests='trainmod:tender*' -PgameTestRepeats=3` to repeat a subset using Minecraft's test ID selector. The default grid seed keeps the fixture at a repeatable location near the origin. Use `-PgameTestSeed=random` to exercise random coordinates or pass a numeric seed to reuse a particular grid. The text log records the grid origin and any fixed seed.
 
 ### Client smoke tests
@@ -292,7 +292,7 @@ Select a different fixture with `-PsmokeMode=<mode>`.
 | `crossings` | Captures open and closed crossing gates and checks the train horn and that the gate bell falls silent with the arms down. |
 | `railPower` | Rail power overlays, transformer previews, and animated pantographs. |
 | `brokenRails` | Bent rails, rotated track models, and the procedural track cache. |
-| `jeiExtruder`, `jeiAndBentTrack` | Rail extruder recipe display, optionally followed by the bent-track checks. Put the NeoForge JEI JAR in `run/client-verification/mods/`. |
+| `jeiExtruder`, `jeiAndBentTrack` | Rail extruder recipe display, optionally followed by the bent-track checks. Put the 26.4 NeoForge JEI and Mezz Configuration Library JARs in `run/client-verification/mods/`. |
 | `reload` | Checks parked bore coupling and chunk tickets across a restart. Run `additions` first and then run `reload` to reopen its fixture. |
 | `existingTender` | Tests held-sneak boarding in an existing layout. Pass `-PsmokeSave="path/to/world"` with the path to a closed save whose player is near an uncoupled E6s and 70P66 tender. Gradle opens a copy in `run/client-verification/saves/`. |
 

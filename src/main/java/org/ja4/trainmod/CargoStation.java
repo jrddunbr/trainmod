@@ -14,7 +14,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
@@ -657,7 +657,7 @@ final class CargoStation extends BaseEntityBlock {
         }
 
         @Override
-        public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
             var tag = super.getUpdateTag(registries);
             if (kind == Kind.ROTARY_UNLOADER) tag.putInt("RotarySignal", rotarySignal.ordinal());
             if (kind.fluid) tag.putBoolean("FluidLoading", loading);

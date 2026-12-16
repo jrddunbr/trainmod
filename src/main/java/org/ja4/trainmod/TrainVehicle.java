@@ -1021,7 +1021,7 @@ final class TrainVehicle extends VehicleEntity {
             Vec3 across = SwitchLayout.lateral(forward);
             double seatOffset = kind.openCoach() ? stockLength() * VehicleModels.PASSENGER_SEAT_OFFSET
                 : kind == Kind.PRR_P5A ? 1.42 : 0;
-            double along = net.minecraft.util.Mth.clamp(passenger.position().subtract(position()).dot(forward), -seatOffset, seatOffset);
+            double along = Math.clamp(passenger.position().subtract(position()).dot(forward), -seatOffset, seatOffset);
             Vec3 center = position().add(forward.scale(along));
             BlockPos left = BlockPos.containing(center.add(across));
             BlockPos right = BlockPos.containing(center.subtract(across));
@@ -3648,7 +3648,7 @@ final class TrainVehicle extends VehicleEntity {
                 return super.addSlot(slot);
             }
             int index = slots.size();
-            return super.addSlot(new Slot(slot.container, index, slot.x, slot.y) {
+            return super.addSlot(new Slot(slot.container, index, slot.x, slot.y, slot.getSection()) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
                     if (dieselOnly) return stack.is(VehicleFuel.DIESEL);

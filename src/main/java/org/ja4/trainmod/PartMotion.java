@@ -21,7 +21,7 @@ final class PartMotion {
 
     double at(double time) {
         if (started == Long.MIN_VALUE) return target;
-        double t = Mth.clamp((time - started) / DURATION_TICKS, 0, 1);
+        double t = Math.clamp((time - started) / DURATION_TICKS, 0, 1);
         return Mth.lerp(t * t * (3 - 2 * t), from, target);
     }
 }

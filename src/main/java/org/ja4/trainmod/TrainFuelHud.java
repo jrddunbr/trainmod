@@ -1,6 +1,5 @@
 package org.ja4.trainmod;
 
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
@@ -10,7 +9,7 @@ final class TrainFuelHud {
 
     private TrainFuelHud() {}
 
-    static void extract(GuiGraphicsExtractor graphics, DeltaTracker delta) {
+    static void extract(GuiGraphicsExtractor graphics) {
         var client = Minecraft.getInstance();
         var player = client.player;
         if (player == null || client.gui.hud.isHidden() || client.gui.screen() != null

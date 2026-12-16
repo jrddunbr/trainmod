@@ -91,7 +91,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
         requiresPower = addDataSlot(DataSlot.standalone());
         updateData();
         for (int slot = 0; slot < CargoStation.SLOTS; slot++) {
-            addSlot(new Slot(filters, slot, 8 + 18 * slot, FILTER_ROW) {
+            addSlot(new Slot(filters, slot, 8 + 18 * slot, FILTER_ROW, Slot.Section.CONTAINER) {
                 @Override
                 public boolean mayPlace(ItemStack stack) { return false; }
 
@@ -101,7 +101,7 @@ final class CargoStationMenu extends AbstractContainerMenu {
         }
         for (int slot = 0; slot < bufferSlots; slot++) {
             int x = crate() ? 129 : 8 + 18 * (slot % CargoStation.SLOTS);
-            addSlot(new Slot(buffer, slot, x, BUFFER_ROW + 18 * (slot / CargoStation.SLOTS)) {
+            addSlot(new Slot(buffer, slot, x, BUFFER_ROW + 18 * (slot / CargoStation.SLOTS), Slot.Section.CONTAINER) {
                 @Override
                 public boolean isActive() { return !fluid(); }
 

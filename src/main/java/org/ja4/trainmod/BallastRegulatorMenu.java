@@ -78,10 +78,10 @@ final class BallastRegulatorMenu extends ChestMenu {
     @Override
     protected Slot addSlot(Slot slot) {
         if (slot.container instanceof Inventory) {
-            return super.addSlot(new Slot(slot.container, slot.getContainerSlot(), slot.x, slot.y + CONTROLS_HEIGHT));
+            return super.addSlot(new Slot(slot.container, slot.getSlotIndex(), slot.x, slot.y + CONTROLS_HEIGHT, slot.getSection()));
         }
         if (!(slot.container instanceof SimpleContainer)) return super.addSlot(slot);
-        return super.addSlot(new Slot(slot.container, slot.getContainerSlot(), slot.x, slot.y) {
+        return super.addSlot(new Slot(slot.container, slot.getSlotIndex(), slot.x, slot.y, slot.getSection()) {
             @Override
             public boolean mayPlace(ItemStack stack) { return TrainVehicle.ballastSupply(stack); }
         });

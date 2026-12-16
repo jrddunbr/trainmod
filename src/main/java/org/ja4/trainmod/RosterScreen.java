@@ -214,8 +214,8 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         graphics.fill(leftPos + 3, topPos + 4, leftPos + sheetWidth + 3, topPos + HEIGHT + 4, 0x78000000);
         graphics.fill(leftPos, topPos, leftPos + sheetWidth, topPos + HEIGHT, PAPER);
         graphics.fill(leftPos, topPos, leftPos + sheetWidth, topPos + 27, 0xff302a27);
@@ -224,14 +224,14 @@ final class RosterScreen extends AbstractContainerScreen<RosterMenu> {
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
         text(graphics, getTitle().copy().withStyle(ChatFormatting.BOLD), PAD, 10, sheetWidth - 2 * PAD, 0xfff7e8c6);
         if (page == null) {
             text(graphics, label("loading"), PAD, 39, sheetWidth - 2 * PAD, MUTED);
             return;
         }
         switch (page.view()) {
-            case BY_TYPE, BY_RAILROAD -> extractRoster(graphics, mouseX, mouseY);
+            case BY_TYPE, BY_RAILROAD -> extractRoster(graphics, graphics.mouseX(), graphics.mouseY());
             case DIRECTORY -> extractDirectory(graphics);
             case EDIT_CAR -> extractCar(graphics);
         }

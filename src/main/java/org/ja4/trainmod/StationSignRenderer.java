@@ -68,7 +68,7 @@ final class StationSignRenderer extends StandingSignRenderer {
         boolean trackLocation = ((State) state).trackLocation;
         float scale = trackLocation ? Math.min(1.15f, Math.min(64 / width, 24 / height))
             : Math.min(1.85f, Math.min(130 / width, 34 / height));
-        int color = text.getColor() == DyeColor.BLACK ? 0xffeee2c7 : text.getColor().getTextColor();
+        int color = text.getColor() == DyeColor.BLACK ? 0xffeee2c7 : BRIGHT_TEXT_COLORS.pick(text.getColor());
         int light = text.hasGlowingText() ? LightCoordsUtil.FULL_BRIGHT : state.lightCoords;
         pose.pushPose();
         pose.mulPose(transform);

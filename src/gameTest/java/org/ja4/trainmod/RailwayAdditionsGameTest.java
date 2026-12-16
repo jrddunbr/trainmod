@@ -1104,7 +1104,8 @@ final class RailwayAdditionsGameTest {
         };
         var sounds = new java.util.ArrayList<BlockPos>();
         java.util.function.Consumer<PlayLevelSoundEvent.AtPosition> recordSound = event -> {
-            if (event.getLevel() == level && event.getSound() != null && event.getSound().value() == SoundEvents.GRAVEL_PLACE) {
+            if (event.getLevel() == level && event.getSound() != null
+                && SoundEvents.GRAVEL.placeSound().filter(event.getSound()::equals).isPresent()) {
                 sounds.add(BlockPos.containing(event.getPosition()));
             }
         };
@@ -1970,7 +1971,8 @@ final class RailwayAdditionsGameTest {
                 level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
             }
         }
-        for (int x = 2; x <= 4; x++) {
+        // Leave room to climb out of the pool and reach the crown before the worker's fallback.
+        for (int x = 2; x <= 3; x++) {
             for (int z = -3; z <= 3; z++) {
                 level.setBlockAndUpdate(root.offset(x, -2, z), Blocks.WATER.defaultBlockState());
                 level.setBlockAndUpdate(root.offset(x, -1, z), Blocks.WATER.defaultBlockState());

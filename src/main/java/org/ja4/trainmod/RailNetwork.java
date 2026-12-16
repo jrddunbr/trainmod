@@ -143,7 +143,7 @@ final class RailNetwork {
             return rails;
         }
         if (state.getBlock() instanceof BaseRailBlock vanilla && BaseRailBlock.isRail(state)) {
-            return List.of(new Rail(pos, vanilla(vanilla.getRailDirection(state, level, pos, null)), List.of(pos), 0, true));
+            return List.of(new Rail(pos, vanilla(vanilla.getRailShape(state, level, pos, null)), List.of(pos), 0, true));
         }
         if (Turntable.atTrack(level, pos) instanceof Turntable.Machine table) {
             var rail = table.rail(level);

@@ -19,16 +19,18 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.client.event.RegisterBlockStateModels;
 import net.neoforged.neoforge.client.model.DelegateBlockStateModel;
 import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
+import net.neoforged.neoforge.client.registries.NeoForgeClientRegistries;
+import net.neoforged.neoforge.registries.RegisterEvent;
 import org.jspecify.annotations.Nullable;
 
 final class RailEndModel extends DelegateBlockStateModel {
     private RailEndModel(BlockStateModel base) { super(base); }
 
-    static void register(RegisterBlockStateModels event) {
-        event.registerModel(Identifier.fromNamespaceAndPath(Trainmod.ID, "rail_ends"), Unbaked.CODEC);
+    static void register(RegisterEvent event) {
+        event.register(NeoForgeClientRegistries.Keys.BLOCK_STATE_MODEL_TYPE,
+            Identifier.fromNamespaceAndPath(Trainmod.ID, "rail_ends"), () -> Unbaked.CODEC);
     }
 
     @Override

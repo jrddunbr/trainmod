@@ -39,8 +39,8 @@ final class Rs3Screen extends AbstractContainerScreen<Rs3Menu> {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         int x = leftPos;
         int y = topPos;
         graphics.fill(x, y, x + imageWidth, y + imageHeight, 0xff373737);
@@ -55,8 +55,8 @@ final class Rs3Screen extends AbstractContainerScreen<Rs3Menu> {
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         String mode = !menu.stopped() ? "stop_first" : menu.automatic() ? "automatic"
             : menu.crewAssigned() ? "ready" : menu.hasSchedule() ? "manual_mode" : "no_schedule";
         graphics.text(font, Component.translatable("menu.trainmod.rs3." + mode), 8, 41, 0xff404040, false);

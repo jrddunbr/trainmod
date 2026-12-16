@@ -24,7 +24,7 @@ final class ClientCrossingSmokeTest {
     private static int bellsAfterLowering;
     private static boolean heardHorn;
     private static volatile int engineId;
-    private static final SoundEventListener AUDIO = (sound, event, range) -> {
+    private static final SoundEventListener AUDIO = (sound, event, range, engineLoaded) -> {
         if (!sound.getIdentifier().getNamespace().equals(Trainmod.ID)) return;
         if (sound.getIdentifier().getPath().equals("crossing_bell")) bellCount++;
         if (sound.getIdentifier().getPath().equals("rs3_horn")) heardHorn = true;

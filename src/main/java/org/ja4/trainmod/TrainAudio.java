@@ -182,7 +182,8 @@ final class TrainAudio {
     private static final class Motor extends Loop {
         private static final Sound SYNTHESIZED = new Sound(MOTOR_ID, ConstantFloat.of(1), ConstantFloat.of(1),
             1, Sound.Type.FILE, true, false, MOTOR_RANGE);
-        private static final WeighedSoundEvents EVENT = new WeighedSoundEvents(MOTOR_ID, "subtitles.trainmod.traction_motor");
+        private static final WeighedSoundEvents EVENT = new WeighedSoundEvents(
+            net.minecraft.network.chat.Component.translatable("subtitles.trainmod.traction_motor"));
         private final double topSpeed;
         private volatile double speed;
         private int idleTicks;
@@ -194,11 +195,11 @@ final class TrainAudio {
         }
 
         @Override
-        public WeighedSoundEvents getOrResolve(SoundManager manager) {
+        public boolean resolveAndSelectSound(SoundManager manager) {
             // The stream supplies PCM directly, so there is no file for the sound registry to resolve.
             sound = SYNTHESIZED;
             soundEvent = EVENT;
-            return EVENT;
+            return true;
         }
 
         @Override

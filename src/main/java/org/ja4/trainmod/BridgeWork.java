@@ -910,8 +910,8 @@ final class BridgeWork {
         if (!splitRail.isEmpty()) new TrackUpgrade(splitRail, Map.of()).rebind(level);
         supplies.commit();
         looseEarth.forEach((pos, drops) -> drops.forEach(drop -> Block.popResource(level, pos, drop)));
-        var sound = deckState.getSoundType(level, start, engineer);
-        level.playSound(null, start, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS, 1, 0.8f);
+        var sound = deckState.getSounds(level, start, engineer).placeSound().orElse(null);
+        if (sound != null) level.playSound(null, start, sound, net.minecraft.sounds.SoundSource.BLOCKS, 1, 0.8f);
         return null;
     }
 

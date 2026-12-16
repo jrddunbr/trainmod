@@ -16,9 +16,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.client.event.RegisterBlockStateModels;
 import net.neoforged.neoforge.client.model.DelegateBlockStateModel;
 import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
+import net.neoforged.neoforge.client.registries.NeoForgeClientRegistries;
+import net.neoforged.neoforge.registries.RegisterEvent;
 
 final class BridgeModel extends DelegateBlockStateModel {
     private final Map<String, BlockStateModel> models;
@@ -28,8 +29,9 @@ final class BridgeModel extends DelegateBlockStateModel {
         this.models = models;
     }
 
-    static void register(RegisterBlockStateModels event) {
-        event.registerModel(Identifier.fromNamespaceAndPath(Trainmod.ID, "bridge"), Unbaked.CODEC);
+    static void register(RegisterEvent event) {
+        event.register(NeoForgeClientRegistries.Keys.BLOCK_STATE_MODEL_TYPE,
+            Identifier.fromNamespaceAndPath(Trainmod.ID, "bridge"), () -> Unbaked.CODEC);
     }
 
     @Override

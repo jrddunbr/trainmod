@@ -20,7 +20,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 final class ClientWheelAudioSmokeTest {
     private static final boolean ENABLED = Boolean.getBoolean("trainmod.clientWheelAudioSmoke");
     private static final Set<SoundInstance> HEARD = new HashSet<>();
-    private static final SoundEventListener LISTENER = (sound, event, range) -> {
+    private static final SoundEventListener LISTENER = (sound, event, range, engineLoaded) -> {
         if (sound.getIdentifier().getNamespace().equals(Trainmod.ID)) HEARD.add(sound);
     };
     private static int elapsed;

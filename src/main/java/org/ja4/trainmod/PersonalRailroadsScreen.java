@@ -140,8 +140,8 @@ final class PersonalRailroadsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, getTitle(), width / 2, top + 10, 0xffffffff);
         graphics.text(font, label("name"), formX, top + 58, 0xffffffff);
         graphics.text(font, label("mark"), formX, top + 93, 0xffffffff);

@@ -1,8 +1,8 @@
 package org.ja4.trainmod;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
@@ -15,10 +15,10 @@ final class TankCarScreen extends AbstractContainerScreen<TankCarMenu> {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         int x = leftPos, y = topPos;
-        graphics.blit(RenderPipelines.GUI_TEXTURED, BACKGROUND, x, y, 0, 0, imageWidth, imageHeight, 256, 256);
+        graphics.blit(GuiPipeline.TEXTURED, BACKGROUND, x, y, 0, 0, imageWidth, imageHeight, 256, 256);
         graphics.fill(x + 7, y + 16, x + 169, y + 73, 0xffc6c6c6);
         graphics.fill(x + 15, y + 30, x + 161, y + 40, 0xff555555);
         int filled = menu.fluidAmount() * 144 / CargoStation.CAR_TANK_CAPACITY;
@@ -32,8 +32,8 @@ final class TankCarScreen extends AbstractContainerScreen<TankCarMenu> {
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         centered(graphics, Component.translatable("message.trainmod.tank_contents",
             menu.fluidName(), menu.fluidAmount(), CargoStation.CAR_TANK_CAPACITY), imageWidth / 2, 19);
         centered(graphics, Component.translatable("menu.trainmod.tank_into_tank"), 47, 44);

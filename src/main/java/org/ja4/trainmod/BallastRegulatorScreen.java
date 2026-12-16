@@ -1,9 +1,9 @@
 package org.ja4.trainmod;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
@@ -37,15 +37,15 @@ final class BallastRegulatorScreen extends AbstractContainerScreen<BallastRegula
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         int controlsY = topPos + CARGO_PANEL_HEIGHT;
-        graphics.blit(RenderPipelines.GUI_TEXTURED, CHEST_BACKGROUND, leftPos, topPos, 0, 0,
+        graphics.blit(GuiPipeline.TEXTURED, CHEST_BACKGROUND, leftPos, topPos, 0, 0,
             imageWidth, CARGO_PANEL_HEIGHT, 256, 256);
         // Stretch the blank inventory margin to make room for the controls.
-        graphics.blit(RenderPipelines.GUI_TEXTURED, CHEST_BACKGROUND, leftPos, controlsY, 0, INVENTORY_TEXTURE_Y,
+        graphics.blit(GuiPipeline.TEXTURED, CHEST_BACKGROUND, leftPos, controlsY, 0, INVENTORY_TEXTURE_Y,
             imageWidth, BallastRegulatorMenu.CONTROLS_HEIGHT, imageWidth, 1, 256, 256);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, CHEST_BACKGROUND, leftPos, controlsY + BallastRegulatorMenu.CONTROLS_HEIGHT,
+        graphics.blit(GuiPipeline.TEXTURED, CHEST_BACKGROUND, leftPos, controlsY + BallastRegulatorMenu.CONTROLS_HEIGHT,
             0, INVENTORY_TEXTURE_Y, imageWidth, INVENTORY_PANEL_HEIGHT, 256, 256);
     }
 
@@ -58,8 +58,8 @@ final class BallastRegulatorScreen extends AbstractContainerScreen<BallastRegula
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractLabels(graphics, mouseX, mouseY);
+    protected void extractLabels(GuiGraphicsExtractor graphics) {
+        super.extractLabels(graphics);
         if (menu.reserve() > 0) {
             var reserve = Component.translatable("menu.trainmod.ballast_reserve", menu.reserve(), TrackWork.BALLAST_PORTIONS);
             graphics.text(font, reserve, imageWidth - font.width(reserve) - 8, 6, 0xff404040, false);

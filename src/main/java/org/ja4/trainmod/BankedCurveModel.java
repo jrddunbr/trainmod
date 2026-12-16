@@ -15,9 +15,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.client.event.RegisterBlockStateModels;
 import net.neoforged.neoforge.client.model.DelegateBlockStateModel;
 import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
+import net.neoforged.neoforge.client.registries.NeoForgeClientRegistries;
+import net.neoforged.neoforge.registries.RegisterEvent;
 
 final class BankedCurveModel extends DelegateBlockStateModel {
     private final List<BlockStateModel> normal;
@@ -33,8 +34,9 @@ final class BankedCurveModel extends DelegateBlockStateModel {
         this.grounded = grounded;
     }
 
-    static void register(RegisterBlockStateModels event) {
-        event.registerModel(Identifier.fromNamespaceAndPath(Trainmod.ID, "banked_curve"), Unbaked.CODEC);
+    static void register(RegisterEvent event) {
+        event.register(NeoForgeClientRegistries.Keys.BLOCK_STATE_MODEL_TYPE,
+            Identifier.fromNamespaceAndPath(Trainmod.ID, "banked_curve"), () -> Unbaked.CODEC);
     }
 
     private BlockStateModel select(BlockAndTintGetter level, BlockPos pos, BlockState state) {

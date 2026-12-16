@@ -32,7 +32,7 @@ final class ClientAdditionsSmokeTest {
     private static final UUID BORE_ID = UUID.fromString("44420000-0c8f-4000-8000-000000000001");
     private static final BlockPos BORE_TRACK = new BlockPos(10248, 112, 10240);
     private static final Set<String> sounds = new HashSet<>();
-    private static final SoundEventListener LISTENER = (sound, event, range) -> {
+    private static final SoundEventListener LISTENER = (sound, event, range, engineLoaded) -> {
         if (sound.getIdentifier().getNamespace().equals(Trainmod.ID)) sounds.add(sound.getIdentifier().getPath());
     };
 

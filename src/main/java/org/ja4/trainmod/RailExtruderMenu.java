@@ -29,13 +29,13 @@ final class RailExtruderMenu extends AbstractContainerMenu {
         super(Trainmod.RAIL_EXTRUDER_MENU.get(), id);
         this.machine = machine;
         this.data = data;
-        addSlot(new Slot(machine, RailExtruder.INPUT, 53, 34) {
+        addSlot(new Slot(machine, RailExtruder.INPUT, 53, 34, Slot.Section.INPUT) {
             @Override
             public boolean mayPlace(ItemStack stack) {
                 return stack.is(Items.IRON_INGOT);
             }
         });
-        addSlot(new Slot(machine, RailExtruder.OUTPUT, 107, 34) {
+        addSlot(new Slot(machine, RailExtruder.OUTPUT, 107, 34, Slot.Section.RESULT) {
             @Override
             public boolean mayPlace(ItemStack stack) {
                 return false;

@@ -29,7 +29,7 @@ final class Rs3Menu extends AbstractContainerMenu {
         this.locomotive = locomotive;
         this.fuel = fuel;
         for (int i = 0; i < FUEL_SLOTS; i++) {
-            addSlot(new Slot(fuel, i, 8 + 18 * i, 20) {
+            addSlot(new Slot(fuel, i, 8 + 18 * i, 20, Slot.Section.FUEL) {
                 @Override
                 public boolean mayPlace(ItemStack stack) { return stack.is(VehicleFuel.DIESEL); }
 

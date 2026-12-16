@@ -1,6 +1,5 @@
 package org.ja4.trainmod;
 
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 final class TrainDoppler {
@@ -12,8 +11,8 @@ final class TrainDoppler {
 
     static float pitch(Vec3 sourceToListener, Vec3 sourceMotion, Vec3 listenerMotion) {
         Vec3 line = sourceToListener.normalize();
-        double sourceTowardListener = Mth.clamp(sourceMotion.dot(line), -MAX_RADIAL_SPEED, MAX_RADIAL_SPEED);
-        double listenerAwayFromSource = Mth.clamp(listenerMotion.dot(line), -MAX_RADIAL_SPEED, MAX_RADIAL_SPEED);
+        double sourceTowardListener = Math.clamp(sourceMotion.dot(line), -MAX_RADIAL_SPEED, MAX_RADIAL_SPEED);
+        double listenerAwayFromSource = Math.clamp(listenerMotion.dot(line), -MAX_RADIAL_SPEED, MAX_RADIAL_SPEED);
         return (float) ((SOUND_SPEED - listenerAwayFromSource) / (SOUND_SPEED - sourceTowardListener));
     }
 }
