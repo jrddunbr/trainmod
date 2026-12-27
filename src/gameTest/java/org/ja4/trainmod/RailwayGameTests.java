@@ -119,6 +119,7 @@ final class RailwayGameTests {
         new Case("crew_car_security_patrol", RailwayCrewGameTest::securityCar),
         new Case("crew_car_sleeping_bunks", RailwayCrewGameTest::sleepingCar),
         new Case("bore_drives_and_lays_rail", RailwayGameTests::boreDrivesAndLaysRail),
+        new Case("bore_recuts_installed_track", RailwayGameTests::boreRecutsInstalledTrack),
         new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
         new Case("submerged_bore", TerrainWorkGameTest::submergedBore),
         new Case("bore_track_credit", TerrainWorkGameTest::boreTrackCredit),
@@ -2344,6 +2345,51 @@ final class RailwayGameTests {
             && restored.supplies.getItem(TrainVehicle.STONE_SUPPLY).getCount() == 3,
             "Sparse cargo and supply slot identities survive saving and loading");
         level.getServer().getPlayerList().remove(driver);
+        test.succeed();
+    }
+
+    private static void boreRecutsInstalledTrack(GameTestHelper test) {
+        var level = test.getLevel();
+        var driver = test.makeMockServerPlayerInLevel();
+        GameType.SURVIVAL.updatePlayerAbilities(driver.getAbilities());
+        try {
+            for (boolean diagonal : new boolean[]{false, true}) {
+                int dx = diagonal ? 1 : 0;
+                int heading = diagonal ? 14 : 0;
+                BlockPos root = test.absolutePos(new BlockPos(0, diagonal ? 244 : 230, 0));
+                var deck = Trainmod.STEEL_GIRDER.get().defaultBlockState().setValue(BridgeBlock.AXIS, Direction.Axis.Z);
+                var track = Trainmod.TRACK.get(TrackGeometry.Kind.BRIDGE_STRAIGHT).get().segment(heading, true, 0);
+                for (int z = 0; z < 12; z++) {
+                    var cell = root.offset(dx * z, 0, z);
+                    level.getChunkAt(cell);
+                    level.setBlockAndUpdate(cell.below(), deck);
+                    level.setBlockAndUpdate(cell, track);
+                }
+                var lowRoof = root.offset(dx * 3, TrackWork.BORE_CUT_HEIGHT - 1, 3);
+                var roof = lowRoof.above();
+                var shoulder = lowRoof.east().below(2);
+                level.setBlockAndUpdate(lowRoof, Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(roof, Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(shoulder, Blocks.STONE.defaultBlockState());
+                var bore = vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, root.offset(dx * 2, 0, 2));
+                driver.setPos(bore.position().add(0, 1, 0));
+                test.assertTrue(driver.startRiding(bore), "The operator can board on an installed bridge");
+                bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
+                bore.receiveControls(driver, (byte) (TrainControls.FORWARD | TrainControls.WORK));
+                bore.tick();
+                var trackBelow = lowRoof.below(TrackWork.BORE_CUT_HEIGHT - 1);
+                test.assertTrue(level.getBlockState(lowRoof).isAir() && level.getBlockState(shoulder).isAir()
+                    && level.getBlockState(roof).is(Blocks.STONE) && bore.boreCutting(),
+                    "The active bore opens the four-block profile over installed bridge track");
+                test.assertTrue(level.getBlockState(trackBelow) == track && level.getBlockState(trackBelow.below()) == deck
+                    && bore.cargo.countItem(Items.COBBLESTONE) == 2 && bore.boreTrackCredit() == 0,
+                    "The bridge and its rails stay in place and loose material goes into cargo");
+                driver.stopRiding();
+                bore.discard();
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(driver);
+        }
         test.succeed();
     }
 
