@@ -261,7 +261,8 @@ final class ClientAdditionsSmokeTest {
 
     private static boolean rotatedTrackModelsMatch(Minecraft client) {
         var kinds = java.util.List.of(TrackGeometry.Kind.STRAIGHT_3, TrackGeometry.Kind.CURVE_LARGE,
-            TrackGeometry.Kind.CURVE_MEDIUM_GRADE, TrackGeometry.Kind.TURNOUT_PARALLEL, TrackGeometry.Kind.SCISSORS_LONG);
+            TrackGeometry.Kind.GRADE_6, TrackGeometry.Kind.GRADE_8, TrackGeometry.Kind.CURVE_MEDIUM_GRADE,
+            TrackGeometry.Kind.TURNOUT_PARALLEL, TrackGeometry.Kind.SCISSORS_LONG);
         for (var kind : kinds) {
             for (int rotation : kind.diagonalOrientation() ? new int[]{0, 2} : new int[]{0}) {
                 for (boolean left : new boolean[]{true, false}) {

@@ -82,6 +82,7 @@ final class RailwayGameTests {
         new Case("bore_curved_track_ghost", RailwayGameTests::boreCurvedTrackGhost),
         new Case("bore_lining_existing_curve", RailwayGameTests::boreLiningExistingCurve),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
+        new Case("diagonal_grades", RailwayGameTests::diagonalGrades),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
         new Case("ballast_bag", RailwayGameTests::ballastBag),
         new Case("crossovers", RailwayGameTests::crossovers),
@@ -807,6 +808,60 @@ final class RailwayGameTests {
                 car.interact(player, InteractionHand.MAIN_HAND, new Vec3(car.kind.brakeWheelOffset(), car.kind.brakeWheelHeight() / 16.0, -1.2));
                 for (int i = 0; i < 12; i++) car.tick();
                 test.assertTrue(car.getZ() < braked - 0.1, "The car rolls again when the brake is released");
+                car.discard();
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    private static void diagonalGrades(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            for (var kind : List.of(TrackGeometry.Kind.GRADE_6, TrackGeometry.Kind.GRADE_8)) {
+                int run = kind.gradeRun();
+                BlockPos root = test.absolutePos(new BlockPos(0, 110 + run * 3, 0));
+                BlockPos high = root.offset(run, 1, run);
+                BlockPos next = high.offset(1, 0, 1);
+                for (int i = 0; i < run; i++) {
+                    level.setBlockAndUpdate(root.offset(i, -1, i), Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(next.offset(i, -1, i), Blocks.STONE.defaultBlockState());
+                }
+                player.setYRot(-45);
+                player.setPos(TrackGeometry.origin(root.offset(-1, 1, -1)));
+                var kit = Trainmod.TRACK_ITEMS.get(kind).get();
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(kit, 2));
+                var ground = useAt(player, root.below(), 0.5, 1, 0.5);
+                var preview = kit.preview(level, ground, player);
+                test.assertTrue(preview != null && preview.supported() && preview.rotation() == 14,
+                    "Facing diagonally previews a supported grade");
+                test.assertTrue(kit.useOn(ground).consumesAction() && level.getBlockState(high.below()).isAir(),
+                    "The diagonal grade places with an unsupported high end");
+                var rail = RailNetwork.railAt(level, root);
+                test.assertTrue(rail != null && rail.end(true).subtract(rail.end(false)).equals(new Vec3(run + 1, 1, run + 1)),
+                    "The diagonal grade climbs one block and ends at a track corner");
+
+                BlockPos approach = root.offset(-1, 0, -1);
+                straight(level, approach, 14);
+                var lowConnection = RailNetwork.next(level, RailNetwork.railAt(level, approach), true);
+                test.assertTrue(lowConnection != null && lowConnection.rail().root().equals(root),
+                    "Level diagonal track connects to the low end");
+
+                player.setPos(TrackGeometry.origin(high.offset(-1, 1, -1)));
+                test.assertTrue(kit.useOn(useAt(player, high, 0.9, 0.2, 0.9)).consumesAction(),
+                    "The kit snaps to the high end of an existing diagonal grade");
+                var highConnection = RailNetwork.next(level, rail, true);
+                test.assertTrue(highConnection != null && highConnection.rail().root().equals(next)
+                    && rail.path().tangent(rail.path().length).equals(highConnection.tangent()),
+                    "Consecutive diagonal grades join at the same height and incline");
+
+                var car = vehicle(level, TrainVehicle.Kind.FLATCAR, root.offset(run / 2, 0, run / 2));
+                Vec3 before = car.position();
+                for (int i = 0; i < 20; i++) car.tick();
+                test.assertTrue(car.getX() < before.x - 0.1 && car.getZ() < before.z - 0.1 && car.getY() < before.y,
+                    "A parked car rolls downhill along both axes");
                 car.discard();
             }
         } finally {
