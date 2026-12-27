@@ -102,6 +102,9 @@ public final class Trainmod {
     static final DeferredHolder<EntityType<?>, EntityType<RailwayCrew>> CONDUCTOR =
         ENTITIES.registerEntityType("conductor", RailwayCrew::new, MobCategory.MISC,
             builder -> builder.sized(0.6f, 1.95f).eyeHeight(1.62f).clientTrackingRange(10).fireImmune());
+    static final DeferredHolder<EntityType<?>, EntityType<SecurityGuard>> SECURITY_GUARD =
+        ENTITIES.registerEntityType("security_guard", SecurityGuard::new, MobCategory.MISC,
+            builder -> builder.sized(0.65f, 1.95f).eyeHeight(1.62f).clientTrackingRange(10).noSave());
     static final DeferredHolder<net.minecraft.world.level.block.entity.BlockEntityType<?>,
         net.minecraft.world.level.block.entity.BlockEntityType<SwitchPoints>> SWITCH_POINTS =
         BLOCK_ENTITIES.register("switch_points", () -> new net.minecraft.world.level.block.entity.BlockEntityType<>(
@@ -479,7 +482,7 @@ public final class Trainmod {
         tab("rolling_stock", VEHICLE_ITEMS.get(LOCOMOTIVE), "railway")
             .displayItems((parameters, output) -> {
                 for (var kind : List.of(LOCOMOTIVE, STEAM_LOCOMOTIVE, TENDER, MODEL_60, MODEL_60_TENDER,
-                    PRR_P5A, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TROLLEY, OPEN_PASSENGER_CAR, N6B_CABOOSE,
+                    PRR_P5A, ELECTRIC_SHUNTER, BATTERY_SHUNTER, TROLLEY, OPEN_PASSENGER_CAR, SLEEPING_CAR, SECURITY_CAR, N6B_CABOOSE,
                     FLATCAR, LONG_FLATCAR, GONDOLA, BOXCAR, TANK_CAR, WELL_CAR,
                     TUNNEL_BORE, BALLAST_CAR, BALLAST_CRUSHER, BRIDGE_CAR, CATENARY_CAR, TREECUTTERS_PASSENGER_CAR)) {
                     output.accept(VEHICLE_ITEMS.get(kind));
@@ -542,6 +545,9 @@ public final class Trainmod {
         NeoForge.EVENT_BUS.addListener(RailwayConsole::loggedOut);
         NeoForge.EVENT_BUS.addListener(TrainVehicle::interactWithTrolleyDriver);
         NeoForge.EVENT_BUS.addListener(TrainVehicle::boardOnAttack);
+        NeoForge.EVENT_BUS.addListener(SleepingBerths::continueSleeping);
+        NeoForge.EVENT_BUS.addListener(SleepingBerths::wake);
+        NeoForge.EVENT_BUS.addListener(SecurityCrew::protectFriendlies);
         bus.addListener(RailExtruder::registerCapabilities);
         bus.addListener(FuelGenerator::registerCapabilities);
         bus.addListener(CargoStation::registerCapabilities);
@@ -553,9 +559,12 @@ public final class Trainmod {
         bus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) -> {
             event.put(TREECUTTERS_WORKER.get(), TreecuttersWorker.workerAttributes().build());
             event.put(CONDUCTOR.get(), RailwayCrew.createAttributes().build());
+            event.put(SECURITY_GUARD.get(), SecurityGuard.guardAttributes().build());
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent event) -> {
-            if (event.getNewAboutToBeSetTarget() instanceof RailwayCrew) event.setCanceled(true);
+            if (event.getNewAboutToBeSetTarget() instanceof RailwayCrew crew && !(crew instanceof SecurityGuard)) {
+                event.setCanceled(true);
+            }
         });
         SOUNDS.register(bus);
         BLOCKS.register(bus);

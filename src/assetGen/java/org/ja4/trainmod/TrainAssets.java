@@ -359,6 +359,7 @@ public final class TrainAssets {
         }
         crewSkin("worker", 0xcd661e, 0x343f51, 0xe8b541, 0xbc8964);
         crewSkin("conductor", 0x334663, 0x26364f, 0x273343, 0xe0ad89);
+        crewSkin("security_guard", 0x354b60, 0x252e3f, 0x2b384a, 0xc48f69);
     }
 
     private void cubeAll(String id, String texture) throws IOException {
@@ -1884,6 +1885,10 @@ public final class TrainAssets {
             "F", "furnace", "S", "stonecutter", "L", "trainmod:flatcar"));
         recipe("open_passenger_car", 1, List.of("SSS", "FPF", " L "), Map.of(
             "S", "spruce_slab", "F", "spruce_fence", "P", "spruce_stairs", "L", "trainmod:long_flatcar"));
+        recipe("sleeping_car", 1, List.of("BLB", " C "), Map.of(
+            "B", "#minecraft:beds", "L", "ladder", "C", "trainmod:open_passenger_car"));
+        recipe("security_car", 1, List.of("SBA", " C "), Map.of(
+            "S", "iron_sword", "B", "bow", "A", "arrow", "C", "trainmod:open_passenger_car"));
         recipe("station_platform", 4, List.of("SWS", "DDD"),
             Map.of("S", "sand", "W", "water_bucket", "D", "dirt"));
         recipe("dark_wood_station_platform", 6, List.of("DDD", " R "), Map.of("D", "dark_oak_planks", "R", "red_dye"));

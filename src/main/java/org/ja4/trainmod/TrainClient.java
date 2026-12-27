@@ -227,6 +227,7 @@ public final class TrainClient {
             context -> new VehicleRenderer<>(context, VehicleModels.buffer(), null));
         entities.registerRenderer(Trainmod.TREECUTTERS_WORKER, context -> new CrewRenderer<>(context, "worker"));
         entities.registerRenderer(Trainmod.CONDUCTOR, context -> new CrewRenderer<>(context, "conductor"));
+        entities.registerRenderer(Trainmod.SECURITY_GUARD, context -> new CrewRenderer<>(context, "security_guard"));
         entities.registerRenderer(Trainmod.STATION_SEAT, net.minecraft.client.renderer.entity.NoopRenderer::new);
         blockEntities.registerRenderer(Trainmod.STATION_SIGN_ENTITY, StationSignRenderer::new);
         blockEntities.registerRenderer(Trainmod.CARGO_STATION_ENTITY, context -> new CargoStationRenderer());
@@ -479,6 +480,7 @@ public final class TrainClient {
         private final List<Map<Integer, ModelPart>> lights;
         private final List<Map<Integer, ModelPart>> treecuttersLantern;
         private final BlockModelRenderState craftingTable;
+        private final List<BlockModelRenderState> bunk;
         private final Vec3 cranePivot;
         private final Map<Integer, ModelPart> craneBoom;
         private final List<Map<Integer, ModelPart>> craneLamps;
@@ -561,6 +563,41 @@ public final class TrainClient {
                 context.getBlockModelResolver().update(craftingTable, Blocks.CRAFTING_TABLE.defaultBlockState(),
                     DisplayRenderer.BLOCK_DISPLAY_CONTEXT);
             }
+            if (kind == TrainVehicle.Kind.SLEEPING_CAR) {
+                var bed = Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState().setValue(
+                    net.minecraft.world.level.block.BedBlock.FACING, net.minecraft.core.Direction.SOUTH);
+                var ladder = Blocks.LADDER.defaultBlockState().setValue(
+                    net.minecraft.world.level.block.LadderBlock.FACING, net.minecraft.core.Direction.NORTH);
+                bunk = List.of(bunkBlock(context, bed.setValue(net.minecraft.world.level.block.BedBlock.PART,
+                        net.minecraft.world.level.block.state.properties.BedPart.FOOT)),
+                    bunkBlock(context, bed.setValue(net.minecraft.world.level.block.BedBlock.PART,
+                        net.minecraft.world.level.block.state.properties.BedPart.HEAD)),
+                    bunkBlock(context, ladder));
+            } else bunk = List.of();
+        }
+
+        private static BlockModelRenderState bunkBlock(EntityRendererProvider.Context context,
+                                                        net.minecraft.world.level.block.state.BlockState block) {
+            var model = new BlockModelRenderState();
+            context.getBlockModelResolver().update(model, block, DisplayRenderer.BLOCK_DISPLAY_CONTEXT);
+            return model;
+        }
+
+        private void submitBunk(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
+            for (double height : new double[]{SleepingBerths.LOWER_BASE, SleepingBerths.UPPER_BASE}) {
+                for (int half = 0; half < 2; half++) {
+                    pose.pushPose();
+                    pose.translate(-0.46, height, half - 1);
+                    pose.scale(0.92f, 1, 1);
+                    bunk.get(half).submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+                    pose.popPose();
+                }
+            }
+            pose.pushPose();
+            pose.translate(-0.31, SleepingBerths.LOWER_BASE, -2.01);
+            pose.scale(0.62f, 1.61f, 1);
+            bunk.get(2).submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+            pose.popPose();
         }
 
         private static Map<Integer, ModelPart> bakeVehicleCubes(List<VehicleModels.Box> boxes) {
@@ -730,6 +767,7 @@ public final class TrainClient {
                 craftingTable.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
                 pose.popPose();
             }
+            if (!bunk.isEmpty()) submitBunk(state, pose, collector);
             if (!craneBoom.isEmpty()) submitCrane(state, pose, collector);
             submitFreight(state, pose, collector);
             float leftDoorSlide = state.leftDoorProgress * doorTravel;

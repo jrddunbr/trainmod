@@ -1,14 +1,110 @@
 package org.ja4.trainmod;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 final class RailwayCrewGameTest {
+    static void securityCar(GameTestHelper test) {
+        var level = test.getLevel();
+        var car = parkedCar(test, TrainVehicle.Kind.SECURITY_CAR);
+        var near = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
+        var far = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
+        var behindWall = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
+        near.setNoAi(true);
+        far.setNoAi(true);
+        near.setNoGravity(true);
+        far.setNoGravity(true);
+        near.snapTo(car.position().add(7, 0, 0));
+        far.snapTo(car.position().add(-14, 0, 0));
+        level.addFreshEntity(near);
+        level.addFreshEntity(far);
+        var operator = test.makeMockServerPlayerInLevel();
+        operator.snapTo(car.position().add(0, 0, 2.5));
+        test.runAfterDelay(30, () -> {
+            test.assertTrue(car.getPassengers().size() == 2 && car.getPassengers().stream().allMatch(
+                rider -> rider instanceof SecurityGuard guard && guard.getMaxHealth() == 40), "The car carries two guards");
+            test.assertTrue(near.getHealth() == near.getMaxHealth(), "Guards start inactive");
+            car.interact(operator, InteractionHand.MAIN_HAND, new Vec3(0.4, 1, 0));
+        });
+        test.runAfterDelay(85, () -> {
+            test.assertTrue(near.getHealth() < near.getMaxHealth() && car.getPassengers().size() == 2,
+                "Active guards shoot a visible mob from the car");
+            test.assertTrue(far.getHealth() == far.getMaxHealth(), "Unengaged mobs beyond ten blocks are ignored");
+            near.discard();
+            operator.setLastHurtByMob(far);
+        });
+        test.runAfterDelay(145, () -> {
+            test.assertTrue(far.getHealth() < far.getMaxHealth(),
+                "A mob that attacked the operator can be engaged beyond ten blocks");
+            far.discard();
+            var base = car.blockPosition();
+            for (int x = -2; x <= 8; x++) {
+                for (int z = -4; z <= 4; z++) level.setBlockAndUpdate(base.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+            }
+            for (int height = 0; height < 3; height++) {
+                for (int z = -1; z <= 1; z++) level.setBlockAndUpdate(base.offset(3, height, z), Blocks.STONE.defaultBlockState());
+            }
+            behindWall.setNoAi(true);
+            behindWall.snapTo(car.position().add(7, 0, 0));
+            level.addFreshEntity(behindWall);
+        });
+        test.runAfterDelay(230, () -> {
+            test.assertTrue(behindWall.getHealth() < behindWall.getMaxHealth(),
+                "Guards walk around a wall until they can see and attack the mob");
+            car.discard();
+            behindWall.discard();
+            operator.discard();
+            test.succeed();
+        });
+    }
+
+    static void sleepingCar(GameTestHelper test) {
+        var level = test.getLevel();
+        var car = parkedCar(test, TrainVehicle.Kind.SLEEPING_CAR);
+        var lower = test.makeMockServerPlayerInLevel();
+        var upper = test.makeMockServerPlayerInLevel();
+        var ladder = car.currentFrame(car.position()).world(new Vec3(0, SleepingBerths.LOWER_BASE + 0.25, -1.4));
+        upper.snapTo(ladder);
+        test.assertTrue(upper.onClimbable(), "The bunk ladder supports normal ladder climbing");
+        lower.snapTo(car.position().add(1, 0, -0.5));
+        upper.snapTo(car.position().add(-1, 0, -0.5));
+        var clock = level.dimensionType().defaultClock().orElseThrow();
+        var clockManager = level.clockManager();
+        long previousTime = clockManager.getInstance(clock).totalTicks();
+        clockManager.setTotalTicks(clock, 18000);
+        level.updateSkyBrightness();
+        car.interact(lower, InteractionHand.MAIN_HAND, new Vec3(0.45, SleepingBerths.LOWER_BASE + 0.45, 0));
+        car.interact(upper, InteractionHand.MAIN_HAND, new Vec3(-0.45, SleepingBerths.UPPER_BASE + 0.45, 0));
+        test.runAfterDelay(5, () -> {
+            clockManager.setTotalTicks(clock, previousTime + 5);
+            level.updateSkyBrightness();
+            test.assertTrue(lower.isSleeping() && upper.isSleeping() && upper.getY() - lower.getY() > 1,
+                "Both bunks remain occupied at the same time");
+            car.discard();
+            test.assertTrue(!lower.isSleeping() && !upper.isSleeping(), "Removing the car wakes its sleepers");
+            lower.discard();
+            upper.discard();
+            test.succeed();
+        });
+    }
+
+    private static TrainVehicle parkedCar(GameTestHelper test, TrainVehicle.Kind kind) {
+        var level = test.getLevel();
+        var car = new TrainVehicle(Trainmod.VEHICLES.get(kind).get(), level, kind);
+        car.snapTo(Vec3.atBottomCenterOf(test.absolutePos(new BlockPos(20, 2, 20))));
+        level.addFreshEntity(car);
+        return car;
+    }
+
     static void hostileProtection(GameTestHelper test) {
         var level = test.getLevel();
         var worker = Trainmod.TREECUTTERS_WORKER.get().create(level, EntitySpawnReason.TRIGGERED);

@@ -284,7 +284,8 @@ final class VehicleModels {
         model.underframe(kind.freight() || kind == TrainVehicle.Kind.TANK_CAR || kind == TrainVehicle.Kind.BALLAST_CAR
                 || kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR || kind == TrainVehicle.Kind.CATENARY_CAR
                 || kind == TrainVehicle.Kind.BRIDGE_CAR || kind == TrainVehicle.Kind.BALLAST_CRUSHER || kind == TrainVehicle.Kind.N6B_CABOOSE
-                || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER,
+                || kind.openCoach() || kind == TrainVehicle.Kind.BATTERY_SHUNTER
+                || kind == TrainVehicle.Kind.SLEEPING_CAR || kind == TrainVehicle.Kind.SECURITY_CAR,
             kind != TrainVehicle.Kind.STEAM_LOCOMOTIVE && kind != TrainVehicle.Kind.TUNNEL_BORE
                 && kind != TrainVehicle.Kind.BATTERY_SHUNTER && kind != TrainVehicle.Kind.PRR_P5A,
             kind == TrainVehicle.Kind.MODEL_60_TENDER ? TrainVehicle.Kind.TENDER.width / kind.width : 1,
@@ -309,8 +310,38 @@ final class VehicleModels {
             case CATENARY_CAR -> model.catenaryCar();
             case BRIDGE_CAR -> model.bridgeCar();
             case OPEN_PASSENGER_CAR, TROLLEY -> model.openPassengerCar(kind == TrainVehicle.Kind.TROLLEY);
+            case SLEEPING_CAR -> model.crewCoach(false);
+            case SECURITY_CAR -> model.crewCoach(true);
         }
         return model;
+    }
+
+    private void crewCoach(boolean security) {
+        int siding = security ? 0x314758 : 0x4b654e;
+        int frame = security ? 0x223145 : 0x313f34;
+        int trim = security ? 0x9ba9b4 : 0xba9b63;
+        flatDeck(siding);
+        for (int end : new int[]{-1, 1}) {
+            float z = end * 17 - 0.9f;
+            box(siding, -14.8f, DECK_TOP, z, 29.6f, security ? 9 : 12, 1.8f);
+            box(trim, -14.8f, DECK_TOP + (security ? 8 : 11), z, 29.6f, 1, 1.8f);
+            for (int side : new int[]{-1, 1}) {
+                float x = side * 13.8f - 0.9f;
+                box(frame, x, DECK_TOP, z, 1.8f, security ? 35 : 32, 1.8f);
+            }
+        }
+        if (!security) {
+            for (int side : new int[]{-1, 1}) {
+                box(siding, side * 14.2f - 0.6f, DECK_TOP, -16, 1.2f, 5.5f, 32);
+                box(trim, side * 14.2f - 0.6f, DECK_TOP + 5.5f, -16, 1.2f, 0.6f, 32);
+                for (int end : new int[]{-1, 1}) {
+                    box(0x936437, side * 11.6f - 0.65f, DECK_TOP, end * 10.3f - 0.65f, 1.3f, 18.1f, 1.3f);
+                }
+            }
+        }
+        float roof = security ? 42 : 39;
+        box(frame, -15.4f, roof, -18.2f, 30.8f, 1.3f, 36.4f);
+        box(siding, -12.5f, roof + 1.3f, -17.6f, 25, 0.85f, 35.2f);
     }
 
     private void n6bCaboose() {

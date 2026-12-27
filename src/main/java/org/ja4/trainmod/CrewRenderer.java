@@ -19,5 +19,12 @@ final class CrewRenderer<T extends RailwayCrew> extends HumanoidMobRenderer<T, H
     public HumanoidRenderState createRenderState() { return new HumanoidRenderState(); }
 
     @Override
+    protected HumanoidModel.ArmPose getArmPose(T crew, net.minecraft.world.entity.HumanoidArm arm) {
+        if (crew instanceof SecurityGuard && crew.getMainArm() == arm && crew.isUsingItem()
+            && crew.getUseItem().is(net.minecraft.world.item.Items.BOW)) return HumanoidModel.ArmPose.BOW_AND_ARROW;
+        return super.getArmPose(crew, arm);
+    }
+
+    @Override
     public Identifier getTextureLocation(HumanoidRenderState state) { return texture; }
 }

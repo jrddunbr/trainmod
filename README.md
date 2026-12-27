@@ -28,6 +28,8 @@ This project uses the [MIT License](LICENSE).
 - Place **Station Benches** side by side in the same orientation to join them. Right-click a bench segment to sit. The gooseneck **Station Lamp** needs four blocks of space and emits light from its shade.
 - Right-click a **Ticket Booth** and choose a station to get a free, single-use **Passenger Ticket**. Tickets are transferable. Automatic trolley service requires a ticket for a remaining stop.
 - The **P2 Open Passenger Car** is 3.25 blocks long. Walk in through an open side to stand on the deck. Right-click near either seat to sit, then press Shift to dismount onto a clear platform or trackside space. Craft the car from an **F70 Long Flatcar**, three spruce slabs, two spruce fences, and a spruce stair.
+- The **Sleeping Car** has two red beds in a bunk with a ladder. While parked, right-click the bunk you want to sleep in. The two bunks work independently. Craft it with two beds, a ladder between them, and a P2 Open Passenger Car below the ladder.
+- Right-click the **Security Car** to activate or recall its two guards. They watch for mobs within 10 blocks of the coupled train and for mobs attacking the player who activated them. The guards shoot visible targets from the car, use iron swords at close range, and can step off a parked car to find a clear shot. Players, tamed pets, and railway crew are protected from their arrows. Craft the car with an iron sword, a bow, and an arrow across one row and a P2 Open Passenger Car below the bow.
 - The **N6B Wood-Side Caboose** has nine storage slots and onboard crafting, smelting, and stonecutting. Right-click the cabin to open storage and choose a workstation. The furnace uses ordinary fuel and keeps cooking while the car is loaded. To craft the caboose, place three spruce planks across the top, a crafting table, furnace, and stonecutter across the middle, and an **FM Flatcar** in the bottom center.
 
 ## Track crafting
@@ -57,7 +59,7 @@ One plank of any type yields one **bundle of four ties** in the stonecutter. In 
 | 45° turnout | One 3-block straight, one single-block straight, one small curve, and a redstone torch |
 | Medium 45° turnout | One 8-block straight, one medium curve, and a redstone torch |
 | Large 45° turnout | One 12-block straight, one large curve, and a redstone torch |
-| Parallel turnout | One 8-block straight, one medium curve, and a redstone torch |
+| Parallel turnout | One 8-block straight, one medium curve, one straight rail kit, and a redstone torch |
 | Long parallel turnout | One 12-block straight, one 3-block straight, one large curve, and a redstone torch |
 | Small or medium wye | Two matching small or medium curves and a redstone torch |
 | Scissors crossover | Two 12-block straights, two medium curves, and four redstone torches |
