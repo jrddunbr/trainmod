@@ -58,6 +58,12 @@ final class VehicleHitboxes {
             if (kind == TrainVehicle.Kind.TUNNEL_BORE) {
                 BoreCutter.stowedBoxes().stream().map(VehicleHitboxes::bounds).forEach(body::add);
             }
+            if (kind == TrainVehicle.Kind.SLEEPING_CAR) {
+                for (double height : new double[]{SleepingBerths.LOWER_BASE, SleepingBerths.UPPER_BASE}) {
+                    body.add(new AABB(-0.46, height + 0.18, -1, 0.46, height + 0.57, 1));
+                }
+                body.add(new AABB(-0.31, SleepingBerths.LOWER_BASE, -1.14, 0.31, SleepingBerths.UPPER_BASE + 0.48, -1));
+            }
             var envelope = VehicleModels.forKind(kind).stream().map(VehicleHitboxes::bounds)
                 .reduce(AABB::minmax).orElseThrow();
             List<Target> controls = new ArrayList<>();

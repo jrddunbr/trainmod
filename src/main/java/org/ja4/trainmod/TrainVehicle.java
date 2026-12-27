@@ -97,6 +97,8 @@ final class TrainVehicle extends VehicleEntity {
         WELL_CAR(0.64f, 4.8f, 1.12f, false),
         N6B_CABOOSE(1.40625f, 2.50f, 0.90f, false),
         BALLAST_CRUSHER(1.25f, 3.25f, 0.90f, false),
+        SLEEPING_CAR(2.7f, 3.45f, 1.18f, false),
+        SECURITY_CAR(2.8f, 3.25f, 1.0f, false),
         CUSTOM(1.0f, 2.5f, 0.90f, false);
 
         static final List<Kind> BUILT_INS = java.util.Arrays.stream(values()).filter(kind -> kind != CUSTOM).toList();
@@ -394,6 +396,8 @@ final class TrainVehicle extends VehicleEntity {
 
     private int railRoute = -1;
     private double speed;
+    private final @Nullable SleepingBerths sleepingBerths;
+    private final @Nullable SecurityCrew securityCrew;
     private double pendingPush;
     private PartMotion leftDoorMotion = new PartMotion(0);
     private PartMotion rightDoorMotion = new PartMotion(0);
@@ -480,7 +484,7 @@ final class TrainVehicle extends VehicleEntity {
             case TUNNEL_BORE -> new VehicleFuel(BORE_FUEL_SLOT);
             default -> new VehicleFuel();
         };
-        coachDeck = kind.openCoach() ? new CoachDeck(kind) : null;
+        coachDeck = kind.openCoach() || kind == Kind.SLEEPING_CAR || kind == Kind.SECURITY_CAR ? new CoachDeck(kind) : null;
         trolley = kind == Kind.TROLLEY || roadLocomotive() ? new TrolleyOperation() : null;
         cargo = inventory(kind.cargoSlots());
         overflow = inventory(kind == Kind.TUNNEL_BORE ? 54 : 0);
@@ -494,6 +498,8 @@ final class TrainVehicle extends VehicleEntity {
         });
         tenderStock = kind.tender() ? new TenderStock(supplies, kind == Kind.MODEL_60_TENDER) : null;
         treecuttersCrew = kind == Kind.TREECUTTERS_PASSENGER_CAR ? new TreecuttersCrew() : null;
+        sleepingBerths = kind == Kind.SLEEPING_CAR ? new SleepingBerths() : null;
+        securityCrew = kind == Kind.SECURITY_CAR ? new SecurityCrew() : null;
         catenaryCrew = kind == Kind.CATENARY_CAR ? new CatenaryWorkCar() : null;
         recentBallast = kind == Kind.BALLAST_CAR ? new LinkedHashMap<>() : null;
         customState = definition == null ? null : new CompoundTag();
@@ -872,7 +878,11 @@ final class TrainVehicle extends VehicleEntity {
     public boolean canBeCollidedWith(Entity other) { return isAlive(); }
 
     @Override
+    public boolean shouldRiderSit() { return kind != Kind.SECURITY_CAR && super.shouldRiderSit(); }
+
+    @Override
     protected boolean canAddPassenger(Entity passenger) {
+        if (securityCrew != null) return passenger instanceof SecurityGuard guard && securityCrew.contains(guard);
         if (trolley != null && passenger instanceof RailwayCrew)
             return passenger.getType() == Trainmod.CONDUCTOR.get() && trolleyDriver() == null
                 && (!roadLocomotive() || getPassengers().isEmpty());
@@ -980,6 +990,9 @@ final class TrainVehicle extends VehicleEntity {
     @Override
     protected Vec3 getPassengerAttachmentPoint(Entity passenger, net.minecraft.world.entity.EntityDimensions dimensions,
                                                float partialTick) {
+        if (kind == Kind.SECURITY_CAR && passenger instanceof SecurityGuard guard) {
+            return currentFrame(position()).world(SecurityGuard.post(guard.front())).subtract(position());
+        }
         if (kind.passengerCar()) {
             boolean front = entityData.get(FRONT_SEAT) == passenger.getId();
             double height = kind.openCoach() ? VehicleModels.COACH_SEAT_TOP / 16 : 0.37;
@@ -1015,7 +1028,7 @@ final class TrainVehicle extends VehicleEntity {
             var platform = platformDismount(level, player);
             if (platform != null) return platform;
         }
-        if (kind.openCoach() || kind == Kind.BATTERY_SHUNTER
+        if (kind.openCoach() || sleepingBerths != null || securityCrew != null || kind == Kind.BATTERY_SHUNTER
             || kind == Kind.MODEL_60 || kind == Kind.MODEL_60_TENDER || kind == Kind.PRR_P5A) {
             Vec3 forward = facing();
             Vec3 across = SwitchLayout.lateral(forward);
@@ -1191,6 +1204,10 @@ final class TrainVehicle extends VehicleEntity {
             boardTender(level, player, secondary);
         } else if (!secondary && clickedEnd >= 0 && links[clickedEnd] != null) {
             releaseCoupler(level, player, clickedEnd);
+        } else if (sleepingBerths != null && control == null && player instanceof ServerPlayer server) {
+            sleepingBerths.use(this, server, local.y >= SleepingBerths.UPPER_RAIL_HEIGHT);
+        } else if (securityCrew != null && control == null && player instanceof ServerPlayer server) {
+            securityCrew.toggle(server);
         } else if (kind == Kind.TROLLEY && control == VehicleHitboxes.Component.TROLLEY_LEVER) {
             toggleTrolley(level, player);
         } else if (crew != null && (roadLocomotive()
@@ -1491,6 +1508,8 @@ final class TrainVehicle extends VehicleEntity {
             if (kind == Kind.BALLAST_CAR && working && ((tickCount + getId()) & 3) == 0) recheckBallast(level);
             if (kind == Kind.BALLAST_CRUSHER && BallastCrusher.scheduled(level.getGameTime() + getId())
                 && fuel.hasDiesel(supplies)) BallastCrusher.process(level, this, fuel);
+            if (sleepingBerths != null) sleepingBerths.tick(this);
+            if (securityCrew != null) securityCrew.tick(level, this);
             if (sortsCargo() && Math.floorMod(level.getGameTime() + getId(), 20) == 0) sortTrainCargo(level);
         }
         if (speed == 0 && railRoot != null && (tickCount & 7) == 0) {
@@ -3157,6 +3176,15 @@ final class TrainVehicle extends VehicleEntity {
 
     TreecuttersCrew activeTreecuttersCrew() { return isAlive() && treecuttersActive() ? treecuttersCrew : null; }
 
+    boolean keepsSleeping(Player player) {
+        return sleepingBerths != null && isAlive() && sleepingBerths.keepsSleeping(this, player);
+    }
+
+    boolean releaseBerth(ServerPlayer player) {
+        return sleepingBerths != null && sleepingBerths.release(this, player);
+    }
+
+
     private List<TrainVehicle> coupledCars(ServerLevel level, int end) {
         List<TrainVehicle> cars = new ArrayList<>();
         TrainVehicle current = this;
@@ -3459,6 +3487,8 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     public void remove(RemovalReason reason) {
+        if (sleepingBerths != null) sleepingBerths.wakeAll();
+        if (securityCrew != null) securityCrew.remove();
         if (reason.shouldDestroy() && catenaryCrew != null) catenaryCrew.stop();
         if (reason.shouldDestroy() && level() instanceof ServerLevel level) {
             RosterData.get(level.getServer()).remove(getUUID());
@@ -3486,6 +3516,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void readAdditionalSaveData(ValueInput input) {
+        if (securityCrew != null) securityCrew.load(input);
         if (cabooseFurnace != null) input.child("CabooseFurnace").ifPresent(cabooseFurnace::loadWithComponents);
         if (customState != null) customState = input.read(RAILCAR_STATE, CompoundTag.CODEC).orElseGet(CompoundTag::new);
         rotaryStation = input.read("RotaryStation", BlockPos.CODEC).orElse(null);
@@ -3551,6 +3582,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
+        if (securityCrew != null) securityCrew.save(output);
         if (cabooseFurnace != null) cabooseFurnace.saveWithoutMetadata(output.child("CabooseFurnace"));
         if (customState != null && !customState.isEmpty()) output.store(RAILCAR_STATE, CompoundTag.CODEC, customState);
         if (tank != null) tank.serialize(output.child("Tank"));

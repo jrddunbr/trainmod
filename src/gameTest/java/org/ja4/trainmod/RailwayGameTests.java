@@ -114,6 +114,8 @@ final class RailwayGameTests {
         new Case("placement_previews", RailwayGameTests::placementPreviews),
         new Case("freight_riders_and_brakes", RailwayGameTests::freightRidersAndBrakes),
         new Case("railway_crew_hostile_protection", RailwayCrewGameTest::hostileProtection),
+        new Case("crew_car_security_patrol", RailwayCrewGameTest::securityCar),
+        new Case("crew_car_sleeping_bunks", RailwayCrewGameTest::sleepingCar),
         new Case("bore_drives_and_lays_rail", RailwayGameTests::boreDrivesAndLaysRail),
         new Case("bore_clears_falling_blocks", RailwayGameTests::boreClearsFallingBlocks),
         new Case("submerged_bore", TerrainWorkGameTest::submergedBore),
