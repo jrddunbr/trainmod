@@ -129,7 +129,12 @@ public final class TrainClient {
         }
     }
 
-    public static void refreshBallast(LevelExtractor extractor, BlockPos pos, BlockState oldState, BlockState newState) {
+    public static void refreshBallast(LevelExtractor extractor, BlockPos pos, @Nullable BlockState oldState,
+                                      @Nullable BlockState newState) {
+        // Some block entities request a render update without supplying block states.
+        if (oldState == null && newState == null) return;
+        if (oldState == null) oldState = Blocks.AIR.defaultBlockState();
+        if (newState == null) newState = Blocks.AIR.defaultBlockState();
         if (oldState.getBlock() instanceof BridgeBlock || newState.getBlock() instanceof BridgeBlock) {
             extractor.setSectionRangeDirty(SectionPos.blockToSectionCoord(pos.getX() - 16),
                 SectionPos.blockToSectionCoord(pos.getY() - 4), SectionPos.blockToSectionCoord(pos.getZ() - 16),
