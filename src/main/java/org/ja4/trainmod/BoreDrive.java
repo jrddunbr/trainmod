@@ -1,6 +1,7 @@
 package org.ja4.trainmod;
 
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -13,6 +14,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 final class BoreDrive {
@@ -25,6 +28,20 @@ final class BoreDrive {
         BoreCutter.HALF_WIDTH, TrackWork.BORE_CUT_HEIGHT - TrackGeometry.RAIL_HEIGHT, HALF_LENGTH + 0.70);
 
     private BoreDrive() {}
+
+    static void collectBodyCollisions(TrainVehicle bore, AABB area, Consumer<VoxelShape> output) {
+        var frame = bore.currentFrame(bore.position());
+        var body = VehicleHitboxes.of(TrainVehicle.Kind.TUNNEL_BORE).envelope();
+        // Short sections keep the diagonal bore from occupying the entire tunnel width.
+        int sections = 16;
+        double sectionLength = body.getZsize() / sections;
+        for (int i = 0; i < sections; i++) {
+            double start = body.minZ + sectionLength * i;
+            var section = new AABB(body.minX, body.minY, start, body.maxX, body.maxY, start + sectionLength);
+            var bounds = frame.worldBounds(section);
+            if (area.intersects(bounds)) output.accept(Shapes.create(bounds));
+        }
+    }
 
     static RailNetwork.Position placement(Level level, RailNetwork.Position rearTruck) {
         double back = VehicleModels.rearAxle(TrainVehicle.Kind.TUNNEL_BORE);

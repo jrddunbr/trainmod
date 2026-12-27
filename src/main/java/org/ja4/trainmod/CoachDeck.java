@@ -37,7 +37,12 @@ public final class CoachDeck {
     private List<AABB> slicedParts;
 
     public static boolean collectCollisions(Entity entity, AABB area, Consumer<VoxelShape> output) {
-        if (!(entity instanceof TrainVehicle car) || car.coachDeck == null) return false;
+        if (!(entity instanceof TrainVehicle car)) return false;
+        if (car.kind == TrainVehicle.Kind.TUNNEL_BORE) {
+            BoreDrive.collectBodyCollisions(car, area, output);
+            return true;
+        }
+        if (car.coachDeck == null) return false;
         car.coachDeck.collect(car.currentFrame(car.position()), area, output);
         return true;
     }

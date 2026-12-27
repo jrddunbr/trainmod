@@ -239,7 +239,7 @@ public final class TrainClient {
         blockEntities.registerRenderer(Trainmod.STATION_SIGN_ENTITY, StationSignRenderer::new);
         blockEntities.registerRenderer(Trainmod.CARGO_STATION_ENTITY, context -> new CargoStationRenderer());
         blockEntities.registerRenderer(Trainmod.STEAM_SUPPLY_ENTITY, context -> new WaterSpoutRenderer());
-        blockEntities.registerRenderer(Trainmod.TURNTABLE_ENTITY, context -> new TurntableRenderer());
+        blockEntities.registerRenderer(Trainmod.TURNTABLE_ENTITY, TurntableRenderer::new);
         blockEntities.registerRenderer(Trainmod.CONTAINER_CRANE_ENTITY, IntermodalRenderer.Crane::new);
         blockEntities.registerRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY, IntermodalRenderer.GroundContainer::new);
         blockEntities.registerRenderer(Trainmod.CROSSING_GATE_ENTITY, CrossingGateRenderer::new);
