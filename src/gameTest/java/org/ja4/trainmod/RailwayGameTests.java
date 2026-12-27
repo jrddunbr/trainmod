@@ -84,6 +84,7 @@ final class RailwayGameTests {
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
         new Case("diagonal_grades", RailwayGameTests::diagonalGrades),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
+        new Case("rail_and_ballast_break_speed", RailwayGameTests::railAndBallastBreakSpeed),
         new Case("ballast_bag", RailwayGameTests::ballastBag),
         new Case("crossovers", RailwayGameTests::crossovers),
         new Case("wheel_audio", WheelAudioGameTest::runningSounds),
@@ -886,6 +887,33 @@ final class RailwayGameTests {
                 "The ballast matches the same collision profile at either end");
         }
         test.assertTrue(TrackBlock.supported(level, cell.above()), "The crest supports rail");
+        test.succeed();
+    }
+
+    private static void railAndBallastBreakSpeed(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        BlockPos pos = test.absolutePos(new BlockPos(0, 150, 0));
+        var blocks = new ArrayList<Block>();
+        blocks.add(Trainmod.BALLAST.get());
+        blocks.add(Trainmod.CARGO_STATION_RAIL.get());
+        Trainmod.TRACK.values().forEach(rail -> blocks.add(rail.get()));
+        try {
+            GameType.SURVIVAL.updatePlayerAbilities(player.getAbilities());
+            player.setOnGround(true);
+            for (ItemStack tool : List.of(ItemStack.EMPTY, new ItemStack(Items.IRON_SHOVEL))) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, tool);
+                float benchmark = Math.max(Blocks.DIRT.defaultBlockState().getDestroyProgress(player, level, pos),
+                    Blocks.GRAVEL.defaultBlockState().getDestroyProgress(player, level, pos));
+                for (Block block : blocks) {
+                    var state = block.defaultBlockState();
+                    test.assertTrue(state.getDestroyProgress(player, level, pos) >= benchmark,
+                        block.getName().getString() + " breaks at least as fast as dirt or gravel with " + tool.getHoverName().getString());
+                }
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
         test.succeed();
     }
 

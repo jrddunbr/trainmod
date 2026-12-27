@@ -50,10 +50,12 @@ public final class TrainAssets {
     }
 
     private void rails() throws IOException {
+        var shovelMineable = new ArrayList<>(List.of("trainmod:ballast", "trainmod:cargo_station_rail"));
         write("assets/trainmod/blockstates/cargo_station_rail.json", Map.of("variants",
             Map.of("", Map.of("type", "trainmod:procedural_track"))));
         for (TrackGeometry.Kind kind : TrackGeometry.Kind.values()) {
             String id = kind.id() + "_rail";
+            shovelMineable.add("trainmod:" + id);
             write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants",
                 Map.of("", Map.of("type", "trainmod:procedural_track"))));
             if (kind.hasKit()) generatedItem(id);
@@ -63,6 +65,7 @@ public final class TrainAssets {
                 default -> id;
             });
         }
+        write("data/minecraft/tags/block/mineable/shovel.json", Map.of("values", shovelMineable));
     }
 
     private void obj(String name, ObjMesh mesh, Map<String, String> textures, boolean inventory) throws IOException {
