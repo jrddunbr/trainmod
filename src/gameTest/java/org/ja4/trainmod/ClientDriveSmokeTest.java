@@ -69,6 +69,12 @@ final class ClientDriveSmokeTest {
         var server = client.getSingleplayerServer();
         switch (stage) {
             case WAIT_FOR_WORLD -> {
+                var pos = client.player.blockPosition();
+                var ballast = Trainmod.BALLAST.get().defaultBlockState();
+                client.level.sendBlockUpdated(pos, null, null, 0);
+                client.level.sendBlockUpdated(pos, null, ballast, 0);
+                client.level.sendBlockUpdated(pos, ballast, null, 0);
+                LogUtils.getLogger().info("TRAINMOD CLIENT SMOKE PASSED: render updates with missing block states");
                 if (!checkCreativeInventory(client)) {
                     finish(client, "creative tab membership or usage tooltips");
                     return;
