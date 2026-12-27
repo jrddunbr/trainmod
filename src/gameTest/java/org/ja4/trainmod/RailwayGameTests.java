@@ -23,6 +23,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -1704,7 +1705,17 @@ final class RailwayGameTests {
                     && level.getBlockState(firstRail.below()).is(Blocks.STONE)
                     && RailNetwork.next(level, finished.rail(), true) != null,
                     "The default regulator spends one eighth of a gravel on the ties and preserves the foundation and connection");
+                for (int z = 0; z <= 19; z++) {
+                    for (int x = -2; x <= 2; x++) {
+                        level.setBlockAndUpdate(root.offset(z * dx + x, TrackWork.BORE_CUT_HEIGHT, z), Blocks.STONE.defaultBlockState());
+                    }
+                }
                 driver.stopRiding();
+                var standing = driver.getLocalBoundsForPose(Pose.STANDING).move(driver.position());
+                test.assertTrue(driver.getY() <= root.getY() + 1 && level.noCollision(driver, standing),
+                    "The bore dismounts at a clear, low exit under a four-block tunnel roof");
+                test.assertTrue(bore.getBoundingBox().getYsize() < bore.stockHeight(),
+                    "The bore's physical bounds follow the body within its rail clearance");
                 bore.tick();
                 test.assertTrue(!bore.boreCutting(), "The cutter folds when the operator leaves the seat");
                 bore.discard();

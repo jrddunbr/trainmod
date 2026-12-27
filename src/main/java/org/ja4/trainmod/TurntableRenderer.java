@@ -5,14 +5,17 @@ import com.mojang.math.Axis;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -31,6 +34,7 @@ final class TurntableRenderer implements BlockEntityRenderer<Turntable.Machine, 
     private static final int SAFETY = 0xc69843;
     private static final net.minecraft.client.renderer.rendertype.RenderType MATERIAL = RenderTypes.entityCutout(Identifier.fromNamespaceAndPath(Trainmod.ID, "textures/entity/paint.png"));
 
+    private final Font font;
     private final Map<Integer, ModelPart> rim = TrainClient.bakeColoredCubes(List.of(
         new VehicleModels.Box(STONE, -RIM_WIDTH / 2, -13, WALL_RADIUS, RIM_WIDTH + 0.2f, 13, 2.3f),
         new VehicleModels.Box(COPING, -RIM_WIDTH / 2, -1.6f, WALL_RADIUS - 0.6f, RIM_WIDTH + 0.3f, 2.1f, 3.3f),
@@ -42,6 +46,8 @@ final class TurntableRenderer implements BlockEntityRenderer<Turntable.Machine, 
     private final Map<Integer, ModelPart> bridge = TrainClient.bakeColoredCubes(bridge());
     private final Map<Integer, ModelPart> cardinalPort = TrainClient.bakeColoredCubes(port(0));
     private final Map<Integer, ModelPart> diagonalPort = TrainClient.bakeColoredCubes(port(1));
+
+    TurntableRenderer(BlockEntityRendererProvider.Context context) { font = context.font(); }
 
     private static List<VehicleModels.Box> bridge() {
         var parts = new ArrayList<VehicleModels.Box>();
@@ -58,6 +64,17 @@ final class TurntableRenderer implements BlockEntityRenderer<Turntable.Machine, 
                 parts.add(new VehicleModels.Box(STEEL, x - 0.65f, -10, z - 2.5f, 1.3f, 8, 5));
                 parts.add(new VehicleModels.Box(SAFETY, x - 0.8f, -7.3f, z - 5.8f, 1.6f, 1.4f, 11.6f));
             }
+        }
+        for (int side : new int[]{-1, 1}) {
+            parts.add(new VehicleModels.Box(STEEL, side < 0 ? -10.9f : 8, -3.2f, -9.2f, 2.9f, 3.3f, 18.4f));
+        }
+        for (var button : Turntable.BUTTONS) {
+            float x = (float) ((button.side() * Turntable.BUTTON_X - Turntable.BUTTON_HALF_X) * 16);
+            float y = (float) ((Turntable.BUTTON_Y - Turntable.BUTTON_HALF_Y - 1) * 16);
+            float z = (float) ((button.along() - Turntable.BUTTON_HALF_Z) * 16);
+            parts.add(new VehicleModels.Box(button.steps() == Turntable.HALF_TURN ? 0xc46e3f : SAFETY, x, y, z,
+                (float) (32 * Turntable.BUTTON_HALF_X), (float) (32 * Turntable.BUTTON_HALF_Y),
+                (float) (32 * Turntable.BUTTON_HALF_Z)));
         }
         rails(parts, -BRIDGE_END, 2 * BRIDGE_END);
         return List.copyOf(parts);
@@ -123,6 +140,21 @@ final class TurntableRenderer implements BlockEntityRenderer<Turntable.Machine, 
         }
         pose.rotateDegrees(Axis.YP, -state.bearing);
         draw(bridge, state, pose, collector);
+        for (var button : Turntable.BUTTONS) {
+            pose.pushPose();
+            pose.translate(button.side() * (Turntable.BUTTON_X + Turntable.BUTTON_HALF_X + 0.001),
+                Turntable.BUTTON_Y - 1, button.along());
+            pose.rotateDegrees(Axis.YP, 90 * button.side());
+            pose.scale(0.0125f, -0.0125f, 0.0125f);
+            var label = Component.literal(switch (button.steps()) {
+                case -1 -> "←";
+                case 1 -> "→";
+                default -> "180°";
+            }).getVisualOrderText();
+            collector.submitText(pose, -font.width(label) / 2f, -4, label, false,
+                Font.DisplayMode.POLYGON_OFFSET, state.lightCoords, 0xff161a1a, 0, 0);
+            pose.popPose();
+        }
         pose.popPose();
     }
 

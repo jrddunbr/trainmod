@@ -1027,6 +1027,7 @@ final class TrainVehicle extends VehicleEntity {
         if (passenger instanceof Player player && level() instanceof ServerLevel level) {
             var platform = platformDismount(level, player);
             if (platform != null) return platform;
+            if (kind == Kind.TUNNEL_BORE) return boreDismount(level, player);
         }
         if (kind.openCoach() || sleepingBerths != null || securityCrew != null || kind == Kind.BATTERY_SHUNTER
             || kind == Kind.MODEL_60 || kind == Kind.MODEL_60_TENDER || kind == Kind.PRR_P5A) {
@@ -1057,6 +1058,24 @@ final class TrainVehicle extends VehicleEntity {
             }
         }
         return super.getDismountLocationForPassenger(passenger);
+    }
+
+    private Vec3 boreDismount(ServerLevel level, Player player) {
+        Vec3 forward = facing();
+        Vec3 side = SwitchLayout.lateral(forward).scale(1.05);
+        Vec3 cab = position().add(forward.scale(VehicleModels.BORE_OPERATOR_Z));
+        Vec3 behind = position().subtract(forward.scale(stockLength() / 2 + 0.8));
+        var standing = player.getLocalBoundsForPose(Pose.STANDING);
+        for (Vec3 exit : List.of(cab.add(side), cab.subtract(side), behind, behind.add(side), behind.subtract(side))) {
+            BlockPos column = BlockPos.containing(exit);
+            if (!level.isLoaded(column)) continue;
+            for (int dy : new int[]{0, -1, 1, -2}) {
+                var spot = DismountHelper.findSafeDismountLocation(player.getType(), level, column.above(dy), true);
+                if (spot != null && level.noCollision(player, standing.move(spot))) return spot;
+            }
+        }
+        // If the exit is blocked, keep the player at cab height instead of placing them on the roof.
+        return player.position();
     }
 
     private @Nullable Vec3 platformDismount(ServerLevel level, Player player) {
@@ -2987,7 +3006,9 @@ final class TrainVehicle extends VehicleEntity {
         if (kind == null) {
             return super.makeBoundingBox(position);
         }
-        return currentFrame(position).worldBounds(customShape == null ? loadingGauge() : customShape.envelope());
+        var bounds = customShape == null ? loadingGauge() : customShape.envelope();
+        if (kind == Kind.TUNNEL_BORE) bounds = bounds.setMaxY(VehicleHitboxes.of(kind).envelope().maxY);
+        return currentFrame(position).worldBounds(bounds);
     }
 
     private AABB loadingGauge() {

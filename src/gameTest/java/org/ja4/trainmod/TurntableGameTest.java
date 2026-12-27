@@ -8,8 +8,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class TurntableGameTest {
@@ -78,7 +80,10 @@ final class TurntableGameTest {
             player.setLastClientInput(Input.EMPTY);
             player.setKnownMovement(Vec3.ZERO);
         });
-        test.runAtTickTime(3 + Turntable.TICKS_PER_TURN + 4, () -> {
+        int pushed = 3 + Turntable.TICKS_PER_TURN + 4;
+        int turnedLeft = pushed + Turntable.TICKS_PER_TURN + 2;
+        int turnedRight = turnedLeft + Turntable.TICKS_PER_TURN + 2;
+        test.runAtTickTime(pushed, () -> {
             var cursor = car.cursor();
             test.assertTrue(!table.turning() && cursor != null && cursor.tangent().dot(Turntable.heading(1)) > 0.999
                 && car.position().distanceToSqr(table.center().add(Turntable.heading(1).scale(0.4))) < 0.0001,
@@ -86,6 +91,28 @@ final class TurntableGameTest {
             var departure = RailNetwork.advance(level, cursor, 3.3);
             test.assertTrue(departure != null && departure.rail().root().equals(diagonal.root()),
                 "After the 45-degree turn, the car can roll onto the connected diagonal track");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            press(test, player, floor, 1, 1, -1);
+            test.assertTrue(table.turning(), "The left button on one side starts a turn");
+        });
+        test.runAtTickTime(turnedLeft, () -> {
+            test.assertTrue(!table.turning() && table.angle(0) == 0, "The left button turns the bridge 45 degrees");
+            press(test, player, floor, 0, -1, 1);
+        });
+        test.runAtTickTime(turnedRight, () -> {
+            test.assertTrue(!table.turning() && table.angle(0) == 45, "The right button on the other side turns it 45 degrees");
+            press(test, player, floor, 1, -1, Turntable.HALF_TURN);
+        });
+        test.runAtTickTime(turnedRight + 2 * Turntable.TICKS_PER_TURN, () -> {
+            test.assertTrue(table.turning() && Turntable.holds(car)
+                && !table.rail(level).open(false) && !table.rail(level).open(true),
+                "The center button keeps the rail and the car locked through the intermediate headings");
+        });
+        test.runAtTickTime(turnedRight + Turntable.HALF_TURN * Turntable.TICKS_PER_TURN + 2, () -> {
+            var cursor = car.cursor();
+            test.assertTrue(!table.turning() && cursor != null && cursor.tangent().dot(Turntable.heading(5)) > 0.999
+                && car.position().distanceToSqr(table.center().add(Turntable.heading(5).scale(0.4))) < 0.0001,
+                "The center button carries the car through a continuous 180-degree turn");
             car.discard();
             level.removeBlock(floor.east(), false);
             test.assertTrue(Turntable.atFloor(level, floor) == null && RailNetwork.railAt(level, north.root()) != null,
@@ -93,6 +120,19 @@ final class TurntableGameTest {
             level.getServer().getPlayerList().remove(player);
             test.succeed();
         });
+    }
+
+    private static void press(GameTestHelper test, ServerPlayer player, BlockPos floor, int bearing, int side, int steps) {
+        var level = test.getLevel();
+        var outward = SwitchLayout.lateral(Turntable.heading(bearing)).scale(side);
+        var button = new Turntable.Button(side, steps);
+        var target = button.bounds(bearing).getCenter().add(Vec3.atLowerCornerOf(floor));
+        var hit = level.clip(new ClipContext(target.add(outward.scale(0.25)), target,
+            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        test.assertTrue(hit.getType() == HitResult.Type.BLOCK, "The visible turntable button can be selected");
+        var state = level.getBlockState(hit.getBlockPos());
+        test.assertTrue(state.is(Trainmod.TURNTABLE.get()) && Trainmod.TURNTABLE.get()
+            .useWithoutItem(state, level, hit.getBlockPos(), player, hit).consumesAction(), "Right-click activates the button");
     }
 
     private static UseOnContext click(ServerPlayer player, BlockPos pos, double x, double z) {

@@ -36,6 +36,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -58,6 +59,27 @@ final class Turntable extends BaseEntityBlock {
     static final double BRIDGE_RADIUS = 3.27;
     static final double DECK_HALF_WIDTH = 0.58;
     static final int PORTS = 8;
+    static final int HALF_TURN = PORTS / 2;
+    static final double BUTTON_X = 0.70;
+    static final double BUTTON_Y = 0.91;
+    static final double BUTTON_HALF_X = 0.055;
+    static final double BUTTON_HALF_Y = 0.075;
+    static final double BUTTON_HALF_Z = 0.145;
+    static final List<Button> BUTTONS = List.of(new Button(-1, -1), new Button(-1, HALF_TURN), new Button(-1, 1),
+        new Button(1, -1), new Button(1, HALF_TURN), new Button(1, 1));
+
+    record Button(int side, int steps) {
+        double along() { return steps == HALF_TURN ? 0 : -side * steps * 0.36; }
+
+        AABB bounds(int bearing) {
+            Vec3 axis = heading(bearing);
+            Vec3 across = SwitchLayout.lateral(axis);
+            Vec3 center = axis.scale(along()).add(across.scale(side * BUTTON_X)).add(0.5, BUTTON_Y, 0.5);
+            double halfX = Math.abs(across.x) * BUTTON_HALF_X + Math.abs(axis.x) * BUTTON_HALF_Z;
+            double halfZ = Math.abs(across.z) * BUTTON_HALF_X + Math.abs(axis.z) * BUTTON_HALF_Z;
+            return AABB.ofSize(center, 2 * halfX, 2 * BUTTON_HALF_Y, 2 * halfZ);
+        }
+    }
     static final IntegerProperty PART = IntegerProperty.create("part", 0, DIAMETER * DIAMETER - 1);
     private static final VoxelShape FLOOR = Block.box(0, 0, 0, 16, 3, 16);
     private static final VoxelShape[] DECK_SHAPES = new VoxelShape[PORTS * 2 * DIAMETER * DIAMETER];
@@ -89,10 +111,26 @@ final class Turntable extends BaseEntityBlock {
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
         var machine = world.getBlockEntity(controller(pos, state)) instanceof Machine found ? found : null;
-        VoxelShape pit = pit(state.getValue(PART));
+        var shape = deckShape(state.getValue(PART), machine);
+        if (machine == null || machine.turning()) return shape;
+
+        var tile = offset(state.getValue(PART));
+        if (Math.abs(tile.getX()) > 1 || Math.abs(tile.getZ()) > 1) return shape;
+        for (var button : BUTTONS) {
+            var box = button.bounds(machine.bearing).move(-tile.getX(), 0, -tile.getZ());
+            double minX = Math.max(0, box.minX), maxX = Math.min(1, box.maxX);
+            double minZ = Math.max(0, box.minZ), maxZ = Math.min(1, box.maxZ);
+            if (minX < maxX && minZ < maxZ) {
+                shape = Shapes.or(shape, Shapes.box(minX, box.minY, minZ, maxX, box.maxY, maxZ));
+            }
+        }
+        return shape;
+    }
+
+    private static VoxelShape deckShape(int part, @Nullable Machine machine) {
+        VoxelShape pit = pit(part);
         if (machine == null) return pit;
         int detent = Math.floorMod(Math.round(machine.angle(0) / 22.5f), PORTS * 2);
-        int part = state.getValue(PART);
         int key = detent * DIAMETER * DIAMETER + part;
         var shape = DECK_SHAPES[key];
         if (shape == null) {
@@ -117,7 +155,23 @@ final class Turntable extends BaseEntityBlock {
 
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
-        return getShape(state, world, pos, context);
+        var machine = world.getBlockEntity(controller(pos, state)) instanceof Machine found ? found : null;
+        return deckShape(state.getValue(PART), machine);
+    }
+
+    @Override
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        var root = controller(pos, state);
+        if (!(level.getBlockEntity(root) instanceof Machine machine) || machine.turning()) return InteractionResult.PASS;
+        Vec3 point = hit.getLocation().subtract(Vec3.atLowerCornerOf(root));
+        for (var button : BUTTONS) {
+            if (!button.bounds(machine.bearing).inflate(1e-5).contains(point)) continue;
+            if (level instanceof ServerLevel world && player instanceof ServerPlayer serverPlayer) {
+                machine.start(world, serverPlayer, button.steps());
+            }
+            return InteractionResult.SUCCESS;
+        }
+        return InteractionResult.PASS;
     }
 
     static BlockPos offset(int part) {
@@ -305,7 +359,7 @@ final class Turntable extends BaseEntityBlock {
 
     static final class Machine extends BlockEntity {
         private int bearing;
-        private int direction;
+        private int turnSteps;
         private int age;
         private long clientSample;
         private long nextBlockedNotice;
@@ -316,12 +370,17 @@ final class Turntable extends BaseEntityBlock {
 
         Vec3 center() { return TrackGeometry.origin(railRoot()); }
 
-        boolean turning() { return direction != 0; }
+        boolean turning() { return turnSteps != 0; }
 
         private float angle(float partial, int stage) {
-            float progress = Math.clamp((stage + partial) / TICKS_PER_TURN, 0, 1);
-            return 45 * (bearing + direction * progress * progress * (3 - 2 * progress));
+            if (!turning()) return 45 * bearing;
+            float progress = Math.clamp((stage + partial) / turnDuration(), 0, 1);
+            return 45 * (bearing + turnSteps * progress * progress * (3 - 2 * progress));
         }
+
+        private int turnDuration() { return TICKS_PER_TURN * Math.abs(turnSteps); }
+
+        private static boolean supportedTurn(int steps) { return steps == -1 || steps == 1 || steps == HALF_TURN; }
 
         float angle(float partial) {
             int stage = age;
@@ -360,7 +419,7 @@ final class Turntable extends BaseEntityBlock {
         }
 
         RailNetwork.Rail rail(Level world) {
-            int end = Math.floorMod(bearing + direction, PORTS);
+            int end = Math.floorMod(bearing + turnSteps, PORTS);
             Vec3 axis = turning() ? Vec3.directionFromRotation(0, angle(0)) : heading(bearing);
             double extent = turning() ? BRIDGE_RADIUS : radius(bearing);
             Vec3 edge = axis.scale(extent);
@@ -408,7 +467,7 @@ final class Turntable extends BaseEntityBlock {
         }
 
         boolean start(ServerLevel world, ServerPlayer player, int turn) {
-            if (turning() || turn == 0 || !loaded(world) || !clearPit(world) || !world.mayInteract(player, worldPosition)
+            if (turning() || !supportedTurn(turn) || !loaded(world) || !clearPit(world) || !world.mayInteract(player, worldPosition)
                 || player.blockActionRestricted(world, worldPosition, player.gameMode())) return false;
             var stock = stock(world);
             if (!world.getEntitiesOfClass(AbstractMinecart.class, new AABB(worldPosition).inflate(4, 1, 4),
@@ -419,7 +478,7 @@ final class Turntable extends BaseEntityBlock {
                 }
                 return false;
             }
-            direction = Integer.signum(turn);
+            turnSteps = turn;
             age = 0;
             sync(world);
             return true;
@@ -459,9 +518,9 @@ final class Turntable extends BaseEntityBlock {
         private void rotate(ServerLevel world) {
             var cars = stock(world).stream().filter(car -> railRoot().equals(car.railRoot())).toList();
             Vec3 before = Vec3.directionFromRotation(0, angle(0, age));
-            if (++age >= TICKS_PER_TURN) {
-                bearing = Math.floorMod(bearing + direction, PORTS);
-                direction = 0;
+            if (++age >= turnDuration()) {
+                bearing = Math.floorMod(bearing + turnSteps, PORTS);
+                turnSteps = 0;
                 age = 0;
             }
             var next = rail(world);
@@ -484,8 +543,9 @@ final class Turntable extends BaseEntityBlock {
         protected void loadAdditional(ValueInput input) {
             super.loadAdditional(input);
             bearing = Math.floorMod(input.getIntOr("Bearing", 0), PORTS);
-            direction = Integer.signum(input.getIntOr("Direction", 0));
-            age = Math.clamp(input.getIntOr("Age", 0), 0, TICKS_PER_TURN - 1);
+            int savedTurn = input.getIntOr("Direction", 0);
+            turnSteps = supportedTurn(savedTurn) ? savedTurn : 0;
+            age = turning() ? Math.clamp(input.getIntOr("Age", 0), 0, turnDuration() - 1) : 0;
             if (level != null && level.isClientSide()) clientSample = level.getGameTime();
         }
 
@@ -493,7 +553,7 @@ final class Turntable extends BaseEntityBlock {
         protected void saveAdditional(ValueOutput output) {
             super.saveAdditional(output);
             output.putInt("Bearing", bearing);
-            output.putInt("Direction", direction);
+            output.putInt("Direction", turnSteps);
             output.putInt("Age", age);
         }
 

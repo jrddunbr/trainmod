@@ -201,7 +201,7 @@ The announcements use the DefectDetector.net Progress Rail MicroHBD audio kit un
 
 Place a Railway Turntable kit on level ground and face the direction of the first approach. The kit occupies a seven-by-seven square and excavates natural terrain for a shallow circular pit. Gravel fills the corners and follows the curved rim. Leave the pit clear so the bridge can turn. Use ordinary track kits against the rim to snap approaches to any of its eight cardinal or diagonal positions. A rim stub appears once track reaches it.
 
-Stop the whole consist with every coupled vehicle fully on the bridge. Step down into the pit and walk into the side of the bridge near either end. Each push swings the bridge 45° in the direction you push and locks the approaches until it stops.
+Stop the whole consist with every coupled vehicle fully on the bridge. Right-click the controls on either side of the bridge with an empty hand. The left and right buttons turn the bridge 45° in that direction, and the middle button turns it 180°. You can also step into the pit and push the side of the bridge near either end to turn it 45°. The approaches lock until the bridge stops.
 
 ## Bridges and catenary
 

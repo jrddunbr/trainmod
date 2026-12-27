@@ -232,7 +232,7 @@ public final class TrainClient {
         event.registerBlockEntityRenderer(Trainmod.STATION_SIGN_ENTITY.get(), StationSignRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.CARGO_STATION_ENTITY.get(), context -> new CargoStationRenderer());
         event.registerBlockEntityRenderer(Trainmod.STEAM_SUPPLY_ENTITY.get(), context -> new WaterSpoutRenderer());
-        event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), context -> new TurntableRenderer());
+        event.registerBlockEntityRenderer(Trainmod.TURNTABLE_ENTITY.get(), TurntableRenderer::new);
         event.registerBlockEntityRenderer(Trainmod.CONTAINER_CRANE_ENTITY.get(), IntermodalRenderer.Crane::new);
         event.registerBlockEntityRenderer(Trainmod.SHIPPING_CONTAINER_ENTITY.get(), IntermodalRenderer.GroundContainer::new);
         event.registerBlockEntityRenderer(Trainmod.CROSSING_GATE_ENTITY.get(), CrossingGateRenderer::new);
