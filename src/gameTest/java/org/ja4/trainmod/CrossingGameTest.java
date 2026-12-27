@@ -9,8 +9,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -97,6 +101,24 @@ final class CrossingGameTest {
 
     static void railroadCrossing(GameTestHelper test) {
         var level = test.getLevel();
+        var concrete = new ItemStack(Blocks.CONCRETE.pick(DyeColor.WHITE));
+        var iron = new ItemStack(Items.IRON_INGOT);
+        var gateInput = CraftingInput.of(3, 3, List.of(concrete, new ItemStack(Items.REDSTONE), concrete,
+            iron, new ItemStack(Items.NOTE_BLOCK), iron, ItemStack.EMPTY, iron, ItemStack.EMPTY));
+        var gateRecipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, gateInput, level).orElseThrow().value();
+        test.assertTrue(gateRecipe.assemble(gateInput).is(Trainmod.CROSSING_GATE.get().asItem()),
+            "A note block crafts a railroad crossing gate");
+        var grayConcrete = new ItemStack(Blocks.CONCRETE.pick(DyeColor.GRAY));
+        var flatInput = CraftingInput.of(1, 3, List.of(grayConcrete, grayConcrete, grayConcrete));
+        var flatRecipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, flatInput, level).orElseThrow().value();
+        var flats = flatRecipe.assemble(flatInput);
+        test.assertTrue(flats.is(Trainmod.CROSSING_FLAT.get().asItem()) && flats.getCount() == 6,
+            "A vertical concrete column crafts six crossing flats");
+        var slabInput = CraftingInput.of(3, 1, List.of(grayConcrete, grayConcrete, grayConcrete));
+        var slabRecipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, slabInput, level).orElseThrow().value();
+        test.assertTrue(slabRecipe.assemble(slabInput).is(Blocks.CONCRETE_SLAB.pick(DyeColor.GRAY).asItem()),
+            "A horizontal concrete row still crafts vanilla slabs");
+
         var root = test.absolutePos(new BlockPos(8, 3, 6));
         RailwayGameTests.straight(level, root.north(), 0);
         RailwayGameTests.piece(level, root, TrackGeometry.Kind.STRAIGHT_12, 0, true);

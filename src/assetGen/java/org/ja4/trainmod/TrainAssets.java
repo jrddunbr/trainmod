@@ -122,10 +122,10 @@ public final class TrainAssets {
             ".....g..........", ".....g..........", "....ggg.........", "...kkkkk........"),
             Map.of('w', 0xfff5f3e9, 'r', 0xffca3032, 'k', 0xff25282d, 'g', 0xff9aa3ab)));
         for (String id : List.of(flat, ramp, gate)) loot(id, "trainmod:" + id);
-        recipe(flat, 6, List.of("CCC"), Map.of("C", "gray_concrete"));
+        recipe(flat, 6, List.of("C", "C", "C"), Map.of("C", "gray_concrete"));
         recipe(ramp, 4, List.of("C ", "CC"), Map.of("C", "gray_concrete"));
-        recipe(gate, 1, List.of("WRW", "IBI", " I "), Map.of("W", "white_concrete", "R", "redstone",
-            "I", "iron_ingot", "B", "bell"));
+        recipe(gate, 1, List.of("WRW", "INI", " I "), Map.of("W", "white_concrete", "R", "redstone",
+            "I", "iron_ingot", "N", "note_block"));
     }
 
     private void railwayBlocks() throws IOException {
