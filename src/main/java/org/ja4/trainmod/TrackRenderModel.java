@@ -43,7 +43,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
     private final BakedQuad.MaterialInfo netherBallastMaterial;
     private final Material.Baked wood;
     private final Material.Baked steel;
-    private final Map<Direction.Axis, MeshPart> crossingDeck = new EnumMap<>(Direction.Axis.class);
+    private final Map<CrossingHeading, MeshPart> crossingDeck = new EnumMap<>(CrossingHeading.class);
     private final int flags;
 
     private enum Part { RAILS, BRIDGE_GUARDS, TIES, BALLAST, JOINED_BALLAST, NETHER_BALLAST }
@@ -79,7 +79,7 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         materials.put(RailMesh.Surface.BALLAST, quadMaterial(gravel, Direction.UP));
         var concrete = material(baker, Identifier.fromNamespaceAndPath(Trainmod.ID, StationGeometry.CONCRETE_TEXTURE));
         var concreteMaterial = quadMaterial(concrete, null);
-        for (var axis : List.of(Direction.Axis.X, Direction.Axis.Z)) {
+        for (var axis : CrossingHeading.AXES) {
             List<BakedQuad> panels = new ArrayList<>();
             CrossingDeck.panelFaces(axis, (a, b, c, d) -> SurfaceUv.face(a, b, c, d, 0, 0,
                 (p, q, r, s) -> panels.add(BakedSurface.quad(p, q, r, s, new Vec3(-0.5, 0, -0.5), concreteMaterial, null))));
@@ -140,7 +140,11 @@ final class TrackRenderModel implements DynamicBlockStateModel {
         }
         RailEndModel.addEnds(level, pos, state, steel, parts);
         var axis = CrossingDeck.coveredAxis(level, pos, state);
-        if (axis != null) parts.add(crossingDeck.get(axis));
+        if (axis != null) {
+            var deck = crossingDeck.get(axis);
+            parts.add(deck);
+            CrossingDeckModel.addInfill(level, pos, deck.particleMaterial(), parts);
+        }
     }
 
     private void add(List<BlockStateModelPart> parts, GeometryKey key, BlockPos cell) {

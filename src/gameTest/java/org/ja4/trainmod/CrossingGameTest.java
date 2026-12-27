@@ -14,10 +14,87 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class CrossingGameTest {
+    static void angledCrossings(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(8, 3, 6));
+        RailwayGameTests.piece(level, root, TrackGeometry.Kind.STRAIGHT_12, 14, true);
+        var first = root.offset(3, 0, 3);
+        var next = first.offset(1, 0, 1);
+        var diagonal = root.offset(8, 0, 8);
+        var diagonalNext = diagonal.offset(1, 0, 1);
+        var straight = root.offset(15, 0, 5);
+        RailwayGameTests.straight(level, straight, 0);
+        var cardinalMast = first.offset(-2, 0, -1);
+        var angledMast = first.offset(-3, 0, -1);
+        var diagonalMast = diagonal.offset(-2, 0, 0);
+        var ramp = Trainmod.CROSSING_RAMP.get();
+        var flat = Trainmod.CROSSING_FLAT.get();
+        var gate = Trainmod.CROSSING_GATE.get();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            for (var rail : List.of(first, next)) {
+                var west = new BlockPos(first.getX() - 2, rail.getY(), rail.getZ());
+                place(test, player, ramp, west, -90);
+                for (int i = 1; i < 5; i++) {
+                    if (!west.east(i).equals(rail)) place(test, player, flat, west.east(i), -90);
+                }
+                place(test, player, ramp, west.east(5), 90);
+            }
+            place(test, player, gate, cardinalMast, 0);
+            place(test, player, gate, angledMast, -45);
+            for (var rail : List.of(diagonal, diagonalNext)) {
+                place(test, player, ramp, rail.offset(-1, 0, 1), -135);
+                place(test, player, ramp, rail.offset(1, 0, -1), 45);
+            }
+            place(test, player, gate, diagonalMast, -45);
+            place(test, player, ramp, straight.offset(-1, 0, 1), -135);
+            place(test, player, ramp, straight.offset(1, 0, -1), 45);
+        } finally {
+            player.discard();
+        }
+
+        var railState = level.getBlockState(first);
+        test.assertTrue(CrossingDeck.coveredAxis(level, first, railState) == CrossingHeading.NORTH_WEST,
+            "Cardinal ramps and flats pave a diagonal track at a skew crossing");
+        test.assertTrue(CrossingDeck.coveredAxis(level, straight, level.getBlockState(straight)) == CrossingHeading.SOUTH,
+            "Diagonal ramps can also pave a cardinal track");
+        var panels = railState.getCollisionShape(level, first).toAabbs();
+        double offset = CurveBanking.GAUGE / (2 * Math.sqrt(2));
+        test.assertTrue(panels.stream().anyMatch(box -> box.contains(0.5, 0.21, 0.5))
+            && panels.stream().noneMatch(box -> box.contains(0.5 + offset, 0.21, 0.5 - offset)
+                || box.contains(0.5 - offset, 0.21, 0.5 + offset)), "The deck fills the gauge and leaves both diagonal flangeways open");
+        test.assertTrue(CrossingHeading.of(level.getBlockState(diagonal.offset(-1, 0, 1))) == CrossingHeading.NORTH_EAST
+            && CrossingHeading.of(level.getBlockState(diagonalMast)) == CrossingHeading.SOUTH_EAST,
+            "Ramp and gate items place at 45 degrees");
+        test.assertTrue(CrossingGate.controlledTracks(level, cardinalMast, level.getBlockState(cardinalMast)).equals(Set.of(first, next)),
+            "A cardinal gate monitors both filled lanes across the angled track");
+        test.assertTrue(CrossingGate.controlledTracks(level, angledMast, level.getBlockState(angledMast)).contains(first),
+            "A diagonally placed gate can reach a square approach");
+        test.assertTrue(CrossingGate.controlledTracks(level, diagonalMast, level.getBlockState(diagonalMast)).equals(Set.of(diagonal, diagonalNext)),
+            "A diagonal gate monitors both lanes of an entirely diagonal crossing");
+        var gap = diagonal.west();
+        var pavedCorner = AABB.ofSize(Vec3.atLowerCornerOf(gap).add(0.78, 0.2, 0.68), 0.035, 0.035, 0.035);
+        var outside = AABB.ofSize(Vec3.atLowerCornerOf(gap).add(0.2, 0.2, 0.2), 0.035, 0.035, 0.035);
+        test.assertTrue(level.getBlockState(gap).isAir() && !level.noBlockCollision(null, pavedCorner)
+            && level.noBlockCollision(null, outside), "The corner infill supports the road only inside its diagonal edge");
+
+        var parked = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BATTERY_SHUNTER, diagonalNext);
+        test.runAfterDelay(4, () -> {
+            test.assertTrue(powered(level, diagonalMast), "Stock on the diagonal crossing activates its gate");
+            parked.discard();
+            level.removeBlock(diagonal.offset(-1, 0, 1), false);
+            test.assertTrue(level.getBlockState(diagonal).getCollisionShape(level, diagonal).isEmpty(),
+                "Removing a diagonal approach removes its panels");
+            test.assertTrue(level.noBlockCollision(null, pavedCorner), "Removing the approach also removes the corner infill");
+            test.succeed();
+        });
+    }
+
     static void railroadCrossing(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(8, 3, 6));

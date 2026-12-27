@@ -1,5 +1,8 @@
 package org.ja4.trainmod;
 
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
@@ -28,13 +31,23 @@ class CrossingDeck extends Block {
     private static final double[][] PANELS = {{0, OUTER_EDGE}, {INNER_EDGE, 1 - INNER_EDGE}, {1 - OUTER_EDGE, 1}};
     private static final VoxelShape TRACK_Z = trackShape();
     private static final VoxelShape TRACK_X = Shapes.rotateHorizontal(TRACK_Z).get(Direction.EAST);
+    private static final Map<CrossingHeading, VoxelShape> TRACK_DIAGONAL = new EnumMap<>(CrossingHeading.class);
+    private static final List<Vec3> CELL = List.of(new Vec3(-0.5, 0, -0.5), new Vec3(-0.5, 0, 0.5),
+        new Vec3(0.5, 0, 0.5), new Vec3(0.5, 0, -0.5));
     private static final VoxelShape FLAT = box(0, 0, 0, 16, HEIGHT, 16);
     private final boolean ramp;
+
+    static {
+        for (var heading : List.of(CrossingHeading.SOUTH_WEST, CrossingHeading.NORTH_WEST)) {
+            TRACK_DIAGONAL.put(heading, diagonalCollision(heading));
+        }
+    }
 
     CrossingDeck(Properties properties, boolean ramp) {
         super(properties);
         this.ramp = ramp;
-        if (ramp) registerDefaultState(defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
+        if (ramp) registerDefaultState(defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH)
+            .setValue(CrossingHeading.DIAGONAL, false));
     }
 
     static final class Ramp extends CrossingDeck {
@@ -42,25 +55,23 @@ class CrossingDeck extends Block {
 
         @Override
         protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-            builder.add(BlockStateProperties.HORIZONTAL_FACING);
+            builder.add(BlockStateProperties.HORIZONTAL_FACING, CrossingHeading.DIAGONAL);
         }
     }
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        return ramp ? defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, context.getHorizontalDirection())
-            : defaultBlockState();
+        return ramp ? CrossingHeading.place(defaultBlockState(), context) : defaultBlockState();
     }
 
     @Override
     protected BlockState rotate(BlockState state, Rotation rotation) {
-        return ramp ? state.setValue(BlockStateProperties.HORIZONTAL_FACING,
-            rotation.rotate(state.getValue(BlockStateProperties.HORIZONTAL_FACING))) : state;
+        return ramp ? CrossingHeading.rotate(state, rotation) : state;
     }
 
     @Override
     protected BlockState mirror(BlockState state, Mirror mirror) {
-        return ramp ? rotate(state, mirror.getRotation(state.getValue(BlockStateProperties.HORIZONTAL_FACING))) : state;
+        return ramp ? CrossingHeading.mirror(state, mirror) : state;
     }
 
     @Override
@@ -80,23 +91,72 @@ class CrossingDeck extends Block {
         return FLAT;
     }
 
-    static boolean connects(BlockState state, Direction edge) {
-        return state.getBlock() instanceof CrossingDeck deck
-            && (!deck.ramp || state.getValue(BlockStateProperties.HORIZONTAL_FACING) == edge);
+    @Override
+    protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return CrossingInfill.collision(level, pos, FLAT);
     }
 
-    static Direction.@Nullable Axis coveredAxis(BlockGetter level, BlockPos pos, BlockState state) {
-        if (!(state.getBlock() instanceof TrackBlock.CrossingStraight)) return null;
-        int rotation = state.getValue(TrackBlock.ROTATION);
-        if (rotation % 4 != 0) return null;
-        Direction side = rotation % 8 == 0 ? Direction.EAST : Direction.SOUTH;
-        return connects(level.getBlockState(pos.relative(side)), side.getOpposite())
-            && connects(level.getBlockState(pos.relative(side.getOpposite())), side) ? side.getClockWise().getAxis() : null;
+    static boolean connects(BlockState state, CrossingHeading towardRails) {
+        return state.getBlock() instanceof CrossingDeck deck && (!deck.ramp || CrossingHeading.of(state) == towardRails);
+    }
+
+    private static @Nullable CrossingHeading railAxis(BlockState state) {
+        if (!(state.getBlock() instanceof TrackBlock.CrossingStraight track)) return null;
+        return CrossingHeading.of(track.shape(state).routes().getFirst().tangent(0)).axis();
+    }
+
+    static @Nullable CrossingHeading coveredAxis(BlockGetter level, BlockPos pos, BlockState state) {
+        var rail = railAxis(state);
+        if (rail == null) return null;
+        for (var road : CrossingHeading.AXES) {
+            if (crosses(level, pos, rail, road)) return rail;
+        }
+        return null;
+    }
+
+    static boolean coversRoad(BlockGetter level, BlockPos pos, BlockState state, CrossingHeading road) {
+        var rail = railAxis(state);
+        return rail != null && crosses(level, pos, rail, road);
+    }
+
+    private static boolean crosses(BlockGetter level, BlockPos pos, CrossingHeading rail, CrossingHeading road) {
+        var reverse = road.turn(4);
+        return rail != road.axis() && connects(level.getBlockState(road.step(pos, 1)), reverse)
+            && connects(level.getBlockState(reverse.step(pos, 1)), road);
     }
 
     static VoxelShape trackCollision(BlockGetter level, BlockPos pos, BlockState state) {
         var axis = coveredAxis(level, pos, state);
-        return axis == null ? Shapes.empty() : axis == Direction.Axis.Z ? TRACK_Z : TRACK_X;
+        if (axis == null) return Shapes.empty();
+        VoxelShape panels = axis.diagonal() ? TRACK_DIAGONAL.get(axis) : axis == CrossingHeading.SOUTH ? TRACK_Z : TRACK_X;
+        return CrossingInfill.collision(level, pos, panels);
+    }
+
+    private static Vec3 perpendicular(CrossingHeading heading) {
+        return new Vec3(-heading.z, 0, heading.x).normalize();
+    }
+
+    private static double panelLow(double[] panel) { return panel[0] == 0 ? -1 : panel[0] - 0.5; }
+
+    private static double panelHigh(double[] panel) { return panel[1] == 1 ? 1 : panel[1] - 0.5; }
+
+    private static VoxelShape diagonalCollision(CrossingHeading heading) {
+        Vec3 normal = perpendicular(heading);
+        VoxelShape shape = Shapes.empty();
+        // Keep the collision strips inside each panel so the approximations do not fill the flangeways.
+        int slices = 32;
+        for (int i = 0; i < slices; i++) {
+            double x0 = i / (double) slices - 0.5;
+            double x1 = (i + 1) / (double) slices - 0.5;
+            for (var panel : PANELS) {
+                double a = panelLow(panel) / normal.z, b = panelHigh(panel) / normal.z;
+                double atLeft = -x0 * normal.x / normal.z, atRight = -x1 * normal.x / normal.z;
+                double z0 = Math.max(-0.5, Math.min(a, b) + Math.max(atLeft, atRight));
+                double z1 = Math.min(0.5, Math.max(a, b) + Math.min(atLeft, atRight));
+                if (z1 > z0) shape = Shapes.or(shape, Shapes.box(x0 + 0.5, 0, z0 + 0.5, x1 + 0.5, HEIGHT / 16, z1 + 0.5));
+            }
+        }
+        return shape.optimize();
     }
 
     private static VoxelShape trackShape() {
@@ -114,10 +174,40 @@ class CrossingDeck extends Block {
         profile(face, -0.5, 0.5, 0, HEIGHT / 16, 0);
     }
 
-    static void panelFaces(Direction.Axis axis, Face face) {
-        Face oriented = axis == Direction.Axis.Z ? face
+    static void diagonalRampFaces(Face face) {
+        var top = CELL.stream().map(p -> new Vec3(p.x, (0.5 + (p.x - p.z) / 2) * HEIGHT / 16, p.z)).toList();
+        prism(face, top, 0);
+    }
+
+    static void panelFaces(CrossingHeading axis, Face face) {
+        if (axis.diagonal()) {
+            // Recessed concrete covers ballast in the flangeways below the rail heads.
+            double floor = 3.05 / 16;
+            profile(face, -0.5, 0.5, 0.15625, floor, floor);
+            Vec3 normal = perpendicular(axis);
+            for (var panel : PANELS) {
+                var polygon = RailMesh.clip(RailMesh.clip(CELL, normal, panelHigh(panel)), normal.reverse(), -panelLow(panel));
+                var top = polygon.stream().map(p -> new Vec3(p.x, HEIGHT / 16, p.z)).toList();
+                prism(face, top, 0.15625);
+            }
+            return;
+        }
+        Face oriented = axis == CrossingHeading.SOUTH ? face
             : (a, b, c, d) -> face.add(turn(a), turn(b), turn(c), turn(d));
         for (var panel : PANELS) profile(oriented, panel[0] - 0.5, panel[1] - 0.5, 0.15625, HEIGHT / 16, HEIGHT / 16);
+    }
+
+    private static void prism(Face face, List<Vec3> top, double y) {
+        var bottom = top.stream().map(p -> p.with(Direction.Axis.Y, y)).toList();
+        for (int i = 1; i + 1 < top.size(); i += 2) {
+            int end = Math.min(i + 2, top.size() - 1);
+            face.add(top.getFirst(), top.get(i), top.get(i + 1), top.get(end));
+            face.add(bottom.getFirst(), bottom.get(end), bottom.get(i + 1), bottom.get(i));
+        }
+        for (int i = 0; i < top.size(); i++) {
+            int next = (i + 1) % top.size();
+            face.add(top.get(i), bottom.get(i), bottom.get(next), top.get(next));
+        }
     }
 
     private static Vec3 turn(Vec3 point) { return new Vec3(-point.z, point.y, point.x); }

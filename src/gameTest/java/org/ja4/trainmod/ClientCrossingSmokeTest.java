@@ -30,7 +30,9 @@ final class ClientCrossingSmokeTest {
         if (sound.getIdentifier().getPath().equals("rs3_horn")) heardHorn = true;
     };
     private static volatile BlockPos site;
+    private static volatile BlockPos diagonalSite;
     private static int ticks;
+    private static int diagonalTicks;
     private static boolean started;
     private static boolean finished;
 
@@ -46,6 +48,10 @@ final class ClientCrossingSmokeTest {
             client.getSoundManager().addListener(AUDIO);
             var id = client.player.getUUID();
             server.execute(() -> prepare(server.getPlayerList().getPlayer(id)));
+        }
+        if (diagonalSite != null) {
+            tickDiagonal(client);
+            return;
         }
 
         if (site == null) return;
@@ -90,8 +96,34 @@ final class ClientCrossingSmokeTest {
         }
         if (ticks == 225) {
             boolean crossed = client.level.getEntity(engineId) instanceof TrainVehicle engine && engine.getZ() < site.getZ();
-            LogUtils.getLogger().info("TRAINMOD CROSSING CLIENT {} quiet lowered gates, train crossed {}, heard crossing horn {}",
-                crossed && heardHorn ? "PASSED" : "FAILED", crossed, heardHorn);
+            if (!crossed || !heardHorn) {
+                LogUtils.getLogger().error("TRAINMOD CROSSING CLIENT FAILED train crossed {}, heard crossing horn {}", crossed, heardHorn);
+                finish(client);
+                return;
+            }
+            server.execute(() -> prepareDiagonal(server.getPlayerList().getPlayer(playerId)));
+        }
+    }
+
+    private static void tickDiagonal(Minecraft client) {
+        var nearPos = diagonalSite.offset(-2, 0, 0);
+        var farPos = diagonalSite.offset(3, 0, 1);
+        if (!(client.level.getBlockEntity(nearPos) instanceof CrossingGate.Warning near)
+            || !(client.level.getBlockEntity(farPos) instanceof CrossingGate.Warning far)) return;
+        if (++diagonalTicks == 80) {
+            capture(client, "crossing-diagonal-open.png");
+            var server = client.getSingleplayerServer();
+            server.execute(() -> RailwayGameTests.vehicle(server.overworld(), TrainVehicle.Kind.BATTERY_SHUNTER, diagonalSite.offset(2, 0, 2)));
+        }
+        if (diagonalTicks == 145) {
+            capture(client, "crossing-diagonal-closed.png");
+            boolean closed = near.closure(1) >= 0.99 && far.closure(1) >= 0.99;
+            boolean angled = CrossingHeading.of(near.getBlockState()) == CrossingHeading.SOUTH_EAST
+                && CrossingHeading.of(far.getBlockState()) == CrossingHeading.NORTH_WEST;
+            boolean paved = CrossingDeck.coveredAxis(client.level, diagonalSite, client.level.getBlockState(diagonalSite))
+                == CrossingHeading.NORTH_WEST;
+            LogUtils.getLogger().info("TRAINMOD CROSSING CLIENT {} cardinal horn and bell, diagonal deck and both angled gates",
+                closed && angled && paved ? "PASSED" : "FAILED");
             finish(client);
         }
     }
@@ -128,14 +160,40 @@ final class ClientCrossingSmokeTest {
         level.setBlockAndUpdate(center.offset(-1, 0, -1), gate.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH));
         level.setBlockAndUpdate(center.offset(4, 0, 2), gate.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
 
+        view(player, Vec3.atCenterOf(center.offset(1, 0, 0)).add(0, 0.6, 0.5), new Vec3(-6.2, 3.9, -3.8));
+        site = center;
+    }
+
+    private static void prepareDiagonal(ServerPlayer player) {
+        var level = player.level();
+        var center = site.east(35);
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) {
+                level.setBlockAndUpdate(center.offset(x, -1, z), Blocks.SMOOTH_STONE.defaultBlockState());
+            }
+        }
+        RailwayGameTests.piece(level, center.offset(-5, 0, -5), TrackGeometry.Kind.STRAIGHT_12, 14, true);
+        var ramp = Trainmod.CROSSING_RAMP.get().defaultBlockState();
+        for (int lane = 0; lane <= 1; lane++) {
+            var track = center.offset(lane, 0, lane);
+            level.setBlockAndUpdate(track.offset(-1, 0, 1), CrossingHeading.NORTH_EAST.apply(ramp));
+            level.setBlockAndUpdate(track.offset(1, 0, -1), CrossingHeading.SOUTH_WEST.apply(ramp));
+        }
+        var gate = Trainmod.CROSSING_GATE.get().defaultBlockState().setValue(CrossingGate.LENGTH, 2);
+        level.setBlockAndUpdate(center.offset(-2, 0, 0), CrossingHeading.SOUTH_EAST.apply(gate));
+        level.setBlockAndUpdate(center.offset(3, 0, 1), CrossingHeading.NORTH_WEST.apply(gate));
+        view(player, Vec3.atCenterOf(center).add(0.5, 0.5, 0.5), new Vec3(-6.3, 4.4, -4.2));
+        diagonalSite = center;
+    }
+
+    private static void view(ServerPlayer player, Vec3 target, Vec3 offset) {
+        player.stopRiding();
         player.setGameMode(GameType.SPECTATOR);
-        var target = Vec3.atCenterOf(center.offset(1, 0, 0)).add(0, 0.6, 0.5);
-        var eye = target.add(-6.2, 3.9, -3.8);
+        var eye = target.add(offset);
         var direction = target.subtract(eye);
         float yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
         float pitch = (float) Math.toDegrees(Math.atan2(-direction.y, direction.horizontalDistance()));
-        player.teleportTo(level, eye.x, eye.y - player.getEyeHeight(), eye.z, Set.of(), yaw, pitch, true);
-        site = center;
+        player.teleportTo(player.level(), eye.x, eye.y - player.getEyeHeight(), eye.z, Set.of(), yaw, pitch, true);
     }
 
     private static void capture(Minecraft client, String name) {

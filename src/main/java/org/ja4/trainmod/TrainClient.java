@@ -126,10 +126,12 @@ public final class TrainClient {
                 SectionPos.blockToSectionCoord(pos.getX() + 16), SectionPos.blockToSectionCoord(pos.getY() + 1),
                 SectionPos.blockToSectionCoord(pos.getZ() + 16));
         }
-        if (oldState.getBlock() instanceof CrossingDeck || newState.getBlock() instanceof CrossingDeck) {
-            extractor.setSectionRangeDirty(SectionPos.blockToSectionCoord(pos.getX() - 1), SectionPos.blockToSectionCoord(pos.getY()),
-                SectionPos.blockToSectionCoord(pos.getZ() - 1), SectionPos.blockToSectionCoord(pos.getX() + 1),
-                SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ() + 1));
+        if (oldState.getBlock() instanceof CrossingDeck || newState.getBlock() instanceof CrossingDeck
+            || oldState.getBlock() instanceof TrackBlock.CrossingStraight || newState.getBlock() instanceof TrackBlock.CrossingStraight) {
+            // A changed deck can affect corner fills drawn by the next crossing cell.
+            extractor.setSectionRangeDirty(SectionPos.blockToSectionCoord(pos.getX() - 3), SectionPos.blockToSectionCoord(pos.getY()),
+                SectionPos.blockToSectionCoord(pos.getZ() - 3), SectionPos.blockToSectionCoord(pos.getX() + 3),
+                SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ() + 3));
         }
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
@@ -270,6 +272,7 @@ public final class TrainClient {
     @SubscribeEvent
     static void registerBallastModels(net.neoforged.neoforge.client.event.RegisterBlockStateModels event) {
         AdjacentBallastModel.register(event);
+        CrossingDeckModel.register(event);
         BankedCurveModel.register(event);
         RailEndModel.register(event);
         BentTrackModel.register(event);
