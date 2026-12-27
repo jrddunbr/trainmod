@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-mc[0-9]+.[0-9]+*'
 
 permissions:
   contents: write
@@ -22,6 +22,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify the Minecraft release branch
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mc[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Expected a MAJOR.MINOR.FIX-mc<Minecraft version> tag"
+            exit 1
+          fi
+          minecraft="${GITHUB_REF_NAME##*-mc}"
+          branch="neoforge-$minecraft"
+          remote_branch="refs/remotes/origin/$branch"
+          if ! git show-ref --verify --quiet "$remote_branch" ||
+             ! git merge-base --is-ancestor HEAD "$remote_branch"; then
+            echo "::error::$GITHUB_REF_NAME must point to a commit on origin/$branch"
+            exit 1
+          fi
+          echo "RELEASE_MINECRAFT=$minecraft" >> "$GITHUB_ENV"
+
       - name: Set up Java 25
         uses: actions/setup-java@v5
         with:
@@ -34,13 +51,21 @@ jobs:
       - name: Generate changelog
         shell: bash
         run: |
-          matches=()
+          target_matches=()
+          legacy_matches=()
           while IFS= read -r tag; do
-            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              matches+=(--match "$tag")
+            if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mc[0-9]+(\.[0-9]+)+$ ]] &&
+               [[ "${tag##*-mc}" == "$RELEASE_MINECRAFT" ]]; then
+              target_matches+=(--match "$tag")
+            elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              legacy_matches+=(--match "$tag")
             fi
           done < <(git tag --merged HEAD --no-contains HEAD)
 
+          matches=("${target_matches[@]}")
+          if (( ! ${#matches[@]} )); then
+            matches=("${legacy_matches[@]}")
+          fi
           range=HEAD
           if (( ${#matches[@]} )); then
             previous_tag=$(git describe --tags --abbrev=0 "${matches[@]}" HEAD)
@@ -58,8 +83,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          jar="build/libs/trainmod-${GITHUB_REF_NAME#v}.jar"
-          api_jar="build/libs/trainmod-${GITHUB_REF_NAME#v}-api.jar"
+          jar="build/libs/trainmod-$GITHUB_REF_NAME.jar"
+          api_jar="build/libs/trainmod-$GITHUB_REF_NAME-api.jar"
           test -s "$jar"
           test -s "$api_jar"
           gh release create "$GITHUB_REF_NAME" "$jar" "$api_jar" "$RUNNER_TEMP/CHANGELOG.md" \

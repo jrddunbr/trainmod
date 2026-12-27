@@ -308,6 +308,21 @@ Other NeoForge mods can register unpowered railcars with their own models, hitbo
 
 ### Releases
 
-A clean checkout at a version tag such as `v0.2.18` builds `trainmod-0.2.18.jar` and reports `0.2.18` in NeoForge. Development builds append the number of commits since the nearest reachable version tag, the branch, and the short commit hash, as in `0.2.17-dev.1.feature-build.g675da8b79061`. Uncommitted changes add `.dirty`.
+Use Git tags in the form `MAJOR.MINOR.FIX-mc<Minecraft version>`, with one tag per supported Minecraft version.
 
-To publish a release, create and push a `vMAJOR.MINOR.PATCH` tag on the commit you want to release. GitHub Actions builds and tests that commit with Java 25, then publishes the mod JAR, the compile-time `trainmod-<version>-api.jar`, and a changelog based on commits since the previous reachable version tag.
+| Minecraft | Release branch | Example tag |
+| --- | --- | --- |
+| 26.3 | `neoforge-26.3` | `0.9.1-mc26.3` |
+| 26.4 | `neoforge-26.4` | `0.9.1-mc26.4` |
+
+Push the matching branch before pushing its tag. These commands release the 26.3 branch.
+
+```bash
+git push origin neoforge-26.3
+git tag -a 0.9.1-mc26.3 neoforge-26.3 -m "Trainmod 0.9.1 for Minecraft 26.3"
+git push origin refs/tags/0.9.1-mc26.3
+```
+
+GitHub Actions checks that the tagged commit belongs to the corresponding branch and builds that commit once with Java 25. The release includes `trainmod-0.9.1-mc26.3.jar`, `trainmod-0.9.1-mc26.3-api.jar`, and a changelog since the previous reachable tag for that Minecraft version. The first release on each line falls back to the previous reachable legacy `vMAJOR.MINOR.FIX` tag.
+
+A clean local checkout of the tag uses the same version in the JAR and in NeoForge. To require the exact release tag locally, run `./gradlew clean build -PreleaseTag=0.9.1-mc26.3`. Development builds record the commits since the nearest matching release tag, the branch, and the short commit hash. Uncommitted changes add `.dirty`.

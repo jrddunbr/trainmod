@@ -20,6 +20,6 @@ side="BOTH"
 [[dependencies.trainmod]]
 modId="minecraft"
 type="required"
-versionRange="[26.4]"
+versionRange="[${minecraftVersion}]"
 ordering="NONE"
 side="BOTH"
