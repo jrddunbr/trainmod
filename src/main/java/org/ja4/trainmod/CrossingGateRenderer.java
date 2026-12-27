@@ -55,6 +55,7 @@ final class CrossingGateRenderer implements BlockEntityRenderer<CrossingGate.War
     static final class State extends BlockEntityRenderState {
         float yaw;
         float armAngle;
+        float armScale;
         int length;
         int flashing;
     }
@@ -65,9 +66,9 @@ final class CrossingGateRenderer implements BlockEntityRenderer<CrossingGate.War
     @Override
     public AABB getRenderBoundingBox(CrossingGate.Warning gate) {
         int length = gate.getBlockState().getValue(CrossingGate.LENGTH);
-        var facing = gate.getBlockState().getValue(BlockStateProperties.HORIZONTAL_FACING);
+        var facing = CrossingHeading.of(gate.getBlockState());
         return new AABB(gate.getBlockPos()).inflate(1, 0, 1)
-            .expandTowards(facing.getStepX() * length, PIVOT + length, facing.getStepZ() * length);
+            .expandTowards(facing.x * length, PIVOT + length * facing.blockLength(), facing.z * length);
     }
 
     @Override
@@ -76,7 +77,9 @@ final class CrossingGateRenderer implements BlockEntityRenderer<CrossingGate.War
         BlockEntityRenderer.super.extractRenderState(gate, state, partial, camera, breaking);
         var block = gate.getBlockState();
         state.length = block.getValue(CrossingGate.LENGTH);
-        state.yaw = 90 * (3 - block.getValue(BlockStateProperties.HORIZONTAL_FACING).get2DDataValue());
+        var heading = CrossingHeading.of(block);
+        state.yaw = 45 * (6 - heading.ordinal());
+        state.armScale = (float) heading.blockLength();
         float closure = gate.closure(partial);
         state.armAngle = 88 * (1 - closure * closure * (3 - 2 * closure));
         state.flashing = (block.getValue(BlockStateProperties.POWERED) || closure > 0) && gate.getLevel() != null
@@ -108,6 +111,7 @@ final class CrossingGateRenderer implements BlockEntityRenderer<CrossingGate.War
 
         pose.translate(0, PIVOT, -0.18);
         pose.rotateDegrees(Axis.ZP, state.armAngle);
+        pose.scale(state.armScale, 1, 1);
         submit(arms.get(state.length - 1), pose, collector, state.lightCoords);
         pose.popPose();
     }

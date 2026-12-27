@@ -115,9 +115,9 @@ public final class Trainmod {
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new,
             p -> p.mapColor(MapColor.STONE).strength(0.7f).sound(BlockSoundSets.GRAVEL).noOcclusion());
     static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
-        p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion());
+        p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion().dynamicShape());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
-        p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion());
+        p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(BlockSoundSets.STONE).noOcclusion().dynamicShape());
     static final DeferredBlock<CrossingGate> CROSSING_GATE = BLOCKS.registerBlock("crossing_gate", CrossingGate::new,
         p -> p.strength(2.5f).sound(BlockSoundSets.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CrossingGate.Warning>> CROSSING_GATE_ENTITY =

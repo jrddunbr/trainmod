@@ -93,14 +93,23 @@ public final class TrainAssets {
         String flat = "crossing_flat", ramp = "crossing_ramp", gate = "crossing_gate";
         var concrete = Map.of("concrete", STATION_CONCRETE, "particle", STATION_CONCRETE);
         model(flat, concrete, List.of(cube(0, 0, 0, 16, CrossingDeck.HEIGHT, 16, "concrete")));
-        write("assets/trainmod/blockstates/" + flat + ".json", Map.of("variants", Map.of("", ref(flat))));
+        write("assets/trainmod/blockstates/" + flat + ".json", Map.of("variants", Map.of("",
+            Map.of("type", "trainmod:crossing_deck", "base", ref(flat)))));
         item(flat, "block/" + flat);
 
         var wedge = new ObjMesh(BlockPos.ZERO, true, ramp);
         CrossingDeck.rampFaces((a, b, c, d) -> wedge.face("concrete", a, b, c, d));
         writeText("assets/trainmod/models/block/" + ramp + ".mtl", "newmtl concrete\nKd 1 1 1\nmap_Kd #concrete\n");
         obj(ramp, wedge, concrete, false);
-        write("assets/trainmod/blockstates/" + ramp + ".json", Map.of("variants", stationFacing(ramp, "")));
+        String diagonal = ramp + "_diagonal";
+        var diagonalWedge = new ObjMesh(BlockPos.ZERO, true, diagonal);
+        CrossingDeck.diagonalRampFaces((a, b, c, d) -> diagonalWedge.face("concrete", a, b, c, d));
+        writeText("assets/trainmod/models/block/" + diagonal + ".mtl", "newmtl concrete\nKd 1 1 1\nmap_Kd #concrete\n");
+        obj(diagonal, diagonalWedge, concrete, false);
+        var ramps = stationFacing(ramp, "diagonal=false,");
+        ramps.putAll(stationFacing(diagonal, "diagonal=true,"));
+        ramps.replaceAll((state, base) -> Map.of("type", "trainmod:crossing_deck", "base", base));
+        write("assets/trainmod/blockstates/" + ramp + ".json", Map.of("variants", ramps));
         generatedItem(ramp);
 
         model(gate, Map.of("metal", "trainmod:block/cast_iron", "particle", "trainmod:block/cast_iron"),

@@ -146,6 +146,7 @@ final class RailwayGameTests {
         new Case("treecutters_from_above", RailwayAdditionsGameTest::treecuttersFromAbove),
         new Case("creative_bore", RailwayGameTests::creativeBore),
         new Case("railroad_crossing", CrossingGameTest::railroadCrossing),
+        new Case("railroad_crossing_angles", CrossingGameTest::angledCrossings),
         new Case("turnout_redstone", RailwayGameTests::turnoutRedstone),
         new Case("turnout_track_upgrade", RailwayGameTests::turnoutTrackUpgrade),
         new Case("fuel_and_legacy_stock", RailwayAdditionsGameTest::fuelAndLegacyStock),

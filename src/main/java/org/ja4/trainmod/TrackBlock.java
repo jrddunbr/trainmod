@@ -265,7 +265,7 @@ class TrackBlock extends Block {
 
         static boolean acceptsDeck(TrackGeometry.Kind kind) {
             return switch (kind) {
-                case STRAIGHT, STRAIGHT_3, STRAIGHT_6, STRAIGHT_8, STRAIGHT_12, UNBALLASTED_STRAIGHT -> true;
+                case STRAIGHT, DIAGONAL, STRAIGHT_3, STRAIGHT_6, STRAIGHT_8, STRAIGHT_12, UNBALLASTED_STRAIGHT -> true;
                 default -> false;
             };
         }

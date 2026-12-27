@@ -271,7 +271,7 @@ final class RailMesh {
         return beyond ? clip(points, gaugeSide.scale(-1), -0.077) : clip(points, gaugeSide, 0.031);
     }
 
-    private static List<Vec3> clip(List<Vec3> polygon, Vec3 normal, double offset) {
+    static List<Vec3> clip(List<Vec3> polygon, Vec3 normal, double offset) {
         if (polygon.isEmpty()) return polygon;
         List<Vec3> result = new ArrayList<>();
         Vec3 previous = polygon.getLast();

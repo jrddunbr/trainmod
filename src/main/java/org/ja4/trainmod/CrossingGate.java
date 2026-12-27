@@ -48,28 +48,27 @@ final class CrossingGate extends BaseEntityBlock {
     CrossingGate(Properties properties) {
         super(properties);
         registerDefaultState(defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
-            .setValue(BlockStateProperties.POWERED, false).setValue(LENGTH, 1));
+            .setValue(CrossingHeading.DIAGONAL, false).setValue(BlockStateProperties.POWERED, false).setValue(LENGTH, 1));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(BlockStateProperties.HORIZONTAL_FACING, BlockStateProperties.POWERED, LENGTH);
+        builder.add(BlockStateProperties.HORIZONTAL_FACING, CrossingHeading.DIAGONAL, BlockStateProperties.POWERED, LENGTH);
     }
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        return defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, context.getHorizontalDirection());
+        return CrossingHeading.place(defaultBlockState(), context);
     }
 
     @Override
     protected BlockState rotate(BlockState state, Rotation rotation) {
-        return state.setValue(BlockStateProperties.HORIZONTAL_FACING,
-            rotation.rotate(state.getValue(BlockStateProperties.HORIZONTAL_FACING)));
+        return CrossingHeading.rotate(state, rotation);
     }
 
     @Override
     protected BlockState mirror(BlockState state, Mirror mirror) {
-        return rotate(state, mirror.getRotation(state.getValue(BlockStateProperties.HORIZONTAL_FACING)));
+        return CrossingHeading.mirror(state, mirror);
     }
 
     @Override
@@ -113,17 +112,29 @@ final class CrossingGate extends BaseEntityBlock {
     }
 
     static Set<BlockPos> controlledTracks(Level level, BlockPos mast, BlockState state) {
-        var arm = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
-        var road = arm.getClockWise();
+        var arm = CrossingHeading.of(state);
+        var road = arm.turn(2);
         Set<BlockPos> tracks = new HashSet<>();
+        collectLanes(level, mast, state.getValue(LENGTH), arm, road, tracks);
+        if (tracks.isEmpty() && arm.diagonal()) {
+            // A diagonal arm can also reach a square-ended road at an angle.
+            collectLanes(level, mast, state.getValue(LENGTH), arm, road.turn(-1), tracks);
+            collectLanes(level, mast, state.getValue(LENGTH), arm, road.turn(1), tracks);
+        }
+        return tracks;
+    }
+
+    private static void collectLanes(Level level, BlockPos mast, int length, CrossingHeading arm,
+                                     CrossingHeading road, Set<BlockPos> tracks) {
+        var reverse = road.turn(4);
         boolean foundLane = false;
-        for (int lane = 1; foundLane || lane <= state.getValue(LENGTH); lane++) {
-            var start = mast.relative(arm, lane);
+        for (int lane = 1; foundLane || lane <= length; lane++) {
+            var start = arm.step(mast, lane);
             if (!level.isLoaded(start)) break;
             var surface = level.getBlockState(start);
-            boolean onRail = CrossingDeck.coveredAxis(level, start, surface) == arm.getAxis();
+            boolean onRail = CrossingDeck.coversRoad(level, start, surface, road);
             boolean forward = onRail || CrossingDeck.connects(surface, road);
-            boolean backward = onRail || CrossingDeck.connects(surface, road.getOpposite());
+            boolean backward = onRail || CrossingDeck.connects(surface, reverse);
             if (!forward && !backward) {
                 if (foundLane) break;
                 continue;
@@ -131,17 +142,16 @@ final class CrossingGate extends BaseEntityBlock {
             // A short arm can cover a single lane of a wider crossing, but still warns for the whole deck.
             foundLane = true;
             if (onRail) tracks.add(start);
-            if (forward) collectTracks(level, start, road, arm.getAxis(), tracks);
-            if (backward) collectTracks(level, start, road.getOpposite(), arm.getAxis(), tracks);
+            if (forward) collectTracks(level, start, road, tracks);
+            if (backward) collectTracks(level, start, reverse, tracks);
         }
-        return tracks;
     }
 
-    private static void collectTracks(Level level, BlockPos start, Direction travel, Direction.Axis axis, Set<BlockPos> tracks) {
-        for (BlockPos pos = start.relative(travel); level.isLoaded(pos); pos = pos.relative(travel)) {
+    private static void collectTracks(Level level, BlockPos start, CrossingHeading travel, Set<BlockPos> tracks) {
+        for (BlockPos pos = travel.step(start, 1); level.isLoaded(pos); pos = travel.step(pos, 1)) {
             var surface = level.getBlockState(pos);
-            if (CrossingDeck.coveredAxis(level, pos, surface) == axis) tracks.add(pos);
-            else if (!CrossingDeck.connects(surface, travel) || !CrossingDeck.connects(surface, travel.getOpposite())) break;
+            if (CrossingDeck.coversRoad(level, pos, surface, travel)) tracks.add(pos);
+            else if (!CrossingDeck.connects(surface, travel) || !CrossingDeck.connects(surface, travel.turn(4))) break;
         }
     }
 
