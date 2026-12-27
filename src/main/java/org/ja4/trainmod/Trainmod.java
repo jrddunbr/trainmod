@@ -110,7 +110,7 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new,
-            p -> p.mapColor(MapColor.STONE).strength(0.7f).sound(SoundType.GRAVEL).noOcclusion());
+            p -> p.mapColor(MapColor.STONE).strength(0.5f, 0.7f).sound(SoundType.GRAVEL).noOcclusion());
     static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
         p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion().dynamicShape());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
@@ -205,7 +205,7 @@ public final class Trainmod {
         BLOCK_ENTITIES.register("fuel_generator", () -> new BlockEntityType<>(FuelGenerator.Machine::new, FUEL_GENERATOR.get()));
     static final Map<CargoStation.Kind, DeferredBlock<CargoStation>> CARGO_STATIONS = new EnumMap<>(CargoStation.Kind.class);
     static final DeferredBlock<CargoStation.Track> CARGO_STATION_RAIL =
-        BLOCKS.registerBlock("cargo_station_rail", CargoStation.Track::new, p -> p.strength(0.7f).noOcclusion()
+        BLOCKS.registerBlock("cargo_station_rail", CargoStation.Track::new, p -> p.strength(0.5f, 0.7f).noOcclusion()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CargoStation.Machine>> CARGO_STATION_ENTITY =
         BLOCK_ENTITIES.register("cargo_station", () -> new BlockEntityType<>(CargoStation.Machine::new,
@@ -449,7 +449,7 @@ public final class Trainmod {
                     : TrackBlock.CrossingStraight.acceptsDeck(kind) ? new TrackBlock.CrossingStraight(kind, p.dynamicShape())
                     : new TrackBlock(kind, p),
                 p -> {
-                    p.strength(0.7f).noOcclusion().pushReaction(PushReaction.POPPED);
+                    p.strength(0.5f, 0.7f).noOcclusion().pushReaction(PushReaction.POPPED);
                     return TrackBlock.CrossingStraight.acceptsDeck(kind) ? p : p.noCollision();
                 }));
             if (kind.hasKit()) {
