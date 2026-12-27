@@ -99,7 +99,9 @@ final class TrackGeometry {
 
         boolean wye() { return this == WYE || this == WYE_MEDIUM; }
 
-        boolean grade() { return this == GRADE_6 || this == GRADE_8 || gradedCurve(); }
+        boolean straightGrade() { return this == GRADE_6 || this == GRADE_8; }
+
+        boolean grade() { return straightGrade() || gradedCurve(); }
 
         boolean gradedCurve() { return this == CURVE_MEDIUM_GRADE || this == CURVE_LARGE_GRADE; }
 
@@ -127,7 +129,7 @@ final class TrackGeometry {
 
         boolean hasBallast() { return this != BRIDGE_STRAIGHT && this != UNBALLASTED_STRAIGHT; }
 
-        boolean diagonalOrientation() { return flexibleStraight() || turnout(); }
+        boolean diagonalOrientation() { return flexibleStraight() || straightGrade() || turnout(); }
 
         List<Integer> rotations() {
             if (diagonalOrientation()) return List.of(0, 2, 4, 6, 8, 10, 12, 14);
@@ -320,9 +322,10 @@ final class TrackGeometry {
 
     private static void buildShapes(Kind kind, boolean compact, boolean diagonalLow, Shape[][][] shapes) {
         for (int rotation : kind.rotations()) {
-            boolean diagonal = kind.flexibleStraight() && rotation % 4 == 2;
+            boolean diagonal = (kind.flexibleStraight() || kind.straightGrade()) && rotation % 4 == 2;
             int quarter = kind == Kind.DIAGONAL || diagonal ? ((rotation + 2) & 15) / 4 : rotation / 4;
-            List<Path> paths = diagonal ? List.of(diagonal(straightBlocks(kind))) : canonical(kind, compact);
+            List<Path> paths = diagonal ? List.of(kind.straightGrade()
+                ? diagonal(kind.gradeRun() + 1, 1) : diagonal(straightBlocks(kind), 0)) : canonical(kind, compact);
             if (diagonalLow) paths = List.of(risingFromDiagonal(kind));
             if (compact && kind.parallelTurnout() && (rotation & 2) != 0) {
                 paths = List.of(paths.getFirst(), curve(kind.parallelRun(), 2, false));
@@ -349,7 +352,7 @@ final class TrackGeometry {
         return switch (kind) {
             case STRAIGHT, STRAIGHT_3, STRAIGHT_6, STRAIGHT_8, STRAIGHT_12, BRIDGE_STRAIGHT, UNBALLASTED_STRAIGHT ->
                 List.of(straight(straightBlocks(kind) - 1));
-            case DIAGONAL -> List.of(diagonal(1));
+            case DIAGONAL -> List.of(diagonal(1, 0));
             case CURVE_SMALL -> List.of(curve(4, 2, true));
             case CURVE_MEDIUM -> List.of(curve(8, 3, true));
             case CURVE_LARGE -> List.of(curve(12, 5, true));
@@ -390,8 +393,8 @@ final class TrackGeometry {
         };
     }
 
-    private static Path diagonal(int blocks) {
-        return line(p(-0.5, 0, -0.5), p(blocks - 0.5, 0, blocks - 0.5));
+    private static Path diagonal(int blocks, int rise) {
+        return line(p(-0.5, 0, -0.5), p(blocks - 0.5, rise, blocks - 0.5));
     }
 
     private static Path offset(Path path, double x) {

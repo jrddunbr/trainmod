@@ -97,7 +97,7 @@
   "tooltip.trainmod.usage.straight_track": "Use on a support block or open rail end.\nFace along the run, including diagonally.",
   "tooltip.trainmod.usage.handed_track": "Use on a support block or open rail end.\nAim left or right to choose the curve.",
   "tooltip.trainmod.usage.turnout": "Use on a support block or open rail end.\nAim toward the branch. Use on matching\ntrack to add the turnout in place.",
-  "tooltip.trainmod.usage.grade": "Use at the low end while facing uphill.\nThe kit climbs one block.",
+  "tooltip.trainmod.usage.grade": "Use at the low end while facing uphill.\nFace 45° to lay a diagonal grade.\nThe kit climbs one block.",
   "tooltip.trainmod.usage.rising_curve": "Use at the low end while facing uphill.\nAim left or right to choose the curve.",
   "tooltip.trainmod.usage.helix_blueprint": "Face along the entrance and use on a block\nor open straight rail. Use on an existing\nhelix to add an aligned turn.",
   "tooltip.trainmod.usage.track_builder": "Use in air to select a piece. Sneak-use in\nair to flip it. Use on a support to build.",
