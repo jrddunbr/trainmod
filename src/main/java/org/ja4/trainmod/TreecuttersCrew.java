@@ -283,11 +283,15 @@ final class TreecuttersCrew {
                 .thenComparingDouble(candidate -> worker.distanceToSqr(Vec3.atCenterOf(candidate.pos)))).toList();
         for (Job candidate : candidates) {
             pending.remove(candidate.pos);
-            if (!valid(level, candidate)) continue;
+            if (retryAfter.containsKey(candidate.pos) || !valid(level, candidate)) continue;
             var logs = new LinkedHashSet<BlockPos>();
             if (!ConnectedLogs.follow(level, List.of(candidate.pos),
                 log -> !coveredTrack(level, log, candidate.anchor.getBlockY()), logs)) {
                 retryAfter.put(candidate.pos, now + 100);
+                continue;
+            }
+            if (!hasCanopy(level, logs)) {
+                logs.forEach(log -> retryAfter.put(log, now + 100));
                 continue;
             }
             if (others.stream().anyMatch(crew -> logs.stream().anyMatch(crew.claimedLogs::contains))) continue;
@@ -408,7 +412,8 @@ final class TreecuttersCrew {
 
     private static boolean fell(ServerLevel level, TrainVehicle car, ServerPlayer actor, BlockPos root, int railY, ItemStack axe) {
         Set<BlockPos> logs = new LinkedHashSet<>();
-        if (!ConnectedLogs.follow(level, List.of(root), log -> !coveredTrack(level, log, railY), logs)) return false;
+        if (!ConnectedLogs.follow(level, List.of(root), log -> !coveredTrack(level, log, railY), logs)
+            || !hasCanopy(level, logs)) return false;
         for (BlockPos log : logs) {
             if (!canCut(level, actor, log, level.getBlockState(log))) return false;
         }
@@ -430,6 +435,16 @@ final class TreecuttersCrew {
     private static Iterable<BlockPos> leafNeighborhood(BlockPos pos) {
         return BlockPos.betweenClosed(pos.offset(-LEAF_RADIUS, -LEAF_RADIUS, -LEAF_RADIUS),
             pos.offset(LEAF_RADIUS, LEAF_RADIUS, LEAF_RADIUS));
+    }
+
+    private static boolean hasCanopy(ServerLevel level, Set<BlockPos> logs) {
+        for (BlockPos log : logs) {
+            for (Direction face : Direction.values()) {
+                BlockPos leaf = log.relative(face);
+                if (level.isInWorldBounds(leaf) && level.isLoaded(leaf) && level.getBlockState(leaf).is(BlockTags.LEAVES)) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean nearStandingLog(ServerLevel level, BlockPos leaf, Set<BlockPos> cutLogs) {

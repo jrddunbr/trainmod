@@ -364,54 +364,65 @@ final class CurvedTrackPlans extends SavedData {
 
     static TrackWork.@Nullable Issue build(ServerLevel level, ServerPlayer driver, TrainVehicle bore,
                                            Plan plan, List<TrainVehicle> trailing) {
-        var issue = excavate(level, driver, bore, plan, trailing, false);
+        var issue = excavate(level, driver, bore, plan.root(), plan.corridor(), Set.copyOf(plan.railCells()), trailing, plan);
         if (issue == null) get(level).remove(plan);
         return issue;
     }
 
-    static TrackWork.@Nullable Issue lineExisting(ServerLevel level, ServerPlayer driver, TrainVehicle bore,
-                                                  RailNetwork.Rail rail, List<TrainVehicle> trailing) {
-        var state = level.getBlockState(rail.root());
-        if (!(state.getBlock() instanceof TrackBlock track) || !supports(track.kind)) return null;
-        var plan = new Plan(rail.root(), track.kind, state.getValue(TrackBlock.ROTATION),
-            state.getValue(TrackBlock.HAND) == ChestType.LEFT, state.getOptionalValue(TrackBlock.DIAGONAL_LOW).orElse(false));
-        var cut = plan.corridor().cut().keySet();
-        boolean hazardous = cut.stream().anyMatch(offset -> {
-            var cell = plan.root().offset(offset);
-            return BoreLining.hazard(level, cell) || !cut.contains(offset.above()) && BoreLining.roofLava(level, cell.above());
+    static TrackWork.@Nullable Issue clearExisting(ServerLevel level, ServerPlayer driver, TrainVehicle bore,
+                                                    RailNetwork.Position from, double to, List<TrainVehicle> trailing) {
+        var rail = from.rail();
+        var root = rail.root();
+        var state = level.getBlockState(root);
+        Corridor corridor;
+        if (state.getBlock() instanceof TrackBlock track && supports(track.kind)) {
+            corridor = CORRIDORS.computeIfAbsent(track.shape(state), CurvedTrackPlans::corridor);
+        } else {
+            if (!RailNetwork.isRail(state)) return null;
+            double low = Math.clamp(Math.min(from.distance(), to), 0, rail.path().length);
+            double high = Math.clamp(Math.max(from.distance(), to), 0, rail.path().length);
+            if (high - low <= 1e-8) return null;
+            var cells = new ArrayList<BlockPos>();
+            rail.crosses(low, high, cell -> {
+                cells.add(cell.subtract(root));
+                return false;
+            });
+            if (cells.isEmpty()) return null;
+            var section = rail.path().section(low, high);
+            corridor = corridor(new TrackGeometry.Shape(cells, List.of(section)));
+        }
+        var cut = corridor.cut().keySet();
+        boolean needsCut = cut.stream().anyMatch(offset -> {
+            var cell = root.offset(offset);
+            return TrackWork.needsExistingCut(level, cell) || !cut.contains(offset.above()) && BoreLining.roofLava(level, cell.above());
         });
-        return hazardous ? excavate(level, driver, bore, plan, trailing, true) : null;
+        return needsCut ? excavate(level, driver, bore, root, corridor, Set.copyOf(rail.cells()), trailing, null) : null;
     }
 
     private static TrackWork.@Nullable Issue excavate(ServerLevel level, ServerPlayer driver, TrainVehicle bore,
-                                                      Plan plan, List<TrainVehicle> trailing, boolean existing) {
+                                                      BlockPos root, Corridor corridor, Set<BlockPos> tracks,
+                                                      List<TrainVehicle> trailing, @Nullable Plan plan) {
         var freight = trailing.stream().map(car -> car.cargo).toList();
         var supplies = bore.boreSupplyCargo(level, freight);
         var inventory = new WorkCargo();
         boolean consumes = !driver.hasInfiniteMaterials();
-        int trackBlocks = consumes && !existing ? plan.shape().cells().size() : 0;
+        int trackBlocks = consumes && plan != null ? tracks.size() : 0;
         if (trackBlocks > 0) {
             var issue = TrackWork.stageBoreTrack(bore, supplies, inventory, trackBlocks, 0);
             if (issue != null) return issue;
         }
-        var corridor = plan.corridor();
-        var tracks = Set.copyOf(plan.railCells());
         var cut = new LinkedHashSet<BlockPos>();
         var changes = new LinkedHashMap<BlockPos, BlockState>();
         var wetRows = new LinkedHashSet<Integer>();
         var protectedFloors = new LinkedHashSet<BlockPos>();
         for (var entry : corridor.cut().entrySet()) {
-            var cell = plan.root().offset(entry.getKey());
+            var cell = root.offset(entry.getKey());
             if (!level.isInWorldBounds(cell)) return TrackWork.at("bore_world_limit", cell);
             if (!level.isLoaded(cell)) return TrackWork.at("bore_unloaded", cell);
-            if (existing && RailNetwork.isRail(level.getBlockState(cell.above()))) {
-                protectedFloors.add(cell);
-                changes.put(cell, level.getBlockState(cell));
-                continue;
-            }
             var old = level.getBlockState(cell);
-            // Keep existing rails and their supports when adding a lining around an installed piece.
-            if (RailNetwork.isRail(old) && (existing || !tracks.contains(cell) && partOfApproach(level, plan, cell))) {
+            if (plan == null ? TrackWork.installedRailwork(level, cell, old)
+                : RailNetwork.isRail(old) && !tracks.contains(cell) && partOfApproach(level, plan, cell)) {
+                protectedFloors.add(cell);
                 changes.put(cell, old);
                 continue;
             }
@@ -424,7 +435,7 @@ final class CurvedTrackPlans extends SavedData {
         for (var track : tracks) {
             var floor = track.below();
             floors.add(floor);
-            if (!TrackBlock.supported(level, track)) {
+            if (plan != null && !TrackBlock.supported(level, track)) {
                 changes.put(floor, Blocks.COBBLESTONE.defaultBlockState());
                 stone++;
             }
@@ -432,14 +443,14 @@ final class CurvedTrackPlans extends SavedData {
         if (consumes && !inventory.supply(bore.supplies, TrainVehicle.STONE_SUPPLY, supplies, Items.COBBLESTONE, stone)) {
             return new TrackWork.Issue("bore_need_stone");
         }
-        if (!existing) TrackItem.addTrack(level, plan.kind(), plan.placement(), changes);
+        if (plan != null) TrackItem.addTrack(level, plan.kind(), plan.placement(), changes);
         var wetCut = new LinkedHashMap<BlockPos, Integer>();
         for (var entry : corridor.cut().entrySet()) {
-            var cell = plan.root().offset(entry.getKey());
+            var cell = root.offset(entry.getKey());
             if (wetRows.contains(entry.getValue()) && cut.contains(cell)) wetCut.put(cell, entry.getValue());
         }
         var continuation = new LinkedHashSet<BlockPos>();
-        for (var cell : corridor.continuation()) continuation.add(plan.root().offset(cell));
+        for (var cell : corridor.continuation()) continuation.add(root.offset(cell));
         var lining = BoreLining.seal(level, cut, wetCut, continuation, floors, changes);
         if (consumes) {
             var issue = BoreLining.supply(bore, supplies, inventory, lining, changes);
@@ -450,7 +461,7 @@ final class CurvedTrackPlans extends SavedData {
         cargo.add(bore.overflow);
         protectedFloors.addAll(floors);
         changes.entrySet().removeIf(entry -> level.getBlockState(entry.getKey()) == entry.getValue());
-        return TrackWork.finishExcavation(level, driver, bore, plan.root(), cut, changes, inventory, cargo, protectedFloors, trackBlocks);
+        return TrackWork.finishExcavation(level, driver, bore, root, cut, changes, inventory, cargo, protectedFloors, trackBlocks);
     }
 
     static boolean partOfApproach(Level level, Plan plan, BlockPos cell) {

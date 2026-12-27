@@ -1850,13 +1850,20 @@ final class RailwayAdditionsGameTest {
         var gondola = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, root.north(3));
         BlockPos stump = root.east(6);
         BlockPos branch = stump.above(5).east();
+        BlockPos timber = root.west(3);
         BlockPos distant = root.west(7);
         BlockPos coveredTrack = root.south(2).above(4);
         for (int i = 0; i <= 4; i++) level.setBlockAndUpdate(stump.above(i), Blocks.OAK_LOG.defaultBlockState());
         level.setBlockAndUpdate(branch, Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(branch.above(), Blocks.OAK_LEAVES.defaultBlockState());
+        level.setBlockAndUpdate(timber, Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(timber.above(), Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(timber.above(3), Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true));
         level.setBlockAndUpdate(distant, Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(distant.above(), Blocks.OAK_LEAVES.defaultBlockState());
         level.setBlockAndUpdate(coveredTrack.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(coveredTrack, Blocks.BIRCH_LOG.defaultBlockState());
+        level.setBlockAndUpdate(coveredTrack.above(), Blocks.BIRCH_LEAVES.defaultBlockState());
         var operator = test.makeMockServerPlayerInLevel();
         var workers = new java.util.ArrayList<TreecuttersWorker>();
         test.runAtTickTime(4, () -> {
@@ -1886,6 +1893,8 @@ final class RailwayAdditionsGameTest {
             test.assertTrue(gondola.cargo.countItem(Items.OAK_LOG) == 6 && level.getBlockState(branch).isAir(),
                 "The worker walks to the edge of the six-block radius and puts the whole tree in the gondola before the teleport timeout");
             test.assertTrue(level.getBlockState(distant).is(Blocks.OAK_LOG), "Logs outside the six-block radius stay intact");
+            test.assertTrue(level.getBlockState(timber).is(Blocks.OAK_LOG) && level.getBlockState(timber.above()).is(Blocks.OAK_LOG),
+                "Nearby timber stays intact when there is a gap between it and a leaf");
             workers.getFirst().kill(level);
         });
         BlockPos floating = root.west(2).above(5);
@@ -1895,6 +1904,7 @@ final class RailwayAdditionsGameTest {
             workers.add((TreecuttersWorker) passengerCar.getFirstPassenger());
             level.removeBlock(floating.atY(root.getY() - 1), false);
             level.setBlockAndUpdate(floating, Blocks.BIRCH_LOG.defaultBlockState());
+            level.setBlockAndUpdate(floating.above(), Blocks.BIRCH_LEAVES.defaultBlockState());
         });
         test.runAtTickTime(84, () -> {
             test.assertTrue(level.getBlockState(floating).is(Blocks.BIRCH_LOG) && workers.getLast().getY() < floating.getY() - 2,
@@ -1927,6 +1937,7 @@ final class RailwayAdditionsGameTest {
             workers.add((TreecuttersWorker) passengerCar.getFirstPassenger());
             level.setBlockAndUpdate(tunnelLog.below(), Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(tunnelLog, Blocks.OAK_LOG.defaultBlockState());
+            level.setBlockAndUpdate(tunnelLog.above(), Blocks.OAK_LEAVES.defaultBlockState());
         });
         test.runAtTickTime(205, () -> {
             test.assertTrue(level.getBlockState(tunnelLog.below()).is(Blocks.STONE)
@@ -1982,6 +1993,7 @@ final class RailwayAdditionsGameTest {
         var car = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR, root);
         BlockPos crown = root.east(6).above(50);
         level.setBlockAndUpdate(crown, Blocks.SPRUCE_LOG.defaultBlockState());
+        level.setBlockAndUpdate(crown.above(), Blocks.SPRUCE_LEAVES.defaultBlockState());
         var player = test.makeMockServerPlayerInLevel();
         boolean[] swam = {false};
         test.runAtTickTime(3, () -> {
@@ -2020,6 +2032,8 @@ final class RailwayAdditionsGameTest {
         BlockPos stump = root.east(3);
         level.setBlockAndUpdate(stump, Blocks.OAK_LOG.defaultBlockState());
         level.setBlockAndUpdate(stump.above(), Blocks.OAK_LOG.defaultBlockState());
+        level.setBlockAndUpdate(stump.above(2), Blocks.OAK_LEAVES.defaultBlockState());
+        level.setBlockAndUpdate(stump.above(4), Blocks.OAK_LOG.defaultBlockState());
         for (int i = 1; i < gondola.cargo.getContainerSize(); i++) {
             gondola.cargo.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
         }
@@ -2137,10 +2151,11 @@ final class RailwayAdditionsGameTest {
         var siding = RailwayGameTests.vehicle(level, TrainVehicle.Kind.GONDOLA, root.offset(9, 0, 3));
         BlockPos oak = root.offset(4, 0, 1);
         BlockPos birch = root.offset(5, 0, 4);
-        BlockPos foliage = oak.east().above();
+        BlockPos foliage = oak.above();
         BlockPos decoration = oak.west().above();
         level.setBlockAndUpdate(oak, Blocks.OAK_LOG.defaultBlockState());
         level.setBlockAndUpdate(birch, Blocks.BIRCH_LOG.defaultBlockState());
+        level.setBlockAndUpdate(birch.above(), Blocks.BIRCH_LEAVES.defaultBlockState());
         level.setBlockAndUpdate(foliage, Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.DISTANCE, 1));
         level.setBlockAndUpdate(decoration, Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true));
         var player = test.makeMockServerPlayerInLevel();
@@ -2158,7 +2173,9 @@ final class RailwayAdditionsGameTest {
         test.runAtTickTime(95, () -> {
             test.assertTrue(level.getBlockState(oak).isAir() && level.getBlockState(birch).isAir()
                 && level.getBlockState(foliage).isAir() && level.getBlockState(decoration).is(Blocks.OAK_LEAVES),
-                "The workers clear trees along the train and remove natural leaves around the trunks");
+                "The workers clear trees and natural leaves along the train while keeping decorative leaves"
+                    + " (oak: " + level.getBlockState(oak) + ", birch: " + level.getBlockState(birch)
+                    + ", foliage: " + level.getBlockState(foliage) + ", decoration: " + level.getBlockState(decoration) + ")");
             int mainLogs = mainCargo.cargo.countItem(Items.OAK_LOG) + mainCargo.cargo.countItem(Items.BIRCH_LOG);
             int helperLogs = helperCargo.cargo.countItem(Items.OAK_LOG) + helperCargo.cargo.countItem(Items.BIRCH_LOG);
             test.assertTrue(mainLogs == 1 && helperLogs == 1 && siding.cargo.isEmpty(),
@@ -2235,6 +2252,7 @@ final class RailwayAdditionsGameTest {
         for (int height = 0; height < 6; height++) {
             level.setBlockAndUpdate(stump.above(height), Blocks.JUNGLE_LOG.defaultBlockState());
         }
+        level.setBlockAndUpdate(stump.above(5).east(), Blocks.JUNGLE_LEAVES.defaultBlockState());
         BlockPos unsupported = deck.east(6);
         level.setBlockAndUpdate(unsupported.below(), Blocks.JUNGLE_LOG.defaultBlockState());
         var noFooting = BridgeWork.survey(level, unsupported, Direction.SOUTH).obstruction();

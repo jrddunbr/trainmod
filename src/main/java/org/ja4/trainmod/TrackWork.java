@@ -75,14 +75,14 @@ final class TrackWork {
         }
         double remaining = nose + travel;
         var heading = facing;
-        var hazardTrack = new LinkedHashSet<BlockPos>();
+        var blockedTrack = new LinkedHashSet<BlockPos>();
         var tail = RailNetwork.advance(level, position, -bore.kind.length / 2);
         if (tail != null && tail.rail().levelStraight() && tail.tangent().dot(heading) > 0.999) {
             int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
             var cell = tail.trackCell();
-            if (cell != null && sliceHazard(level, cell, dx, dz)) hazardTrack.add(cell);
+            if (cell != null && sliceNeedsCut(level, cell, dx, dz)) blockedTrack.add(cell);
             RailNetwork.crossesNewCell(level, tail, bore.kind.length / 2, passed -> {
-                if (sliceHazard(level, passed, dx, dz)) hazardTrack.add(passed);
+                if (sliceNeedsCut(level, passed, dx, dz)) blockedTrack.add(passed);
                 return false;
             });
         }
@@ -94,64 +94,78 @@ final class TrackWork {
             double lookAhead = position.distance() + position.forward() * Math.min(remaining, distance);
             if (rail.blocks(position.distance(), lookAhead)) return new Issue("buffer_reached");
             if (rail.levelStraight() && exit.dot(heading) > 0.999) {
-                collectHazards(level, position, lookAhead, hazardTrack);
+                collectBlockedTrack(level, position, lookAhead, blockedTrack);
             } else if (!rail.levelStraight()) {
-                var issue = CurvedTrackPlans.lineExisting(level, driver, bore, rail, trailing);
+                var issue = CurvedTrackPlans.clearExisting(level, driver, bore, position, lookAhead, trailing);
                 if (issue != null) return issue;
             }
-            if (distance > remaining) return lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+            if (distance > remaining) return clearTrack(level, driver, bore, heading, blockedTrack, trailing);
             remaining -= distance;
             RailNetwork.Position connected = RailNetwork.next(level, rail, end);
             if (connected == null) {
                 if (!rail.open(end)) return new Issue("bore_heading");
                 var plan = CurvedTrackPlans.connected(level, rail, end);
                 if (plan != null) {
-                    var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                    var issue = clearTrack(level, driver, bore, heading, blockedTrack, trailing);
                     return issue != null ? issue : CurvedTrackPlans.build(level, driver, bore, plan, trailing);
                 }
                 // A finished curve or grade can feed the next cut at its level exit.
                 if (exit.dot(heading) < 0.999 || Math.abs(rail.end(end).y - start.y) > 0.001) {
-                    var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                    var issue = clearTrack(level, driver, bore, heading, blockedTrack, trailing);
                     if (issue != null) return issue;
-                    hazardTrack.clear();
+                    blockedTrack.clear();
                 }
                 heading = exit;
                 if (Math.abs(heading.y) > 1e-5 || Math.abs(heading.x) > 1e-5 && Math.abs(heading.z) > 1e-5
                     && Math.abs(Math.abs(heading.x) - Math.abs(heading.z)) > 1e-5) return new Issue("bore_heading");
-                return cutAhead(level, driver, bore, rail, end, heading, remaining, nose, hazardTrack, trailing);
+                return cutAhead(level, driver, bore, rail, end, heading, remaining, nose, blockedTrack, trailing);
             }
             if (connected.tangent().dot(heading) < 0.999 || Math.abs(connected.point().y - start.y) > 0.001) {
-                var issue = lineTrack(level, driver, bore, heading, hazardTrack, trailing);
+                var issue = clearTrack(level, driver, bore, heading, blockedTrack, trailing);
                 if (issue != null) return issue;
                 heading = connected.tangent();
-                hazardTrack.clear();
+                blockedTrack.clear();
             }
             position = connected;
         }
     }
 
-    private static void collectHazards(ServerLevel level, RailNetwork.Position position, double to, Set<BlockPos> centers) {
+    private static void collectBlockedTrack(ServerLevel level, RailNetwork.Position position, double to, Set<BlockPos> centers) {
         int dx = (int) Math.round(position.tangent().x), dz = (int) Math.round(position.tangent().z);
         var first = position.trackCell();
-        if (first != null && sliceHazard(level, first, dx, dz)) centers.add(first);
+        if (first != null && sliceNeedsCut(level, first, dx, dz)) centers.add(first);
         position.rail().crosses(position.distance(), to, cell -> {
-            if (sliceHazard(level, cell, dx, dz)) centers.add(cell);
+            if (sliceNeedsCut(level, cell, dx, dz)) centers.add(cell);
             return false;
         });
     }
 
-    private static boolean sliceHazard(ServerLevel level, BlockPos center, int dx, int dz) {
+    private static boolean sliceNeedsCut(ServerLevel level, BlockPos center, int dx, int dz) {
         return slice(center, dx, dz).stream().anyMatch(base -> {
             if (BoreLining.roofLava(level, base.above(BORE_CUT_HEIGHT))) return true;
             for (int y = 0; y < BORE_CUT_HEIGHT; y++) {
-                if (BoreLining.hazard(level, base.above(y))) return true;
+                if (needsExistingCut(level, base.above(y))) return true;
             }
             return false;
         });
     }
 
+    static boolean needsExistingCut(ServerLevel level, BlockPos cell) {
+        if (!level.isInWorldBounds(cell) || !level.isLoaded(cell)) return false;
+        if (BoreLining.hazard(level, cell)) return true;
+        var state = level.getBlockState(cell);
+        return !state.isAir() && !installedRailwork(level, cell, state) && !state.getCollisionShape(level, cell).isEmpty();
+    }
+
+    static boolean installedRailwork(ServerLevel level, BlockPos cell, BlockState state) {
+        return RailNetwork.isRail(state) || RailNetwork.isRail(level.getBlockState(cell.above()))
+            || BridgeBlock.supportsRail(state) || state.getBlock() instanceof UnderdeckTruss
+            || state.getBlock() instanceof CrossingDeck || state.getBlock() instanceof Turntable
+            || state.is(Trainmod.BALLAST.get());
+    }
+
     private static Issue cutAhead(ServerLevel level, ServerPlayer driver, TrainVehicle bore, RailNetwork.Rail approach,
-                                  boolean end, Vec3 heading, double remaining, double nose, Set<BlockPos> hazardTrack,
+                                  boolean end, Vec3 heading, double remaining, double nose, Set<BlockPos> blockedTrack,
                                   List<TrainVehicle> trailing) {
         Vec3 port = approach.end(end);
         BlockPos next = BlockPos.containing(port.add(heading.scale(0.15)));
@@ -168,21 +182,21 @@ final class TrackWork {
         // Feed the rail under the machine. On curves and grades, establish the join before the bore reaches the port.
         double feedOffset = approach.levelStraight() ? TrackGeometry.origin(next).subtract(port).dot(heading) : 0;
         boolean lay = feedOffset + nose - remaining <= 0.32;
-        var centers = new LinkedHashSet<>(hazardTrack);
+        var centers = new LinkedHashSet<>(blockedTrack);
         for (int face = 0; face < faces; face++) {
             BlockPos center = next.offset(face * dx, 0, face * dz);
             if (face > 0 && RailNetwork.isRail(level.getBlockState(center))) break;
             centers.add(center);
         }
-        Set<BlockPos> existing = new HashSet<>(hazardTrack);
+        Set<BlockPos> existing = new HashSet<>(blockedTrack);
         existing.addAll(approach.cells());
         return excavate(level, driver, bore, next, heading, centers, existing, lay, trailing);
     }
 
-    private static Issue lineTrack(ServerLevel level, ServerPlayer driver, TrainVehicle bore, Vec3 heading,
-                                   Set<BlockPos> hazardTrack, List<TrainVehicle> trailing) {
-        if (hazardTrack.isEmpty()) return null;
-        return excavate(level, driver, bore, hazardTrack.iterator().next(), heading, hazardTrack, hazardTrack, false, trailing);
+    private static Issue clearTrack(ServerLevel level, ServerPlayer driver, TrainVehicle bore, Vec3 heading,
+                                   Set<BlockPos> blockedTrack, List<TrainVehicle> trailing) {
+        if (blockedTrack.isEmpty()) return null;
+        return excavate(level, driver, bore, blockedTrack.iterator().next(), heading, blockedTrack, blockedTrack, false, trailing);
     }
 
     private static Issue excavate(ServerLevel level, ServerPlayer driver, TrainVehicle bore, BlockPos next,
@@ -224,9 +238,17 @@ final class TrackWork {
             for (BlockPos cell : clearance) {
                 if (!level.isInWorldBounds(cell)) return at("bore_world_limit", cell);
                 if (!level.isLoaded(cell)) return at("bore_unloaded", cell);
-                cut.add(cell);
-                boolean retain = existingRails.contains(cell) || protectedFloors.contains(cell);
-                changes.put(cell, retain ? level.getBlockState(cell) : Blocks.AIR.defaultBlockState());
+                var old = level.getBlockState(cell);
+                boolean retain = existingRails.contains(cell) || protectedFloors.contains(cell)
+                    || existingRails.contains(center) && installedRailwork(level, cell, old);
+                if (retain) {
+                    protectedFloors.add(cell);
+                    cut.remove(cell);
+                    changes.put(cell, old);
+                } else {
+                    cut.add(cell);
+                    changes.put(cell, Blocks.AIR.defaultBlockState());
+                }
             }
             for (int offset = -2; offset <= 2; offset++) {
                 var ahead = center.offset(offset * dx, 0, offset * dz);
@@ -273,7 +295,9 @@ final class TrackWork {
             clearVegetation(level, cell, changes);
         }
         var logs = new LinkedHashSet<BlockPos>();
-        var cutLogs = changes.keySet().stream().filter(pos -> ConnectedLogs.isLog(level, pos)).toList();
+        var cutLogs = changes.entrySet().stream()
+            .filter(entry -> level.getBlockState(entry.getKey()) != entry.getValue() && ConnectedLogs.isLog(level, entry.getKey()))
+            .map(Map.Entry::getKey).toList();
         BlockPos foundation = next.below();
         if (!ConnectedLogs.follow(level, cutLogs, pos -> !protectedFloors.contains(pos), logs)) {
             return at("bore_too_many_logs", next);
