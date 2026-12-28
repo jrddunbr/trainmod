@@ -1,7 +1,14 @@
 package org.ja4.trainmod;
 
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -16,18 +23,28 @@ final class RailwayCrewGameTest {
     static void securityCar(GameTestHelper test) {
         var level = test.getLevel();
         var car = parkedCar(test, TrainVehicle.Kind.SECURITY_CAR);
-        var near = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
-        var far = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
-        var behindWall = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
+        var near = EntityTypes.HUSK.create(level, EntitySpawnReason.TRIGGERED);
+        var piglin = EntityTypes.ZOMBIFIED_PIGLIN.create(level, EntitySpawnReason.TRIGGERED);
+        var passive = EntityTypes.PIG.create(level, EntitySpawnReason.TRIGGERED);
+        var behindWall = EntityTypes.HUSK.create(level, EntitySpawnReason.TRIGGERED);
         near.setNoAi(true);
-        far.setNoAi(true);
+        piglin.setNoAi(true);
+        passive.setNoAi(true);
         near.setNoGravity(true);
-        far.setNoGravity(true);
+        piglin.setNoGravity(true);
+        passive.setNoGravity(true);
         near.snapTo(car.position().add(7, 0, 0));
-        far.snapTo(car.position().add(-14, 0, 0));
+        piglin.snapTo(car.position().add(-7, 0, 0));
+        passive.snapTo(car.position().add(-5, 0, -4));
         level.addFreshEntity(near);
-        level.addFreshEntity(far);
-        var operator = test.makeMockServerPlayerInLevel();
+        level.addFreshEntity(piglin);
+        level.addFreshEntity(passive);
+        var cookie = CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(), "SecurityOperator"), false);
+        var operator = new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        level.getServer().getPlayerList().placeNewPlayer(connection, operator, cookie);
+        operator.setGameMode(GameType.SURVIVAL);
         operator.snapTo(car.position().add(0, 0, 2.5));
         test.runAfterDelay(30, () -> {
             test.assertTrue(car.getPassengers().size() == 2 && car.getPassengers().stream().allMatch(
@@ -37,15 +54,18 @@ final class RailwayCrewGameTest {
         });
         test.runAfterDelay(85, () -> {
             test.assertTrue(near.getHealth() < near.getMaxHealth() && car.getPassengers().size() == 2,
-                "Active guards shoot a visible mob from the car");
-            test.assertTrue(far.getHealth() == far.getMaxHealth(), "Unengaged mobs beyond ten blocks are ignored");
+                "Active guards shoot a visible hostile mob from the car");
+            test.assertTrue(piglin.getHealth() == piglin.getMaxHealth() && passive.getHealth() == passive.getMaxHealth(),
+                "Guards ignore nearby passive animals and unprovoked neutral monsters");
             near.discard();
-            operator.setLastHurtByMob(far);
+            piglin.snapTo(car.position().add(-14, 0, 0));
+            piglin.setTarget(operator);
+            test.assertTrue(piglin.getTarget() == operator, "The provoked piglin targets the operator");
         });
         test.runAfterDelay(145, () -> {
-            test.assertTrue(far.getHealth() < far.getMaxHealth(),
-                "A mob that attacked the operator can be engaged beyond ten blocks");
-            far.discard();
+            test.assertTrue(piglin.getHealth() < piglin.getMaxHealth(),
+                "A provoked neutral mob targeting the operator can be engaged beyond ten blocks");
+            piglin.discard();
             var base = car.blockPosition();
             for (int x = -2; x <= 8; x++) {
                 for (int z = -4; z <= 4; z++) level.setBlockAndUpdate(base.offset(x, -1, z), Blocks.STONE.defaultBlockState());
@@ -62,7 +82,8 @@ final class RailwayCrewGameTest {
                 "Guards walk around a wall until they can see and attack the mob");
             car.discard();
             behindWall.discard();
-            operator.discard();
+            passive.discard();
+            level.getServer().getPlayerList().remove(operator);
             test.succeed();
         });
     }

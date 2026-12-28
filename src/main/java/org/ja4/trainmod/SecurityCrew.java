@@ -10,7 +10,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.hoglin.Hoglin;
+import net.minecraft.world.entity.monster.piglin.Piglin;
+import net.minecraft.world.entity.monster.spider.Spider;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.DismountHelper;
 import net.minecraft.world.level.storage.ValueInput;
@@ -56,7 +62,7 @@ final class SecurityCrew {
             Mob visible = null, hidden = null;
             double visibleDistance = GUARD_RANGE * GUARD_RANGE, hiddenDistance = Double.POSITIVE_INFINITY;
             for (var mob : threats) {
-                if (!mob.isAlive() || !guard.canAttack(mob) || guard.isAlliedTo(mob)) continue;
+                if (!targetable(mob) || !guard.canAttack(mob) || guard.isAlliedTo(mob)) continue;
                 double distance = guard.distanceToSqr(mob);
                 if (distance <= GUARD_RANGE * GUARD_RANGE && guard.getSensing().hasLineOfSight(mob)) {
                     if (distance <= visibleDistance) {
@@ -106,7 +112,12 @@ final class SecurityCrew {
     }
 
     private static boolean targetable(Mob mob) {
-        return mob.isAlive() && !(mob instanceof RailwayCrew) && !(mob instanceof TamableAnimal pet && pet.isTame());
+        if (!mob.isAlive() || mob instanceof RailwayCrew || mob instanceof TamableAnimal pet && pet.isTame()) return false;
+        var target = mob.getTarget();
+        if ((target instanceof Player || target instanceof RailwayCrew) && target.isAlive()) return true;
+        // Some mobs classified as monsters only attack after provocation or in certain conditions.
+        return mob instanceof Enemy && !(mob instanceof NeutralMob || mob instanceof Piglin || mob instanceof Spider
+            || mob instanceof Warden || mob instanceof Hoglin hoglin && hoglin.isBaby());
     }
 
     private void spawn(ServerLevel level, TrainVehicle car, int index) {
@@ -157,8 +168,7 @@ final class SecurityCrew {
     static void protectFriendlies(ProjectileImpactEvent event) {
         if (event.getProjectile().entityTags().contains(SecurityGuard.GUARD_ARROW)
             && event.getRayTraceResult() instanceof EntityHitResult hit
-            && (hit.getEntity() instanceof Player || hit.getEntity() instanceof RailwayCrew
-                || hit.getEntity() instanceof TamableAnimal pet && pet.isTame())) {
+            && (hit.getEntity() instanceof Player || hit.getEntity() instanceof Mob mob && !targetable(mob))) {
             event.setCanceled(true);
             event.getProjectile().discard();
         }

@@ -101,7 +101,8 @@ final class TrainMotionTest {
             if (tick == 20) authority = authority.add(0, 0, 0.85);
             motion.sample(authority);
             Vec3 next = motion.step(position, velocity);
-            assertTrue(next.z - position.z < 0.32, "A network correction stays within the movement adjustment limit");
+            assertTrue(next.z - position.z <= velocity.z + 0.400001, "A network correction stays within the movement adjustment limit");
+            if (tick == 26) assertEquals(authority.z, next.z, 0.03, "A large position error closes within a few ticks");
             position = next;
         }
         assertEquals(authority.z, position.z, 0.003);
@@ -117,7 +118,7 @@ final class TrainMotionTest {
         Vec3 velocity = new Vec3(0, 0, 0.24);
         motion.sample(position);
         for (int tick = 0; tick < 25; tick++) position = motion.step(position, velocity);
-        assertTrue(position.z < 0.8, "Stale velocity cannot keep the train moving indefinitely");
+        assertEquals(0, position.z, 1e-6, "After a long packet gap the train settles at its last server position");
 
         Vec3 authority = position;
         Vec3 reverse = new Vec3(0, 0, -0.14);
@@ -127,5 +128,38 @@ final class TrainMotionTest {
             position = motion.step(position, reverse);
         }
         assertEquals(authority.z, position.z, 0.003);
+    }
+
+    @Test
+    void positionCorrectionGrowsQuadraticallyAndSettlesWithoutOvershoot() {
+        var motion = new TrainMotion();
+        motion.sample(Vec3.ZERO);
+        var near = new Vec3(0.02, 0, 0);
+        var medium = new Vec3(0.18, 0, 0.24);
+        var far = medium.scale(2);
+        assertTrue(motion.step(far, Vec3.ZERO).distanceTo(far) > 2 * motion.step(medium, Vec3.ZERO).distanceTo(medium),
+            "A larger error gets more than a proportional correction before the cap");
+        near = motion.step(near, Vec3.ZERO);
+        assertEquals(0.0075, near.x, 1e-6, "The minimum correction closes very small gaps");
+        assertEquals(Vec3.ZERO, motion.step(near, Vec3.ZERO), "The final correction lands exactly on the sample");
+    }
+
+    @Test
+    void repeatedSlowSamplesDoNotExtrapolatePastTheServer() {
+        var motion = new TrainMotion();
+        var velocity = new Vec3(0, 0, 0.72);
+        Vec3 authority = Vec3.ZERO;
+        Vec3 position = Vec3.ZERO;
+        for (int tick = 0; tick < 48; tick++) {
+            if (tick % 4 == 0) {
+                authority = authority.add(velocity);
+                motion.sample(authority);
+            }
+            position = motion.step(position, velocity);
+            if (tick >= 8) {
+                assertTrue(position.z <= authority.z, "Cars stay behind the newest sample at five server ticks per second");
+                if (tick % 4 == 3) assertEquals(authority.z, position.z, 0.08, "Cars catch up between sparse position updates");
+            }
+        }
     }
 }
