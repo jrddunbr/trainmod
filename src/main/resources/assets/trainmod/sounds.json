@@ -11,6 +11,12 @@
       "trainmod:steam_whistle"
     ]
   },
+  "diesel_engine": {
+    "subtitle": "subtitles.trainmod.diesel_engine",
+    "sounds": [
+      { "name": "trainmod:diesel_engine_startup", "stream": true, "attenuation_distance": 32 }
+    ]
+  },
   "rs3_horn": {
     "subtitle": "subtitles.trainmod.rs3_horn",
     "sounds": [

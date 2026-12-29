@@ -302,6 +302,8 @@ final class TrainVehicle extends VehicleEntity {
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Optional<Component>> TIMETABLE_NEXT_STOP =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.OPTIONAL_COMPONENT);
+    private static final EntityDataAccessor<Long> DIESEL_SERVICE_STARTED =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.LONG);
     private final @Nullable TrolleyOperation trolley;
     private static final double CONDUCTOR_HIP_HEIGHT = 12.0 / 16;
     private static final Vec3 RS3_CONDUCTOR_SEAT = new Vec3(0, 0.72, -0.04);
@@ -365,6 +367,7 @@ final class TrainVehicle extends VehicleEntity {
         builder.define(CRANE_PLACEMENT, 0L);
         builder.define(FUEL_LEVELS, 0);
         builder.define(CARGO_SUMMARY, CargoSummary.EMPTY);
+        builder.define(DIESEL_SERVICE_STARTED, -1L);
     }
 
     float renderBank(float partial) {
@@ -1506,6 +1509,11 @@ final class TrainVehicle extends VehicleEntity {
                 else if (trolley == null || !ticketedConsist()) driveIfSelected(level);
                 entityData.set(CROSSING_HORN, crossingHorn.sounding(level.getGameTime()));
                 if (kind == Kind.TUNNEL_BORE) entityData.set(BORE_CUTTING, boreCutThisTick && speed > 0);
+                if (kind == Kind.LOCOMOTIVE) {
+                    long started = dieselServiceStarted();
+                    if (!trolleyRunning()) entityData.set(DIESEL_SERVICE_STARTED, -1L);
+                    else if (started < 0) entityData.set(DIESEL_SERVICE_STARTED, level.getGameTime());
+                }
                 if (kind.overhead()) {
                     updatePantographs(level);
                     if (kind == Kind.ELECTRIC_SHUNTER && playerAboard() && fuel.canCharge()) CatenaryPower.queueCharge(level, this);
@@ -1706,6 +1714,8 @@ final class TrainVehicle extends VehicleEntity {
     }
 
     boolean trolleyRunning() { return trolley != null && trolley.running(); }
+
+    long dieselServiceStarted() { return entityData.get(DIESEL_SERVICE_STARTED); }
 
     String trolleyDriverStatus() { return trolley == null ? "" : trolley.driverStatus(); }
 
