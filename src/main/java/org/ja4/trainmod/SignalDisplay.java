@@ -14,9 +14,31 @@ import org.jspecify.annotations.Nullable;
 final class SignalDisplay extends DispatchLabel {
     private static final String TYPE_TAG = "SignalType";
     private @Nullable Identifier type;
+    private boolean started;
 
     SignalDisplay(BlockPos pos, BlockState state) {
         super(Trainmod.SIGNAL_LABEL.get(), pos, state);
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof ServerLevel server && getBlockState().getValue(TrafficSignal.SEGMENT) == 0) {
+            // Commands and structures can apply block entity data after installing the block.
+            var scheduler = server.getServer();
+            scheduler.schedule(scheduler.wrapRunnable(() -> {
+                if (!isRemoved() && server.isLoaded(worldPosition) && server.getBlockEntity(worldPosition) == this) {
+                    startTicks(server);
+                }
+            }));
+        }
+    }
+
+    void startTicks(ServerLevel level) {
+        if (started) return;
+        started = true;
+        setType(level, type());
+        level.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
     }
 
     Identifier type() {

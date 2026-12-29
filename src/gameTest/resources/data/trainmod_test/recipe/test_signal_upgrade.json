@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "neoforge:ingredient_type": "neoforge:components",
+      "items": "trainmod:signal_kit",
+      "components": {"trainmod:signal_type": "trainmod:semaphore"}
+    },
+    "minecraft:purple_dye"
+  ],
+  "result": {
+    "id": "trainmod:signal_kit",
+    "components": {"trainmod:signal_type": "trainmod_test:purple_signal"}
+  }
+}

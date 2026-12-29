@@ -4,11 +4,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
-final class SwitchStand extends DispatchLabel {
+final class SwitchStand extends TypedEquipmentLabel {
     private final PartMotion motion;
 
     SwitchStand(BlockPos position, BlockState state) {
-        super(Trainmod.SWITCH_STAND.get(), position, state);
+        super(Trainmod.SWITCH_STAND.get(), position, state, org.ja4.trainmod.api.TracksideEquipment.SWITCH_MOTOR);
         motion = new PartMotion(state.getValue(RailwayBlocks.Stand.TARGET).angle);
     }
 
@@ -17,7 +17,14 @@ final class SwitchStand extends DispatchLabel {
     @Override
     public void onLoad() {
         super.onLoad();
-        if (level instanceof ServerLevel server) server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        if (level instanceof ServerLevel server) {
+            var scheduler = server.getServer();
+            scheduler.schedule(scheduler.wrapRunnable(() -> {
+                if (!isRemoved() && server.isLoaded(worldPosition) && server.getBlockEntity(worldPosition) == this) {
+                    server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+                }
+            }));
+        }
     }
 
     @Override

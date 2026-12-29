@@ -113,7 +113,7 @@ final class DispatchLabelRenderer implements BlockEntityRenderer<DispatchLabel, 
         var entry = registry.get(ResourceKey.create(SignalType.REGISTRY, visual.type()))
             .or(() -> registry.get(ResourceKey.create(SignalType.REGISTRY, block.defaultType)));
         if (entry.isEmpty()) return;
-        var definition = entry.get().value();
+        var definition = (SignalType) entry.get().value();
         render.model = models.computeIfAbsent(definition, SignalModel::new);
         render.aspect = ASPECTS[state.getValue(TrafficSignal.ASPECT)];
         render.display = definition.display(render.aspect);

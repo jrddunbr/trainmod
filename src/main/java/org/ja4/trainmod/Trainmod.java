@@ -1,5 +1,7 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.TracksideEquipment;
+
 import com.mojang.serialization.Codec;
 import java.util.EnumMap;
 import java.util.List;
@@ -54,6 +56,12 @@ public final class Trainmod {
         DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, ID);
     static final DeferredHolder<DataComponentType<?>, DataComponentType<Identifier>> SIGNAL_TYPE =
         DATA_COMPONENTS.registerComponentType("signal_type",
+            builder -> builder.persistent(Identifier.CODEC).networkSynchronized(Identifier.STREAM_CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Identifier>> SWITCH_MOTOR_TYPE =
+        DATA_COMPONENTS.registerComponentType("switch_motor_type",
+            builder -> builder.persistent(Identifier.CODEC).networkSynchronized(Identifier.STREAM_CODEC));
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Identifier>> DEFECT_DETECTOR_TYPE =
+        DATA_COMPONENTS.registerComponentType("defect_detector_type",
             builder -> builder.persistent(Identifier.CODEC).networkSynchronized(Identifier.STREAM_CODEC));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<RailcarIdentity>> RAILCAR_IDENTITY =
         DATA_COMPONENTS.registerComponentType("railcar_identity",
@@ -155,7 +163,8 @@ public final class Trainmod {
     static final DeferredHolder<MenuType<?>, MenuType<DefectDetectorMenu>> DEFECT_DETECTOR_MENU =
         MENUS.register("defect_detector", () -> new MenuType<>(DefectDetectorMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredItem<DefectDetector.Kit> DEFECT_DETECTOR_KIT = ITEMS.registerItem("defect_detector",
-        p -> new DefectDetector.Kit(DEFECT_DETECTOR.get(), p.useBlockDescriptionPrefix()));
+        p -> new DefectDetector.Kit(DEFECT_DETECTOR.get(),
+            EquipmentTypes.kit(p, TracksideEquipment.DEFECT_DETECTOR, EquipmentTypes.DEFAULT)));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DefectDetector.Sensors>> DEFECT_DETECTOR_ENTITY =
         BLOCK_ENTITIES.register("defect_detector", () -> new BlockEntityType<>(DefectDetector.Sensors::new, DEFECT_DETECTOR.get()));
     static final DeferredItem<Item> NETHER_BALLAST = ITEMS.registerSimpleItem("nether_ballast");
@@ -426,14 +435,16 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(CROSSING_RAMP);
         ITEMS.registerSimpleBlockItem(CROSSING_GATE);
         ITEMS.registerSimpleBlockItem(BRIDGE_FLAG);
-        ITEMS.registerSimpleBlockItem(STAND);
+        ITEMS.registerItem(STAND.getId().getPath(), p -> new net.minecraft.world.item.BlockItem(STAND.get(),
+            EquipmentTypes.kit(p, TracksideEquipment.SWITCH_MOTOR, EquipmentTypes.DEFAULT)));
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
         ITEMS.registerSimpleBlockItem(SIGNAL_CONTROLLER);
         ITEMS.registerSimpleBlockItem(BLUE_SIGN);
         ITEMS.registerSimpleBlockItem(WHISTLE_BOARD);
-        ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
-        ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
-        ITEMS.registerSimpleBlockItem(SIGNAL_KIT);
+        for (var signal : List.of(SEARCHLIGHT, POSITION_SIGNAL, SIGNAL_KIT)) {
+            ITEMS.registerItem(signal.getId().getPath(), p -> new net.minecraft.world.item.BlockItem(signal.get(),
+                EquipmentTypes.kit(p, TracksideEquipment.SIGNAL, signal.get().defaultType)));
+        }
         ITEMS.registerSimpleBlockItem(DECAPOST);
         ITEMS.registerSimpleBlockItem(SIGNAL);
         ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
@@ -486,6 +497,7 @@ public final class Trainmod {
                     CROSSING_FLAT, CROSSING_RAMP, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
                     CLOCKWISE_ASCENDING_HELIX, DESCENDING_HELIX, COUNTERCLOCKWISE_DESCENDING_HELIX,
                     RAIL_EXTRUDER, RAIL, TIE_BUNDLE, TRACK_SCRAP)) output.accept(item);
+                EquipmentTypes.addVariants(TracksideEquipment.SWITCH_MOTOR, STAND.get().asItem(), parameters.holders(), output);
             });
         tab("rolling_stock", VEHICLE_ITEMS.get(LOCOMOTIVE), "railway")
             .displayItems((parameters, output) -> {
@@ -511,6 +523,7 @@ public final class Trainmod {
                 .forEach(entry -> output.accept(TrafficSignal.stack(entry.key().identifier(), entry.value()))));
             for (var item : List.<ItemLike>of(SIGNAL_CABIN, CROSSING_GATE, DEFECT_DETECTOR_KIT, BLUE_SIGN, WHISTLE_BOARD,
                 INTERLOCKING_SIGN, TRACK_LOCATION_SIGN, CTC_BOARD, SIGNAL_CONTROLLER, CTC_TERMINAL, DECAPOST, TAPE_MEASURE)) output.accept(item);
+            EquipmentTypes.addVariants(TracksideEquipment.DEFECT_DETECTOR, DEFECT_DETECTOR_KIT.get(), parameters.holders(), output);
         });
         tab("power", BATTERY_PACK, "signals").displayItems((parameters, output) -> {
             for (var item : List.<ItemLike>of(CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY, TRANSMISSION_KIT,
@@ -544,6 +557,7 @@ public final class Trainmod {
 
     public Trainmod(IEventBus bus, ModContainer mod) {
         bus.addListener(SignalType::register);
+        bus.addListener(EquipmentTypes::register);
         mod.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
         mod.registerConfig(ModConfig.Type.SYNCED, ServerConfig.SPEC);
         bus.addListener(RailroadPreferences::register);

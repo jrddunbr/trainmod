@@ -1,5 +1,8 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.TracksideEquipment;
+import net.minecraft.world.item.ItemStack;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -92,6 +95,19 @@ final class DefectDetector extends BaseEntityBlock {
         DetectorAnnouncement.stop(level, pos);
     }
 
+    @Override
+    protected ItemStack getCloneItemStack(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
+        return EquipmentTypes.typedPick(TracksideEquipment.DEFECT_DETECTOR, level, pos,
+            super.getCloneItemStack(level, pos, state, includeData));
+    }
+
+    @Override
+    protected List<ItemStack> getDrops(BlockState state, net.minecraft.world.level.storage.loot.LootParams.Builder params) {
+        var drops = super.getDrops(state, params);
+        EquipmentTypes.typeDrops(TracksideEquipment.DEFECT_DETECTOR, state, params, drops);
+        return drops;
+    }
+
     record Placement(BlockPos site, BlockState state, Vec3 railCenter, Vec3 tangent) {}
 
     static BlockPos trackPos(BlockState state, BlockPos cabinet) {
@@ -141,6 +157,12 @@ final class DefectDetector extends BaseEntityBlock {
             var level = player.level();
             var site = placement.site();
             if (!PowerStructure.place(level, player, Map.of(site, placement.state()), site.below())) return InteractionResult.FAIL;
+            if (level.getBlockEntity(site) instanceof Sensors sensors) {
+                sensors.applyComponentsFromItemStack(context.getItemInHand());
+                sensors.setChanged();
+                var state = sensors.getBlockState();
+                level.sendBlockUpdated(site, state, state, UPDATE_CLIENTS);
+            }
             TrafficControl.get(level).syncDetector(site, 0, -1);
             context.getItemInHand().consume(1, player);
             return InteractionResult.SUCCESS;
@@ -171,7 +193,7 @@ final class DefectDetector extends BaseEntityBlock {
         return List.copyOf(ranges);
     }
 
-    static final class Sensors extends DispatchLabel implements MenuProvider {
+    static final class Sensors extends TypedEquipmentLabel implements MenuProvider {
         static final int MAX_MILEPOST = 999_999_999;
         int milepost;
         String reportingMark = "";
@@ -198,7 +220,7 @@ final class DefectDetector extends BaseEntityBlock {
             }
         }
 
-        Sensors(BlockPos pos, BlockState state) { super(Trainmod.DEFECT_DETECTOR_ENTITY.get(), pos, state); }
+        Sensors(BlockPos pos, BlockState state) { super(Trainmod.DEFECT_DETECTOR_ENTITY.get(), pos, state, TracksideEquipment.DEFECT_DETECTOR); }
 
         double height() { return heightSteps(getBlockState()) / 2.0; }
 

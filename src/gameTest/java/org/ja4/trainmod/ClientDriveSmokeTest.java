@@ -456,8 +456,10 @@ final class ClientDriveSmokeTest {
             var tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getKey()));
             if (tab == null || tab.getDisplayItems().stream().noneMatch(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())
                 .equals(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getValue())))) return false;
-            for (var stack : tab.getDisplayItems()) {
-                if (!found.add(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return false;
+            var items = tab.getDisplayItems().stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem()))
+                .collect(java.util.stream.Collectors.toSet());
+            for (var item : items) {
+                if (!found.add(item)) return false;
             }
         }
         var hidden = Set.of("track_builder", "signal", "wood_trestle", "stone_arch");
