@@ -1,0 +1,13 @@
+{
+  "name": "Datapack Test Signal",
+  "lamps": {
+    "head": {"x": 0, "y": 0, "z": -2, "radius": 1}
+  },
+  "aspects": {
+    "stop": {"lamps": {"head": 16725286}},
+    "approach": {"lamps": {"head": 16763961}},
+    "advance_approach": {"lamps": {"head": 16763961}, "flash_ticks": 10},
+    "clear": {"lamps": {"head": 10181119}},
+    "diverging": {"lamps": {"head": 10181119}, "flash_ticks": 10}
+  }
+}

@@ -14,6 +14,7 @@ import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
+import mezz.jei.api.registration.ISubtypeRegistration;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -30,6 +31,11 @@ public final class TrainJeiPlugin implements IModPlugin {
     @Override
     public Identifier getPluginUid() {
         return Identifier.fromNamespaceAndPath(Trainmod.ID, "jei");
+    }
+
+    @Override
+    public void registerItemSubtypes(ISubtypeRegistration registration) {
+        registration.registerFromDataComponentTypes(Trainmod.SIGNAL_KIT.get().asItem(), Trainmod.SIGNAL_TYPE.get());
     }
 
     @Override

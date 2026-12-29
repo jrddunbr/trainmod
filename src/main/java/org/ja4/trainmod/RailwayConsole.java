@@ -780,8 +780,14 @@ final class RailwayConsole {
             var page = new Builder("CTC Config Terminal");
             var device = ctc.device(pos);
             var linked = device == null ? null : ctc.savedTower(device.tower());
-            page.note = linked != null ? "Paired with " + linked.name() + (linked.removed() ? " (board removed)" : "")
-                : device != null ? "Tower missing" : "Unpaired";
+            var controller = device == null ? null : ctc.controller(device.tower());
+            if (controller != null) {
+                page.note = "Paired with " + controller.name() + (controller.removed() ? " (removed)"
+                    : controller.available(level) ? "" : " (unavailable)");
+            } else {
+                page.note = linked != null ? "Paired with " + linked.name() + (linked.removed() ? " (board removed)" : "")
+                    : device != null ? "Tower missing" : "Unpaired";
+            }
             String name = ctc.equipmentName(pos);
             if (!name.isEmpty()) page.note = name + " · " + page.note;
             page.choice(signal ? "Name signal…" : "Name switch…", ignored -> equipmentName(player, pos, hand, valid, signal));
@@ -796,21 +802,42 @@ final class RailwayConsole {
                 if (!signal) {
                     var fresh = RailwayBlocks.Stand.connection(level, pos);
                     if (fresh != null) pair(player, ctc, pos, tower, fresh.position(), 0, 0, 0);
-                } else if (bindings.size() == 1) {
-                    bind(player, pos, ctc, tower, bindings.getFirst());
                 } else {
-                    open(player, valid, () -> {
-                        var tracks = new Builder(tower.name());
-                        tracks.note = "Choose the rail this signal governs, in its direction of travel.";
-                        for (int i = 0; i < bindings.size(); i++) {
-                            var track = bindings.get(i);
-                            tracks.choice("Track " + (i + 1) + "  |  " + track.description(),
-                                text -> bind(player, pos, ctc, tower, track));
-                        }
-                        return tracks;
-                    });
+                    chooseSignalTrack(player, pos, valid, tower.name(), bindings,
+                        track -> pair(player, ctc, pos, tower, track.rail(), track.route(), track.direction(), track.distance()));
                 }
             });
+            if (signal) for (var target : ctc.controllers()) {
+                page.choice(target.name(), ignored -> chooseSignalTrack(player, pos, valid, target.name(), bindings, track -> {
+                    if (ctc.signalInterlocked(pos)) {
+                        player.sendOverlayMessage(Component.literal("Release the active interlock before changing signal control"));
+                    } else if (ctc.pairController(level, pos, target, track)) {
+                        player.sendOverlayMessage(Component.literal("Paired with " + target.name()));
+                    } else {
+                        player.sendOverlayMessage(Component.literal("The controller or this control point is unavailable"));
+                    }
+                }));
+            }
+            return page;
+        });
+    }
+
+    private static void chooseSignalTrack(ServerPlayer player, BlockPos pos, BooleanSupplier valid, String name,
+                                          List<TrafficSignal.Binding> bindings, Consumer<TrafficSignal.Binding> pair) {
+        Consumer<TrafficSignal.Binding> select = track -> {
+            if (TrafficSignal.bindings(player.level(), pos).contains(track)) pair.accept(track);
+        };
+        if (bindings.size() == 1) {
+            select.accept(bindings.getFirst());
+            return;
+        }
+        open(player, valid, () -> {
+            var page = new Builder(name);
+            page.note = "Choose the rail this signal governs, in its direction of travel.";
+            for (int i = 0; i < bindings.size(); i++) {
+                var track = bindings.get(i);
+                page.choice("Track " + (i + 1) + "  |  " + track.description(), text -> select.accept(track));
+            }
             return page;
         });
     }
@@ -852,12 +879,6 @@ final class RailwayConsole {
             }
             return page;
         });
-    }
-
-    private static void bind(ServerPlayer player, BlockPos pos, TrafficControl ctc, TrafficControl.Tower tower,
-                             TrafficSignal.Binding track) {
-        if (TrafficSignal.bindings(player.level(), pos).contains(track))
-            pair(player, ctc, pos, tower, track.rail(), track.route(), track.direction(), track.distance());
     }
 
     private static void pair(ServerPlayer player, TrafficControl ctc, BlockPos pos, TrafficControl.Tower tower,

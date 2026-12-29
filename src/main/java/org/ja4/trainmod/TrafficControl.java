@@ -48,6 +48,20 @@ final class TrafficControl extends SavedData {
         ).apply(i, Tower::new));
     }
 
+    record Controller(UUID id, BlockPos pos, boolean removed) {
+        static final Codec<Controller> CODEC = RecordCodecBuilder.create(i -> i.group(
+            UUIDUtil.CODEC.fieldOf("id").forGetter(Controller::id),
+            BlockPos.CODEC.fieldOf("pos").forGetter(Controller::pos),
+            Codec.BOOL.optionalFieldOf("removed", false).forGetter(Controller::removed)
+        ).apply(i, Controller::new));
+
+        String name() { return "Signal Controller " + pos.toShortString(); }
+
+        boolean available(ServerLevel level) {
+            return !removed && level.isLoaded(pos) && level.getBlockState(pos).is(Trainmod.SIGNAL_CONTROLLER.get());
+        }
+    }
+
     record Device(UUID id, BlockPos pos, UUID tower, BlockPos rail, int route, int direction, double distance, int number) {
         Device(UUID id, BlockPos pos, UUID tower, BlockPos rail, int route, int direction, double distance) {
             this(id, pos, tower, rail, route, direction, distance, 0);
@@ -187,10 +201,12 @@ final class TrafficControl extends SavedData {
             SavedTrafficDiagram.CODEC.listOf().optionalFieldOf("diagrams", List.of()).forGetter(data -> List.copyOf(data.diagrams.values())),
             ManualInterlock.CODEC.listOf().optionalFieldOf("manualInterlocks", List.of()).forGetter(data -> List.copyOf(data.manualInterlocks.values())),
             BlockPos.CODEC.listOf().optionalFieldOf("cancelledEntries", List.of()).forGetter(data -> List.copyOf(data.cancelledEntries)),
-            DetectorStatus.CODEC.listOf().optionalFieldOf("detectors", List.of()).forGetter(data -> List.copyOf(data.detectors.values()))
+            DetectorStatus.CODEC.listOf().optionalFieldOf("detectors", List.of()).forGetter(data -> List.copyOf(data.detectors.values())),
+            Controller.CODEC.listOf().optionalFieldOf("controllers", List.of()).forGetter(data -> List.copyOf(data.controllers.values()))
         ).apply(i, TrafficControl::new)));
 
     private final Map<UUID, Tower> towers = new HashMap<>();
+    private final Map<UUID, Controller> controllers = new HashMap<>();
     private final Map<BlockPos, Device> devices = new HashMap<>();
     private final Map<BlockPos, EquipmentName> equipmentNames = new HashMap<>();
     private final Map<BlockPos, Aspect> aspects = new HashMap<>();
@@ -215,7 +231,8 @@ final class TrafficControl extends SavedData {
                            List<EquipmentName> savedNames, List<Reserve> released, List<BlockPos> requestedSignals,
                            Map<BlockPos, Boolean> commandedPoints, Map<BlockPos, Boolean> queuedPoints,
                            List<SavedTrafficDiagram> savedDiagrams, List<ManualInterlock> savedInterlocks, List<BlockPos> cancelled,
-                           List<DetectorStatus> savedDetectors) {
+                           List<DetectorStatus> savedDetectors, List<Controller> savedControllers) {
+        savedControllers.forEach(controller -> controllers.put(controller.id, controller));
         savedTowers.forEach(tower -> towers.put(tower.id, tower));
         savedNames.forEach(name -> equipmentNames.put(name.pos, name));
         savedDevices.forEach(device -> devices.put(device.pos, device));
@@ -276,6 +293,37 @@ final class TrafficControl extends SavedData {
         towers.put(tower.id, tower);
         changed();
         return tower;
+    }
+
+    @Nullable Controller controller(UUID id) { return controllers.get(id); }
+
+    @Nullable Controller controllerAt(BlockPos pos) {
+        return controllers.values().stream().filter(controller -> !controller.removed && controller.pos.equals(pos))
+            .findFirst().orElse(null);
+    }
+
+    List<Controller> controllers() {
+        return controllers.values().stream().filter(controller -> !controller.removed)
+            .sorted(Comparator.comparing(Controller::pos)).toList();
+    }
+
+    void placeController(BlockPos pos) {
+        if (controllerAt(pos) != null) return;
+        var controller = new Controller(UUID.randomUUID(), pos.immutable(), false);
+        controllers.put(controller.id, controller);
+        changed();
+    }
+
+    void removeController(BlockPos pos) {
+        var controller = controllerAt(pos);
+        if (controller == null) return;
+        // Keep the existing signal boundaries at Stop after the controller is removed.
+        if (devices.values().stream().anyMatch(device -> device.tower.equals(controller.id))) {
+            controllers.put(controller.id, new Controller(controller.id, controller.pos, true));
+        } else {
+            controllers.remove(controller.id);
+        }
+        changed();
     }
 
     boolean rename(Tower tower, String proposed) {
@@ -599,19 +647,28 @@ final class TrafficControl extends SavedData {
     }
 
     boolean pair(ServerLevel level, BlockPos pos, Tower tower, BlockPos rail, int route, int direction, double distance) {
-        if (tower(tower.id) == null) return false;
+        return tower(tower.id) != null && pair(level, pos, tower.id, rail, route, direction, distance);
+    }
+
+    boolean pairController(ServerLevel level, BlockPos pos, Controller controller, TrafficSignal.Binding track) {
+        return controller.equals(controller(controller.id)) && !controller.removed && !signalInterlocked(pos)
+            && TrafficSignal.bindings(level, pos).contains(track)
+            && pair(level, pos, controller.id, track.rail(), track.route(), track.direction(), track.distance());
+    }
+
+    private boolean pair(ServerLevel level, BlockPos pos, UUID owner, BlockPos rail, int route, int direction, double distance) {
         boolean signal = direction != 0;
-        if (!equipmentNameAvailable(pos, tower.id, signal, customEquipmentName(pos))) return false;
+        if (!equipmentNameAvailable(pos, owner, signal, customEquipmentName(pos))) return false;
         if (devices.values().stream().anyMatch(other -> !other.pos.equals(pos) && other.rail.equals(rail)
             && (direction == 0 ? !other.signal() : other.route == route && other.direction == direction
                 && Math.abs(other.distance - distance) < 0.05))) return false;
         Device previous = device(pos);
-        if ((previous == null || !previous.tower.equals(tower.id)) && devices(tower.id).size() >= MAX_DEVICES_PER_TOWER) return false;
-        int number = previous != null && previous.tower.equals(tower.id) && previous.signal() == signal
-            ? previous.number : nextDeviceNumber(pos, tower.id, signal);
+        if ((previous == null || !previous.tower.equals(owner)) && devices(owner).size() >= MAX_DEVICES_PER_TOWER) return false;
+        int number = previous != null && previous.tower.equals(owner) && previous.signal() == signal
+            ? previous.number : nextDeviceNumber(pos, owner, signal);
         unpair(pos);
         devices.put(pos.immutable(), new Device(previous == null ? UUID.randomUUID() : previous.id,
-            pos.immutable(), tower.id, rail.immutable(), route, direction, distance, number));
+            pos.immutable(), owner, rail.immutable(), route, direction, distance, number));
         if (!signal) rememberPoint(level, rail);
         changed();
         DispatchLabel.refresh(level, pos);
@@ -632,6 +689,9 @@ final class TrafficControl extends SavedData {
     private @Nullable Device unpair(BlockPos pos) {
         Device previous = devices.remove(pos);
         if (previous == null) return null;
+        var controller = controller(previous.tower);
+        if (controller != null && controller.removed
+            && devices.values().stream().noneMatch(device -> device.tower.equals(controller.id))) controllers.remove(controller.id);
         var affected = manualInterlocks.values().stream().filter(route -> previous.signal()
             ? route.signals.contains(pos) : route.points.contains(previous.rail)).toList();
         affected.forEach(this::cancelManualInterlock);
@@ -745,8 +805,16 @@ final class TrafficControl extends SavedData {
         return manualClear.contains(pos) ? Aspect.CLEAR : aspects.getOrDefault(pos, Aspect.STOP);
     }
 
+    Aspect aspect(ServerLevel level, BlockPos pos) {
+        var device = device(pos);
+        var controller = device == null ? null : controller(device.tower);
+        if (controller == null) return aspect(pos);
+        return !detectorHolding(pos) && controller.available(level) ? SignalController.inputAspect(level, controller.pos) : Aspect.STOP;
+    }
+
     String signalHold(ServerLevel level, TrainVehicle train, Device signal) {
         if (detectorHolding(signal.pos)) return "Waiting at signal " + equipmentName(signal.pos) + " · " + detectorHoldMessage(signal.pos);
+        if (controller(signal.tower) != null) return "Waiting at signal " + equipmentName(signal.pos) + " · Redstone controller at Stop";
         String reason = status.getOrDefault(signal.pos, "");
         var tower = tower(signal.tower);
         if (tower != null && tower.allStop) return "Waiting at signal " + equipmentName(signal.pos) + " · Tower at All Stop";
@@ -943,7 +1011,7 @@ final class TrafficControl extends SavedData {
                 span.from() + Math.min(remaining, span.length()) * span.direction(), span.direction());
             for (var hit : encounters(level, through)) {
                 var signal = hit.device;
-                if (aspect(signal.pos) == Aspect.STOP) continue;
+                if (controller(signal.tower) != null || aspect(signal.pos) == Aspect.STOP) continue;
                 var reservation = reservations.get(signal.pos);
                 if (reservation != null && !reservation.entered) {
                     if (leader.loadedTrain(level).stream().anyMatch(car -> car.getUUID().equals(reservation.train))) {
@@ -980,7 +1048,7 @@ final class TrafficControl extends SavedData {
         var views = devices(tower.id).stream().map(device -> {
             String message = detectorHolding(device.pos) ? detectorHoldMessage(device.pos) : status.getOrDefault(device.pos, "");
             if (!device.signal() && pendingPoints.containsKey(device.rail) && message.isEmpty()) message = "Turnout command queued";
-            return new DeviceView(device, aspect(device.pos), !device.signal() && pointReversed(level, device), message, false);
+            return new DeviceView(device, aspect(level, device.pos), !device.signal() && pointReversed(level, device), message, false);
         }).toList();
         var diagram = TrafficDiagram.build(level, tower, views);
         var known = diagrams.get(tower.id());
@@ -1159,7 +1227,7 @@ final class TrafficControl extends SavedData {
     }
 
     boolean signalAllows(TrainVehicle train, Device signal, ServerLevel level) {
-        if (aspect(signal.pos) == Aspect.STOP) return false;
+        if (aspect(level, signal.pos) == Aspect.STOP) return false;
         var manual = manualInterlockAt(signal.pos);
         if (manual != null) return manual.train == null || belongsToTrain(level, train, manual.train);
         var auto = reservations.get(signal.pos);
@@ -1238,9 +1306,10 @@ final class TrafficControl extends SavedData {
         }
         // Read the aspect ahead after the tower has decided which downstream routes can clear.
         for (var signal : granted.reversed()) {
+            if (controller(signal.tower) != null) continue;
             Aspect aspect = aspect(signal.pos);
             if (!manualSignalRequested(signal) && aspect != Aspect.DIVERGING && aspect != Aspect.STOP)
-                aspects.put(signal.pos, approachAspect(signal.pos));
+                aspects.put(signal.pos, approachAspect(level, signal.pos));
         }
         return granted.stream().map(Device::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
@@ -1257,8 +1326,10 @@ final class TrafficControl extends SavedData {
 
     private boolean authorize(ServerLevel level, TrainVehicle train, Device signal, RailRouting.Path path,
                               List<RailOccupancy.Range> work, double requiredLead, int signalsLeft) {
+        if (level.isLoaded(signal.pos) && !(level.getBlockState(signal.pos).getBlock() instanceof TrafficSignal)) return false;
+        if (controller(signal.tower) != null) return requiredLead <= 1e-5 && signalAllows(train, signal, level);
         Tower tower = tower(signal.tower);
-        if (tower == null || level.isLoaded(signal.pos) && !(level.getBlockState(signal.pos).getBlock() instanceof TrafficSignal)) return false;
+        if (tower == null) return false;
         if (tower.allStop || cancelledEntries.contains(signal.pos) || detectorHolding(signal.pos)) return false;
         if (tower.manual || manualInterlockAt(signal.pos) != null) return signalAllows(train, signal, level);
         UUID id = train.getUUID();
@@ -1365,7 +1436,7 @@ final class TrafficControl extends SavedData {
         }
         if (next == null) followingSignals.remove(signal.pos);
         else followingSignals.put(signal.pos, next.device.pos);
-        aspects.put(signal.pos, diverging ? Aspect.DIVERGING : approachAspect(signal.pos));
+        aspects.put(signal.pos, diverging ? Aspect.DIVERGING : approachAspect(level, signal.pos));
         status.put(signal.pos, "");
         return true;
     }
@@ -1384,10 +1455,10 @@ final class TrafficControl extends SavedData {
         return conflict(level, train, null, platform);
     }
 
-    private Aspect approachAspect(BlockPos entry) {
+    private Aspect approachAspect(ServerLevel level, BlockPos entry) {
         BlockPos next = followingSignals.get(entry);
         if (next == null) return Aspect.CLEAR;
-        return switch (aspect(next)) {
+        return switch (aspect(level, next)) {
             case STOP -> Aspect.APPROACH;
             case APPROACH -> Aspect.ADVANCE_APPROACH;
             default -> Aspect.CLEAR;

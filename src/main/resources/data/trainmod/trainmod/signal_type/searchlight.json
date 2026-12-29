@@ -1,0 +1,18 @@
+{
+  "name": "Searchlight Signal",
+  "housing": [
+    {"x": -1.85, "y": -2.9, "z": -2.2, "width": 3.7, "height": 5.8, "depth": 2.7, "color": 4278092},
+    {"x": -2.9, "y": -1.85, "z": -2.2, "width": 5.8, "height": 3.7, "depth": 2.7, "color": 4278092},
+    {"x": -1.9, "y": 0.65, "z": -3.5, "width": 3.8, "height": 1.45, "depth": 1.55, "color": 4278092}
+  ],
+  "lamps": {
+    "main": {"x": 0, "y": 0, "z": -2.44, "radius": 1.15}
+  },
+  "aspects": {
+    "stop": {"lamps": {"main": 16727086}},
+    "approach": {"lamps": {"main": 16763193}},
+    "advance_approach": {"lamps": {"main": 16763193}, "flash_ticks": 10},
+    "clear": {"lamps": {"main": 6353540}},
+    "diverging": {"lamps": {"main": 6353540}, "flash_ticks": 10}
+  }
+}

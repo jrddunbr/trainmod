@@ -21,10 +21,6 @@ class DispatchLabel extends BlockEntity {
     private String displayName = "";
     private String designation = "";
 
-    DispatchLabel(BlockPos pos, BlockState state) {
-        this(Trainmod.SIGNAL_LABEL.get(), pos, state);
-    }
-
     DispatchLabel(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
     }
@@ -45,7 +41,8 @@ class DispatchLabel extends BlockEntity {
     @Override
     public void onLoad() {
         super.onLoad();
-        if (level instanceof ServerLevel server) updateName(server);
+        if (level instanceof ServerLevel server && (!(getBlockState().getBlock() instanceof TrafficSignal)
+            || getBlockState().getValue(TrafficSignal.SEGMENT) == 0)) updateName(server);
     }
 
     private void updateName(ServerLevel level) {

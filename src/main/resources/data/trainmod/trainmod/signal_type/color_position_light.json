@@ -1,0 +1,22 @@
+{
+  "name": "Color Position-Light Signal",
+  "housing": [
+    {"x": -3.05, "y": -4.1, "z": -2.2, "width": 6.1, "height": 8.2, "depth": 2.7, "color": 4278092},
+    {"x": -4.1, "y": -3.05, "z": -2.2, "width": 8.2, "height": 6.1, "depth": 2.7, "color": 4278092}
+  ],
+  "lamps": {
+    "left": {"x": -2.55, "y": 0, "z": -2.44, "radius": 0.68},
+    "right": {"x": 2.55, "y": 0, "z": -2.44, "radius": 0.68},
+    "lower_left": {"x": -1.85, "y": -1.85, "z": -2.44, "radius": 0.68},
+    "upper_right": {"x": 1.85, "y": 1.85, "z": -2.44, "radius": 0.68},
+    "bottom": {"x": 0, "y": -2.55, "z": -2.44, "radius": 0.68},
+    "top": {"x": 0, "y": 2.55, "z": -2.44, "radius": 0.68}
+  },
+  "aspects": {
+    "stop": {"lamps": {"left": 16727086, "right": 16727086}},
+    "approach": {"lamps": {"lower_left": 16763193, "upper_right": 16763193}},
+    "advance_approach": {"lamps": {"lower_left": 16763193, "upper_right": 16763193}, "flash_ticks": 10},
+    "clear": {"lamps": {"bottom": 6353540, "top": 6353540}},
+    "diverging": {"lamps": {"bottom": 6353540, "top": 6353540}, "flash_ticks": 10}
+  }
+}
