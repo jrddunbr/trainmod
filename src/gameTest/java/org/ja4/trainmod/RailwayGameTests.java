@@ -771,8 +771,8 @@ final class RailwayGameTests {
         var level = test.getLevel();
         ServerPlayer player = test.makeMockServerPlayerInLevel();
         try {
-            for (int run : new int[]{6, 8}) {
-                var kind = run == 6 ? TrackGeometry.Kind.GRADE_6 : TrackGeometry.Kind.GRADE_8;
+            for (var kind : TrackGeometry.Kind.KITS.stream().filter(TrackGeometry.Kind::straightGrade).toList()) {
+                int run = kind.gradeRun();
                 BlockPos root = test.absolutePos(new BlockPos(0, 105 + run, 0));
                 for (int i = 0; i < run; i++) {
                     level.setBlockAndUpdate(root.south(i).below(), Blocks.STONE.defaultBlockState());
@@ -798,8 +798,8 @@ final class RailwayGameTests {
                 }
                 var car = vehicle(level, TrainVehicle.Kind.FLATCAR, root.south(run / 2));
                 double initial = car.getZ();
-                for (int i = 0; i < 12; i++) car.tick();
-                test.assertTrue(car.getZ() < initial - 0.1, "A parked car accelerates downhill");
+                for (int i = 0; i < 24; i++) car.tick();
+                test.assertTrue(car.getZ() < initial - 0.1, "A parked car accelerates downhill on " + kind);
                 car.interact(player, InteractionHand.MAIN_HAND, new Vec3(car.kind.brakeWheelOffset(), car.kind.brakeWheelHeight() / 16.0, -1.2));
                 test.assertTrue(car.handbrakeApplied() && car.handbrakeAngle(0) == 0
                     && car.handbrakeAngle(2.5f) == 45 && car.handbrakeAngle(5) == 90,
@@ -808,8 +808,8 @@ final class RailwayGameTests {
                 for (int i = 0; i < 12; i++) car.tick();
                 test.assertTrue(car.getZ() == braked, "The rear handbrake holds the car against gravity");
                 car.interact(player, InteractionHand.MAIN_HAND, new Vec3(car.kind.brakeWheelOffset(), car.kind.brakeWheelHeight() / 16.0, -1.2));
-                for (int i = 0; i < 12; i++) car.tick();
-                test.assertTrue(car.getZ() < braked - 0.1, "The car rolls again when the brake is released");
+                for (int i = 0; i < 24; i++) car.tick();
+                test.assertTrue(car.getZ() < braked - 0.1, "The car rolls again when the brake is released on " + kind);
                 car.discard();
             }
         } finally {
@@ -822,8 +822,8 @@ final class RailwayGameTests {
         var level = test.getLevel();
         var player = test.makeMockServerPlayerInLevel();
         try {
-            for (var kind : List.of(TrackGeometry.Kind.GRADE_6, TrackGeometry.Kind.GRADE_8)) {
-                int run = kind.gradeRun();
+            for (var kind : TrackGeometry.Kind.KITS.stream().filter(TrackGeometry.Kind::straightGrade).toList()) {
+                int run = kind.diagonalGradeBlocks() - 1;
                 BlockPos root = test.absolutePos(new BlockPos(0, 110 + run * 3, 0));
                 BlockPos high = root.offset(run, 1, run);
                 BlockPos next = high.offset(1, 0, 1);

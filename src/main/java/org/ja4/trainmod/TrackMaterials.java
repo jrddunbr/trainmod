@@ -63,6 +63,8 @@ final class TrackMaterials {
             case CURVE_LARGE_GRADE -> List.of(LARGE, STONE);
             case GRADE_6 -> List.of(STRAIGHT_6, STONE, STONE);
             case GRADE_8 -> List.of(STRAIGHT_8, STONE, STONE);
+            case GRADE_12 -> List.of(STRAIGHT_12, STONE, STONE);
+            case GRADE_16 -> List.of(STRAIGHT_8, STRAIGHT_8, STONE, STONE);
             case TURNOUT_45 -> List.of(STRAIGHT_3, STRAIGHT, SMALL, TORCH);
             case TURNOUT_45_COMPACT -> List.of(STRAIGHT_3, STRAIGHT, RAIL, TIES, TORCH);
             case TURNOUT_45_MEDIUM -> List.of(STRAIGHT_8, MEDIUM, TORCH);
