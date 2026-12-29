@@ -1,11 +1,14 @@
 package org.ja4.trainmod;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
@@ -15,10 +18,12 @@ import net.minecraft.client.sounds.SoundEngine;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.client.sounds.WeighedSoundEvents;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.Util;
 import net.minecraft.util.valueproviders.ConstantFloat;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -32,6 +37,8 @@ final class TrainAudio {
     static final Identifier MOTOR_ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "traction_motor");
     private static final int MOTOR_RANGE = 32;
     private static final int MAX_MOTORS = 4;
+    private static final int DIESEL_RANGE = 32;
+    private static final int MAX_AUTOMATIC_DIESELS = 4;
     private static final int RUNNING_RANGE = 24;
     private static final int MAX_RUNNING_VEHICLES = 12;
     private static final Map<Key, Loop> LOOPS = new HashMap<>();
@@ -39,9 +46,15 @@ final class TrainAudio {
     private static final Map<RunningKey, RunningLoop> RUNNING = new HashMap<>();
 
     private static @Nullable Listener listener;
+    private static @Nullable DieselEngine dieselCab;
+    private static final Map<TrainVehicle, DieselEngine> AUTOMATIC_DIESELS = new HashMap<>();
 
     static void update(Minecraft client) {
         listener = sampleListener(client, listener);
+        TrainVehicle cab = client.player != null && client.player.getVehicle() instanceof TrainVehicle vehicle
+            && (vehicle.kind == TrainVehicle.Kind.LOCOMOTIVE || vehicle.kind == TrainVehicle.Kind.TUNNEL_BORE)
+            && vehicle.isAlive() ? vehicle : null;
+        updateDieselCab(client, cab);
         LOOPS.entrySet().removeIf(entry -> {
             Key key = entry.getKey();
             if (audible(client, key) && !entry.getValue().isStopped()) return false;
@@ -50,10 +63,13 @@ final class TrainAudio {
         });
         var candidates = new ArrayList<TrainVehicle>();
         var rolling = new ArrayList<TrainVehicle>();
+        var diesels = new ArrayList<TrainVehicle>();
         if (client.level != null && client.player != null) {
             for (var entity : client.level.entitiesForRendering()) {
                 if (!(entity instanceof TrainVehicle vehicle) || !vehicle.isAlive()) continue;
                 if (nearby(client, vehicle, RUNNING_RANGE) && moving(vehicle)) rolling.add(vehicle);
+                if (vehicle != cab && vehicle.kind == TrainVehicle.Kind.LOCOMOTIVE
+                    && vehicle.dieselServiceStarted() >= 0 && nearby(client, vehicle, DIESEL_RANGE)) diesels.add(vehicle);
                 if (vehicle.kind.powered && vehicle.kind != TrainVehicle.Kind.TUNNEL_BORE) {
                     startIfNeeded(client, new Key(vehicle, true));
                     startIfNeeded(client, new Key(vehicle, false));
@@ -67,8 +83,10 @@ final class TrainAudio {
             }
             candidates.sort(Comparator.comparingDouble(vehicle -> vehicle.distanceToSqr(client.player)));
             rolling.sort(Comparator.comparingDouble(vehicle -> vehicle.distanceToSqr(client.player)));
+            diesels.sort(Comparator.comparingDouble(vehicle -> vehicle.distanceToSqr(client.player)));
         }
         updateRunning(client, rolling.subList(0, Math.min(MAX_RUNNING_VEHICLES, rolling.size())));
+        updateAutomaticDiesels(client, diesels.subList(0, Math.min(MAX_AUTOMATIC_DIESELS, diesels.size())));
         // The streaming pool is shared with music and other long sounds.
         var selected = candidates.subList(0, Math.min(MAX_MOTORS, candidates.size()));
         var sounds = client.getSoundManager();
@@ -83,6 +101,95 @@ final class TrainAudio {
             if (!moving(vehicle) || MOTORS.containsKey(vehicle) || !TractionMotorStream.available()) continue;
             var motor = new Motor(vehicle);
             if (sounds.play(motor) != SoundEngine.PlayResult.NOT_STARTED) MOTORS.put(vehicle, motor);
+        }
+    }
+
+    private static void updateDieselCab(Minecraft client, @Nullable TrainVehicle locomotive) {
+        var current = dieselCab;
+        if (current != null && current.vehicle == locomotive) {
+            current.updateMotion();
+            return;
+        }
+        var sounds = client.getSoundManager();
+        if (current != null) sounds.stop(current);
+        dieselCab = locomotive == null ? null : new DieselEngine(locomotive, client.getResourceManager(), -1, 0);
+        if (dieselCab != null) sounds.play(dieselCab);
+    }
+
+    private static void updateAutomaticDiesels(Minecraft client, List<TrainVehicle> selected) {
+        var sounds = client.getSoundManager();
+        AUTOMATIC_DIESELS.entrySet().removeIf(entry -> {
+            var vehicle = entry.getKey();
+            var engine = entry.getValue();
+            if (selected.contains(vehicle) && engine.serviceStarted == vehicle.dieselServiceStarted()
+                && !engine.isStopped() && sounds.isActive(engine)) return false;
+            engine.end();
+            sounds.stop(engine);
+            return true;
+        });
+        for (var vehicle : selected) {
+            var engine = AUTOMATIC_DIESELS.get(vehicle);
+            if (engine != null) {
+                engine.updateMotion();
+                continue;
+            }
+            long started = vehicle.dieselServiceStarted();
+            long elapsed = Math.max(0, vehicle.level().getGameTime() - started);
+            engine = new DieselEngine(vehicle, client.getResourceManager(), started, elapsed);
+            if (sounds.play(engine) != SoundEngine.PlayResult.NOT_STARTED) AUTOMATIC_DIESELS.put(vehicle, engine);
+        }
+    }
+
+    private static final class DieselEngine extends Loop {
+        private static final SoundEvent EVENT =
+            SoundEvent.createVariableRangeEvent(Identifier.fromNamespaceAndPath(Trainmod.ID, "diesel_engine"));
+        private final ResourceProvider resources;
+        private final AtomicBoolean departure = new AtomicBoolean();
+        private final long serviceStarted;
+        private final long elapsedTicks;
+        private final boolean cab;
+        private boolean rolling;
+
+        DieselEngine(TrainVehicle vehicle, ResourceProvider resources, long serviceStarted, long elapsedTicks) {
+            super(vehicle, EVENT, serviceStarted < 0 ? 1 : 0.8f);
+            this.resources = resources;
+            this.serviceStarted = serviceStarted;
+            this.elapsedTicks = elapsedTicks;
+            cab = serviceStarted < 0;
+            looping = false;
+            if (cab) {
+                attenuation = Attenuation.NONE;
+                relative = true;
+                x = y = z = 0;
+            }
+            rolling = moving(vehicle);
+            // The first movement packet can arrive together with the start of automatic service.
+            if (!cab && elapsedTicks <= 5 && rolling) departure.set(true);
+        }
+
+        void updateMotion() {
+            boolean moving = moving(vehicle);
+            if (moving && !rolling) departure.set(true);
+            rolling = moving;
+        }
+
+        @Override
+        public void tick() {
+            if (!cab) super.tick();
+        }
+
+        @Override
+        public float getPitch() { return cab ? 1 : super.getPitch(); }
+
+        @Override
+        public CompletableFuture<AudioStream> getStream(SoundBufferLibrary buffers, Sound sound, boolean looping) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return DieselEngineStream.open(resources, !cab, elapsedTicks, () -> departure.getAndSet(false));
+                } catch (IOException exception) {
+                    throw new CompletionException(exception);
+                }
+            }, Util.nonCriticalIoPool());
         }
     }
 

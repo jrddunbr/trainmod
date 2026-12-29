@@ -9,6 +9,7 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundEventListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -32,8 +33,16 @@ final class ClientAdditionsSmokeTest {
     private static final UUID BORE_ID = UUID.fromString("44420000-0c8f-4000-8000-000000000001");
     private static final BlockPos BORE_TRACK = new BlockPos(10248, 112, 10240);
     private static final Set<String> sounds = new HashSet<>();
+    private static SoundInstance cabEngine;
+    private static SoundInstance automaticRs3Engine;
     private static final SoundEventListener LISTENER = (sound, event, range) -> {
-        if (sound.getIdentifier().getNamespace().equals(Trainmod.ID)) sounds.add(sound.getIdentifier().getPath());
+        if (!sound.getIdentifier().getNamespace().equals(Trainmod.ID)) return;
+        String path = sound.getIdentifier().getPath();
+        sounds.add(path);
+        if (path.equals("diesel_engine")) {
+            if (sound.isRelative()) cabEngine = sound;
+            else automaticRs3Engine = sound;
+        }
     };
 
     private enum Boarding { SELECT_ENGINE, SELECT_TENDER, WAIT_FOR_LINK, SUPPLIES, WAIT_FOR_MENU, BOARD, HOLD, DONE }
@@ -141,6 +150,8 @@ final class ClientAdditionsSmokeTest {
             });
         }
         if (ticks == 131) {
+            LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} RS3 diesel cab audio on boarding",
+                cabEngine != null && client.getSoundManager().isActive(cabEngine) ? "PASSED" : "FAILED");
             LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} RS3 horn",
                 sounds.contains("rs3_horn") ? "PASSED" : "FAILED");
             server.execute(() -> {
@@ -169,13 +180,39 @@ final class ClientAdditionsSmokeTest {
                     Set.of(), 78, 3, true);
             });
         }
-        if (ticks == 157) grab(client, "bridge-decks.png");
+        if (ticks == 157) {
+            LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} RS3 diesel cab audio stops on dismount",
+                cabEngine != null && !client.getSoundManager().isActive(cabEngine) ? "PASSED" : "FAILED");
+            grab(client, "bridge-decks.png");
+            server.execute(() -> {
+                var operator = server.getPlayerList().getPlayer(playerId);
+                var level = operator.level();
+                if (!(level.getEntity(dieselId) instanceof TrainVehicle diesel)) return;
+                var first = UUID.randomUUID();
+                var second = UUID.randomUUID();
+                var stations = StationDestinations.get(level);
+                var rail = yard.offset(4, 0, 7);
+                var towardRail = new Vec3(-1, 0, 0);
+                stations.update(level, rail.east(2).above(), "Diesel yard", towardRail, first);
+                stations.update(level, rail.south(10).east(2).above(), "Diesel terminal", towardRail, second);
+                diesel.installService(new Timetable.Route(level.dimension().identifier(),
+                    java.util.List.of(first, second, first), true, "Diesel audio fixture"), 0);
+                diesel.toggleTrolley(level, operator);
+            });
+        }
         if (ticks == 162) {
             server.execute(() -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 player.teleportTo(player.level(), yard.getX() - 18, yard.getY() + 4.5, yard.getZ() + 1,
                     Set.of(), -45, 15, true);
             });
+        }
+        if (ticks == 182) {
+            boolean active = client.level.getEntity(dieselId) instanceof TrainVehicle diesel && diesel.dieselServiceStarted() >= 0
+                && automaticRs3Engine != null && client.getSoundManager().isActive(automaticRs3Engine)
+                && automaticRs3Engine.getAttenuation() == SoundInstance.Attenuation.LINEAR;
+            LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} automatic RS3 positional diesel audio",
+                active ? "PASSED" : "FAILED");
         }
         if (ticks == 184) {
             BlockPos low = yard.offset(-9, 0, 11);
@@ -187,6 +224,25 @@ final class ClientAdditionsSmokeTest {
             grab(client, "rising-curve-and-wire.png");
         }
         if (ticks == 200) {
+            cabEngine = null;
+            server.execute(() -> {
+                var player = server.getPlayerList().getPlayer(playerId);
+                var level = player.level();
+                var bore = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, yard.offset(12, 0, 17));
+                player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                player.teleportTo(level, bore.getX(), bore.getY() + 1, bore.getZ(), Set.of(), 0, 0, true);
+                player.startRiding(bore);
+            });
+        }
+        if (ticks == 222) {
+            boolean active = client.player.getVehicle() instanceof TrainVehicle bore && bore.kind == TrainVehicle.Kind.TUNNEL_BORE
+                && cabEngine != null && client.getSoundManager().isActive(cabEngine);
+            LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} tunnel bore diesel cab audio on boarding", active ? "PASSED" : "FAILED");
+            server.execute(() -> server.getPlayerList().getPlayer(playerId).stopRiding());
+        }
+        if (ticks == 249) {
+            LogUtils.getLogger().info("TRAINMOD ADDITIONS CLIENT {} tunnel bore diesel cab audio stops on dismount",
+                cabEngine != null && !client.getSoundManager().isActive(cabEngine) ? "PASSED" : "FAILED");
             done = true;
             client.getSoundManager().removeListener(LISTENER);
             server.execute(() -> {
