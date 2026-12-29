@@ -312,12 +312,9 @@ final class RailwayBlocks {
                     player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Turnout controlled by dispatch"));
                     return InteractionResult.SUCCESS;
                 }
-                if (state.getValue(PENDING)) {
-                    server.setBlock(pos, state.setValue(PENDING, false), UPDATE_CLIENTS);
-                } else if (!throwSwitch(server, pos, state)) {
-                    server.setBlock(pos, state.setValue(PENDING, true), UPDATE_CLIENTS);
-                    server.scheduleTick(pos, this, 2);
-                }
+                var requested = state.cycle(PENDING);
+                server.setBlock(pos, requested, UPDATE_CLIENTS);
+                if (requested.getValue(PENDING)) server.scheduleTick(pos, this, 1);
             }
             return InteractionResult.SUCCESS;
         }

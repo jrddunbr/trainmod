@@ -1,5 +1,7 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.AutomaticPointThrowEvent;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.ArrayDeque;
@@ -120,6 +122,9 @@ final class CtcInterlock {
             : "Route planned. Confirm to lock the blocks and turnouts and clear its signals.");
         if (occupied && !waive) return new Result(false, true, false, "Cars occupy a signal block. An operator must waive occupancy.");
 
+        if (!ctc.allowsPointThrows(level, points, AutomaticPointThrowEvent.Source.INTERLOCK)) {
+            return rejected("Automatic turnout alignment denied. The interlock was not created.");
+        }
         for (var pos : signalPositions) {
             var signal = ctc.device(pos);
             if (signal != null) ctc.setManualSignal(level, tower, signal, false);

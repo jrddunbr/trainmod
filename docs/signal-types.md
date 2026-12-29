@@ -4,7 +4,7 @@ Define a signal display in `data/<namespace>/trainmod/signal_type/<name>.json`. 
 
 The built-in definitions are `trainmod:searchlight`, `trainmod:color_position_light`, and `trainmod:semaphore`. A higher-priority pack can override any of those IDs. Existing placed signals use the updated definition for their type.
 
-New types appear in **Railway › Signals & Dispatch**. You can also give players a typed kit with `/give @s trainmod:signal_kit[trainmod:signal_type="my_railroad:yard"]`. A kit without a type places a semaphore. Craft a semaphore from an iron ingot, a redstone torch, and red dye. Packs can use the same item component in their own recipe results.
+New types appear in **Railway › Signals & Dispatch**. You can also give players a typed kit with `/give @s trainmod:signal_kit[trainmod:signal_type="my_railroad:yard"]`. The three built-in items carry their type by default. A legacy untyped `trainmod:signal_kit` still places a semaphore. Craft a semaphore from an iron ingot, a redstone torch, and red dye. Packs can use the same item component in their own recipe results. See [Trackside equipment API](trackside-equipment-api.md) for tags, Java queries, and a component-matching recipe.
 
 ## Definition
 
@@ -27,6 +27,7 @@ New types appear in **Railway › Signals & Dispatch**. You can also give player
 }
 ```
 
+- Use an optional `translation_key` for the kit and display name. The `name` field is the fallback when the client has no translation.
 - Positions are model pixels, with 16 pixels per block. The origin is the center of the signal head and negative Z faces approaching trains. The same head fits the existing mast and ceiling mounts.
 - `housing` is an optional list of up to 32 colored boxes. `lamps` names up to 16 lamp positions. Unlit lamps are dark. Colors are decimal RGB integers.
 - An optional `arm` object takes `length` in pixels, `color`, and `stripe_color`. The arm extends along positive X from the signal head at an `arm_angle` of zero. Positive angles raise the arm.
