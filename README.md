@@ -323,7 +323,7 @@ Use `./gradlew runClient` for a regular development client with PulseAudio and t
 
 ### Railcar add-ons
 
-Other NeoForge mods can register unpowered railcars with their own models, hitboxes, and server tick behavior. See the [railcar API guide](docs/railcar-api.md) for dependency setup and a registration example.
+Other NeoForge mods can register unpowered railcars with their own models, hitboxes, and server tick behavior. See the [railcar API guide](docs/railcar-api.md) for dependency setup and a registration example. The [trackside equipment API guide](docs/trackside-equipment-api.md) covers equipment types, pack tags, and the turnout event.
 
 ### Releases
 

@@ -1168,6 +1168,7 @@ final class RailwayGameTests {
         var far = vehicle(level, TrainVehicle.Kind.BOXCAR, root.south(12));
         Vec3 original = far.position();
         test.useBlock(test.relativePos(stand));
+        Trainmod.STAND.get().tick(level.getBlockState(stand), level, stand, level.getRandom());
         test.assertTrue(level.getBlockState(root).getValue(BlockStateProperties.POWERED),
             "Stock beyond the point rails leaves the switch free to throw");
         var trailingRoute = far.cursor();
@@ -1185,6 +1186,7 @@ final class RailwayGameTests {
         far.moveToRail(new RailNetwork.Position(rail, heel + 0.3, 1));
         test.assertTrue(RailNetwork.panelOccupied(level, root, panel), "The running gear over the points locks the switch");
         test.useBlock(test.relativePos(stand));
+        Trainmod.STAND.get().tick(level.getBlockState(stand), level, stand, level.getRandom());
         test.assertTrue(level.getBlockState(root).getValue(BlockStateProperties.POWERED)
             && level.getBlockState(stand).getValue(RailwayBlocks.Stand.PENDING), "The throw waits for the nearby vehicle to clear");
         far.discard();
@@ -1321,6 +1323,7 @@ final class RailwayGameTests {
         parkedAtPoints.discard();
         test.useBlock(test.relativePos(stand));
         test.useBlock(test.relativePos(stand));
+        Trainmod.STAND.get().tick(level.getBlockState(stand), level, stand, level.getRandom());
         var branch = RailNetwork.railAt(level, turnout);
         test.assertTrue(branch != null && branch.route() == 1, "The distant stand throws the diagonal turnout");
         var standState = level.getBlockState(stand);
@@ -1429,6 +1432,7 @@ final class RailwayGameTests {
         var straight = at(level, root.east(3));
         test.assertTrue(straight.rail().route() == 1 && straight.rail().open(true), "The other lane begins straight");
         test.useBlock(test.relativePos(stands.get(0)));
+        Trainmod.STAND.get().tick(level.getBlockState(stands.get(0)), level, stands.get(0), level.getRandom());
         for (int i = 0; i < controls.size(); i++) {
             test.assertTrue(level.getBlockState(controls.get(i)).getValue(BlockStateProperties.POWERED) == (i == 0),
                 "Operating one stand only changes its own points");
@@ -1439,6 +1443,7 @@ final class RailwayGameTests {
         test.assertTrue(at(level, root.east(3)).rail().open(true), "The other lane still has a through route");
 
         test.useBlock(test.relativePos(stands.get(3)));
+        Trainmod.STAND.get().tick(level.getBlockState(stands.get(3)), level, stands.get(3), level.getRandom());
         BlockPos exit = root.offset(3, 0, kind.scissorsRun() + 1);
         straight(level, exit, 0);
         var through = at(level, root);
@@ -1448,9 +1453,11 @@ final class RailwayGameTests {
 
         var parked = vehicle(level, TrainVehicle.Kind.GONDOLA, controls.get(0));
         test.useBlock(test.relativePos(stands.get(0)));
+        Trainmod.STAND.get().tick(level.getBlockState(stands.get(0)), level, stands.get(0), level.getRandom());
         test.assertTrue(level.getBlockState(stands.get(0)).getValue(RailwayBlocks.Stand.PENDING),
             "A car locks the local points under it");
         test.useBlock(test.relativePos(stands.get(1)));
+        Trainmod.STAND.get().tick(level.getBlockState(stands.get(1)), level, stands.get(1), level.getRandom());
         test.assertTrue(level.getBlockState(controls.get(1)).getValue(BlockStateProperties.POWERED),
             "The occupied track does not lock the neighboring panels");
         parked.discard();
@@ -2110,10 +2117,15 @@ final class RailwayGameTests {
             test.assertTrue(standSounds(listener, stand).equals(List.of(SoundEvents.PISTON_EXTEND)),
                 "Clearing the points plays one piston sound at the stand");
             test.useBlock(test.relativePos(stand));
+            test.assertTrue(RailNetwork.railAt(level, root).route() == 1
+                && level.getBlockState(stand).getValue(RailwayBlocks.Stand.PENDING),
+                "The click queues the return throw for the stand tick");
+        });
+        test.runAtTickTime(33, () -> {
             test.assertTrue(RailNetwork.railAt(level, root).route() == 0
                 && level.getSignal(stand, Direction.WEST) == 0
                 && level.getBlockState(stand).getValue(RailwayBlocks.Stand.TARGET) == RailwayBlocks.RouteTarget.LEFT,
-                "Clicking a clear turnout removes power and starts the return throw immediately");
+                "The stand tick removes power and starts the return throw");
             test.assertTrue(standSounds(listener, stand).equals(List.of(SoundEvents.PISTON_EXTEND, SoundEvents.PISTON_CONTRACT)),
                 "Throwing the stand back plays one piston retraction sound");
         });

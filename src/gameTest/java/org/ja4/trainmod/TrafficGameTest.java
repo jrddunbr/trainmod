@@ -2,6 +2,9 @@ package org.ja4.trainmod;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
+import net.neoforged.neoforge.common.NeoForge;
+import org.ja4.trainmod.api.AutomaticPointThrowEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -1640,7 +1643,30 @@ final class TrafficGameTest {
                 test.assertTrue(ctc.cancelInterlock(tower, "signal:" + signal.pos().asLong()), "Cancel the first route after its points clear");
                 ctc.resumeCancelled(tower);
                 test.assertTrue(!ctc.authorize(level, next, signal, through), "A cancelled route does not waive the remaining train occupancy");
-                test.assertTrue(ctc.authorize(level, next, signal, cross), "The clear exit can be interlocked after cancellation");
+                var before = new java.util.HashMap<BlockPos, Boolean>();
+                points.forEach(point -> before.put(point, level.getBlockState(point).getValue(BlockStateProperties.POWERED)));
+                var attempts = new java.util.ArrayList<AutomaticPointThrowEvent>();
+                Consumer<AutomaticPointThrowEvent> denySecond = event -> {
+                    if (event.level() == level && points.contains(event.turnout())
+                        && event.source() == AutomaticPointThrowEvent.Source.AUTOMATIC_DISPATCH) {
+                        attempts.add(event);
+                        if (attempts.size() == 2) event.setCanceled(true);
+                    }
+                };
+                NeoForge.EVENT_BUS.addListener(denySecond);
+                try {
+                    test.assertTrue(!ctc.authorize(level, next, signal, cross) && ctc.aspect(signal.pos()) == TrafficControl.Aspect.STOP,
+                        "Vetoing the second automatic movement holds the entry signal at Stop");
+                    test.assertTrue(attempts.size() == 2 && attempts.stream().allMatch(event -> event.motor().isPresent()
+                        && event.motorType().orElseThrow().equals(EquipmentTypes.DEFAULT)),
+                        "Automatic route lining identifies each switch motor before moving any points");
+                    test.assertTrue(before.entrySet().stream().allMatch(entry ->
+                        level.getBlockState(entry.getKey()).getValue(BlockStateProperties.POWERED).equals(entry.getValue())),
+                        "Vetoing a multi-turnout route leaves every turnout in its original alignment");
+                } finally {
+                    NeoForge.EVENT_BUS.unregister(denySecond);
+                }
+                test.assertTrue(ctc.authorize(level, next, signal, cross), "Dispatch can line the route after the veto is lifted");
                 test.succeed();
             } finally {
                 first.discard();
@@ -2067,6 +2093,7 @@ final class TrafficGameTest {
             var player = test.makeMockPlayer(GameType.SURVIVAL);
             var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(stand), Direction.UP, stand, false);
             level.getBlockState(stand).useWithoutItem(level, player, hit);
+            Trainmod.STAND.get().tick(level.getBlockState(stand), level, stand, level.getRandom());
             test.assertTrue(level.getBlockState(turnout).getValue(BlockStateProperties.POWERED)
                 && ctc.aspect(home) == TrafficControl.Aspect.STOP
                 && !ctc.reserveCabRoute(level, train, path).signals().contains(signal.id()),

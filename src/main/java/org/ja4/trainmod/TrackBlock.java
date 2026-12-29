@@ -1,5 +1,7 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.AutomaticPointThrowEvent;
+
 import java.util.LinkedHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -357,10 +359,14 @@ class TrackBlock extends Block {
 
         @Override
         protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-            refreshPower(level, pos);
+            refreshPower(level, pos, true);
         }
 
         void refreshPower(ServerLevel level, BlockPos pos) {
+            refreshPower(level, pos, false);
+        }
+
+        private void refreshPower(ServerLevel level, BlockPos pos, boolean redstoneTick) {
             BlockState state = level.getBlockState(pos);
             if (!state.is(this)) return;
             var panel = panel(state);
@@ -377,6 +383,12 @@ class TrackBlock extends Block {
                     level.scheduleTick(pos, this, 2);
                     return;
                 }
+                if (redstoneTick && command == null
+                    && !dispatch.allowsPointThrow(level, pos, powered, AutomaticPointThrowEvent.Source.REDSTONE)) {
+                    level.scheduleTick(pos, this, 2);
+                    return;
+                }
+                if (level.getBlockState(pos) != state) return;
                 level.setBlock(pos, state.setValue(BlockStateProperties.POWERED, powered), Block.UPDATE_ALL);
                 dispatch.localPointChanged(pos, powered);
                 RailwayBlocks.Stand.routeChanged(level, pos);

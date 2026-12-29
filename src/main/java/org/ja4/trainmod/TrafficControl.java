@@ -1,5 +1,9 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.AutomaticPointThrowEvent;
+import org.ja4.trainmod.api.TracksideEquipment;
+import net.neoforged.neoforge.common.NeoForge;
+
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayList;
@@ -711,8 +715,9 @@ final class TrafficControl extends SavedData {
         if (device.signal()) return;
         controlledPoints.remove(device.rail);
         pendingPoints.remove(device.rail);
-        if (level.isLoaded(device.rail) && level.getBlockState(device.rail).getBlock() instanceof TrackBlock.Turnout turnout)
-            turnout.refreshPower(level, device.rail);
+        if (level.isLoaded(device.rail) && level.getBlockState(device.rail).getBlock() instanceof TrackBlock.Turnout turnout) {
+            level.scheduleTick(device.rail, turnout, 1);
+        }
     }
 
     private void changed() {
@@ -945,6 +950,22 @@ final class TrafficControl extends SavedData {
                 changed();
             }
         }
+    }
+
+    boolean allowsPointThrow(ServerLevel level, BlockPos point, boolean reverse, AutomaticPointThrowEvent.Source source) {
+        var device = pointDevice(point);
+        var candidate = device == null ? RailwayBlocks.Stand.standAt(level, point) : device.pos;
+        var type = TracksideEquipment.SWITCH_MOTOR.type(level, candidate);
+        var motor = type.map(ignored -> candidate);
+        return !NeoForge.EVENT_BUS.post(new AutomaticPointThrowEvent(level, point, motor, type, reverse, source)).isCanceled();
+    }
+
+    boolean allowsPointThrows(ServerLevel level, Map<BlockPos, Boolean> points, AutomaticPointThrowEvent.Source source) {
+        for (var point : points.entrySet()) {
+            if (!aligned(level, point.getKey(), point.getValue())
+                && !allowsPointThrow(level, point.getKey(), point.getValue(), source)) return false;
+        }
+        return true;
     }
 
     private void setPoint(ServerLevel level, BlockPos pos, boolean reverse) {
@@ -1415,6 +1436,9 @@ final class TrafficControl extends SavedData {
             if (!reason.isEmpty()) return deny(signal, reason);
             commands.put(alignment.getKey(), alignment.getValue());
         }
+        if (!allowsPointThrows(level, commands, AutomaticPointThrowEvent.Source.AUTOMATIC_DISPATCH)) {
+            return deny(signal, "Automatic turnout alignment denied");
+        }
         if (exit + 1e-5 < clearance) {
             // A short block after the points can use the next signal's cleared lead to fit the train.
             if (!authorize(level, train, next.device, path, work, clearance - exit, signalsLeft - 1))
@@ -1429,6 +1453,9 @@ final class TrafficControl extends SavedData {
             cancelPriorAlignments(localLocks, owners, commands);
         }
         commands.forEach((pos, reverse) -> setPoint(level, pos, reverse));
+        if (commands.entrySet().stream().anyMatch(point -> !aligned(level, point.getKey(), point.getValue()))) {
+            return deny(signal, "Waiting for turnout alignment");
+        }
         var replacement = new Reserve(id, Set.copyOf(roots), Map.copyOf(points), false, List.of(), footprint);
         if (existing == null) {
             reservations.put(signal.pos, replacement);
@@ -1604,6 +1631,9 @@ final class TrafficControl extends SavedData {
             }
         }
         if (controlled.isEmpty()) return "";
+        if (!allowsPointThrows(level, controlled, AutomaticPointThrowEvent.Source.AUTOMATIC_DISPATCH)) {
+            return "Automatic turnout alignment denied";
+        }
         if (changedEnds) {
             cancelPriorAlignments(reservations, owners, controlled);
             cancelPriorAlignments(localLocks, owners, controlled);
@@ -1611,6 +1641,9 @@ final class TrafficControl extends SavedData {
         var existing = localLocks.get(rail.root());
         if (existing != null) return belongsToTrain(level, train, existing.train) ? "" : "Turnout interlocked for another train";
         controlled.forEach((point, reverse) -> setPoint(level, point, reverse));
+        if (controlled.entrySet().stream().anyMatch(point -> !aligned(level, point.getKey(), point.getValue()))) {
+            return "Waiting for turnout alignment";
+        }
         localLocks.put(rail.root(), new Reserve(train.getUUID(), Set.of(rail.root()), Map.copyOf(controlled), false, footprint, List.of()));
         changed();
         return "";
