@@ -24,14 +24,15 @@ final class TrackGeometry {
         CURVE_MEDIUM_GRADE("Rising Medium 45° Curve"), CURVE_LARGE_GRADE("Rising Large 45° Curve"),
         TURNOUT_45_MEDIUM("Medium 45° Turnout"), TURNOUT_45_LARGE("Large 45° Turnout"),
         SCISSORS_MEDIUM("Medium Scissors Crossover"), UNBALLASTED_STRAIGHT("Unballasted Straight Rail"),
-        TURNOUT_45_COMPACT("Compact 45° Turnout"), SCISSORS_LONG("Long Scissors Crossover");
+        TURNOUT_45_COMPACT("Compact 45° Turnout"), SCISSORS_LONG("Long Scissors Crossover"),
+        GRADE_12("1:12 Grade"), GRADE_16("1:16 Grade");
 
         static final List<Kind> KITS = List.of(
             STRAIGHT, STRAIGHT_3, STRAIGHT_6,
             STRAIGHT_8, STRAIGHT_12, BRIDGE_STRAIGHT,
             CURVE_SMALL, CURVE_MEDIUM, CURVE_LARGE,
-            GRADE_6, GRADE_8, CURVE_MEDIUM_GRADE,
-            CURVE_LARGE_GRADE, CROSSOVER_90, CROSSOVER_45,
+            GRADE_6, GRADE_8, GRADE_12, GRADE_16,
+            CURVE_MEDIUM_GRADE, CURVE_LARGE_GRADE, CROSSOVER_90, CROSSOVER_45,
             TURNOUT_45_COMPACT, TURNOUT_45, TURNOUT_45_MEDIUM,
             TURNOUT_45_LARGE, TURNOUT_PARALLEL, TURNOUT_PARALLEL_LONG,
             WYE, WYE_MEDIUM, SCISSORS, SCISSORS_MEDIUM, SCISSORS_LONG);
@@ -99,7 +100,7 @@ final class TrackGeometry {
 
         boolean wye() { return this == WYE || this == WYE_MEDIUM; }
 
-        boolean straightGrade() { return this == GRADE_6 || this == GRADE_8; }
+        boolean straightGrade() { return this == GRADE_6 || this == GRADE_8 || this == GRADE_12 || this == GRADE_16; }
 
         boolean grade() { return straightGrade() || gradedCurve(); }
 
@@ -108,8 +109,19 @@ final class TrackGeometry {
         int gradeRun() {
             return switch (this) {
                 case GRADE_6 -> 6;
-                case CURVE_LARGE_GRADE -> 12;
+                case GRADE_12, CURVE_LARGE_GRADE -> 12;
+                case GRADE_16 -> 16;
                 default -> 8;
+            };
+        }
+
+        int diagonalGradeBlocks() {
+            return switch (this) {
+                case GRADE_6 -> 4;
+                case GRADE_8 -> 6;
+                case GRADE_12 -> 9; // Same footprint as the former diagonal 1:8 grade.
+                case GRADE_16 -> 11;
+                default -> throw new IllegalStateException("No diagonal grade for " + this);
             };
         }
 
@@ -325,7 +337,7 @@ final class TrackGeometry {
             boolean diagonal = (kind.flexibleStraight() || kind.straightGrade()) && rotation % 4 == 2;
             int quarter = kind == Kind.DIAGONAL || diagonal ? ((rotation + 2) & 15) / 4 : rotation / 4;
             List<Path> paths = diagonal ? List.of(kind.straightGrade()
-                ? diagonal(kind.gradeRun() + 1, 1) : diagonal(straightBlocks(kind), 0)) : canonical(kind, compact);
+                ? diagonal(kind.diagonalGradeBlocks(), 1) : diagonal(straightBlocks(kind), 0)) : canonical(kind, compact);
             if (diagonalLow) paths = List.of(risingFromDiagonal(kind));
             if (compact && kind.parallelTurnout() && (rotation & 2) != 0) {
                 paths = List.of(paths.getFirst(), curve(kind.parallelRun(), 2, false));
@@ -358,8 +370,7 @@ final class TrackGeometry {
             case CURVE_LARGE -> List.of(curve(12, 5, true));
             case CURVE_MEDIUM_GRADE -> List.of(risingCurve(8, 3));
             case CURVE_LARGE_GRADE -> List.of(risingCurve(12, 5));
-            case GRADE_6 -> List.of(grade(6));
-            case GRADE_8 -> List.of(grade(8));
+            case GRADE_6, GRADE_8, GRADE_12, GRADE_16 -> List.of(grade(kind.gradeRun()));
             case TURNOUT_45 -> List.of(straight(4), curve(4, 2, true));
             case TURNOUT_45_COMPACT -> {
                 int run = compact ? 2 : 3;

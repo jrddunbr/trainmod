@@ -97,7 +97,8 @@ final class RailwayTextures {
             case STRAIGHT_3 -> "3";
             case STRAIGHT_6, GRADE_6 -> "6";
             case STRAIGHT_8, GRADE_8 -> "8";
-            case STRAIGHT_12 -> "12";
+            case STRAIGHT_12, GRADE_12 -> "12";
+            case GRADE_16 -> "16";
             case BRIDGE_STRAIGHT -> "B";
             case CURVE_SMALL, TURNOUT_45, WYE, TURNOUT_PARALLEL, SCISSORS -> "S";
             case CURVE_MEDIUM, CURVE_MEDIUM_GRADE, TURNOUT_45_MEDIUM, WYE_MEDIUM, SCISSORS_MEDIUM -> "M";
@@ -117,7 +118,7 @@ final class RailwayTextures {
         double scaleX = Math.min(6, 9.0 / (xRange.getMax() - xRange.getMin()));
         double scaleY = 10.0 / (zRange.getMax() - zRange.getMin());
         double centerX = (xRange.getMin() + xRange.getMax()) / 2;
-        double startX = kind.flexibleStraight() || kind == TrackGeometry.Kind.GRADE_6 || kind == TrackGeometry.Kind.GRADE_8 ? 5 : 7.5;
+        double startX = kind.flexibleStraight() || kind.straightGrade() ? 5 : 7.5;
         double topZ = zRange.getMax();
 
         for (var route : routes) {

@@ -139,8 +139,10 @@ public final class TrackGeometryTest {
         curve(TrackGeometry.Kind.CURVE_SMALL, 4, 2);
         curve(TrackGeometry.Kind.CURVE_MEDIUM, 8, 3);
         curve(TrackGeometry.Kind.CURVE_LARGE, 12, 5);
-        grade(TrackGeometry.Kind.GRADE_6, 6);
-        grade(TrackGeometry.Kind.GRADE_8, 8);
+        grade(TrackGeometry.Kind.GRADE_6, 6, 4);
+        grade(TrackGeometry.Kind.GRADE_8, 8, 6);
+        grade(TrackGeometry.Kind.GRADE_12, 12, 9);
+        grade(TrackGeometry.Kind.GRADE_16, 16, 11);
         var parallel = TrackGeometry.Kind.TURNOUT_PARALLEL.shape(0, true).routes();
         expect(parallel.get(1).endpoint(true).subtract(parallel.get(0).endpoint(true))
             .distanceToSqr(new Vec3(3, 0, 0)) < 1e-9, "Parallel track centers are three blocks apart");
@@ -287,12 +289,16 @@ public final class TrackGeometryTest {
         expect(path.tangent(path.length).dot(new Vec3(1, 0, 1).normalize()) > 0.999, kind + " turns through 45°");
     }
 
-    private static void grade(TrackGeometry.Kind kind, int run) {
+    private static void grade(TrackGeometry.Kind kind, int run, int diagonalSteps) {
         var path = kind.shape(0, true).routes().getFirst();
         expect(path.endpoint(true).equals(new Vec3(0, 1, run + 0.5)), kind + " rises one block");
         Vec3 slope = path.tangent(path.length / 2);
         expect(Math.abs(slope.z / slope.y - (run + 1)) < 1e-9, kind + " rises continuously over the existing footprint");
         expect(path.tangent(0).equals(slope) && path.tangent(path.length).equals(slope), kind + " has no flat ends");
+
+        var diagonal = kind.shape(14, true).routes().getFirst();
+        expect(diagonal.endpoint(true).subtract(diagonal.endpoint(false)).equals(new Vec3(diagonalSteps, 1, diagonalSteps)),
+            kind + " spans the intended diagonal footprint and rises one block");
     }
 
     private static void expect(boolean condition, String name) {
