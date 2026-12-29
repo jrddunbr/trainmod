@@ -878,24 +878,48 @@ final class RailwayGameTests {
         var level = test.getLevel();
         var registry = level.registryAccess().lookupOrThrow(SignalType.REGISTRY);
         var id = net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "purple_signal");
-        var definition = registry.getOrThrow(net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, id)).value();
+        var definition = (SignalType) registry.getOrThrow(net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, id)).value();
         var stop = definition.display(TrafficControl.Aspect.STOP);
         var clear = definition.display(TrafficControl.Aspect.CLEAR);
         test.assertTrue(stop.lamps().get("head") == 0xff3526 && clear.lamps().get("head") == 0x9b59ff,
             "A pack definition controls the appearance of the existing Stop and Clear aspects");
-        test.assertTrue(registry.getOrThrow(net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, SignalType.SEMAPHORE))
-            .value().display(TrafficControl.Aspect.CLEAR).armAngle() == 90, "The built-in semaphore raises its arm at Clear");
+        var semaphore = (SignalType) registry.getOrThrow(
+            net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, SignalType.SEMAPHORE)).value();
+        test.assertTrue(semaphore.display(TrafficControl.Aspect.CLEAR).armAngle() == 90, "The built-in semaphore raises its arm at Clear");
+
+        var equipment = org.ja4.trainmod.api.TracksideEquipment.SIGNAL;
+        var signalTag = net.minecraft.tags.TagKey.create(equipment.registryKey(),
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "test_signals"));
+        test.assertTrue(registry.get(signalTag).orElseThrow().size() == 2, "Packs can tag custom and built-in signal IDs");
+        var plain = new ItemStack(Trainmod.SIGNAL_KIT.get());
+        test.assertTrue(SignalType.SEMAPHORE.equals(plain.get(Trainmod.SIGNAL_TYPE.get()))
+            && equipment.type(plain).orElseThrow().equals(SignalType.SEMAPHORE), "The default kit has an explicit component");
+        var legacy = plain.copy();
+        legacy.remove(Trainmod.SIGNAL_TYPE.get());
+        test.assertTrue(equipment.type(legacy).orElseThrow().equals(SignalType.SEMAPHORE), "Legacy kits resolve to the semaphore");
+        var recipeId = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE,
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "test_signal_upgrade"));
+        var recipe = (net.minecraft.world.item.crafting.CraftingRecipe) level.getServer().getRecipeManager().byKey(recipeId).orElseThrow().value();
+        var dye = new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(
+            net.minecraft.resources.Identifier.withDefaultNamespace("purple_dye")));
+        var input = net.minecraft.world.item.crafting.CraftingInput.of(2, 1, List.of(plain, dye));
+        var typed = recipe.assemble(input);
+        test.assertTrue(recipe.matches(input, level) && equipment.type(typed).orElseThrow().equals(id)
+            && !recipe.matches(net.minecraft.world.item.crafting.CraftingInput.of(2, 1, List.of(typed, dye)), level),
+            "A recipe can match a default kit by component and produce a different type");
 
         var root = test.absolutePos(new BlockPos(2, 5, 2));
         level.setBlockAndUpdate(root.below(), Blocks.STONE.defaultBlockState());
         var player = test.makeMockServerPlayerInLevel();
         try {
-            player.setItemInHand(InteractionHand.MAIN_HAND, TrafficSignal.stack(id, definition));
+            player.setItemInHand(InteractionHand.MAIN_HAND, typed);
             player.setPos(Vec3.atBottomCenterOf(root.north(2)));
             player.setYRot(0);
             var placement = useAt(player, root.below(), 0.5, 1, 0.5);
             test.assertTrue(player.getMainHandItem().useOn(placement).consumesAction(), "The custom signal kit places");
             var signal = Trainmod.SIGNAL_KIT.get();
+            test.assertTrue(level.getBlockTicks().hasScheduledTick(root, signal)
+                && equipment.type(level, root).orElseThrow().equals(id), "A newly scheduled signal already has the recipe type");
             for (int part = 0; part <= 2; part++) {
                 BlockPos at = root.above(part);
                 var state = level.getBlockState(at);
@@ -903,6 +927,7 @@ final class RailwayGameTests {
                     "The custom signal uses the same three-part mast");
                 test.assertTrue(level.getBlockEntity(at) instanceof SignalDisplay display && display.type().equals(id),
                     "Every mast part retains the custom type when the head or post is broken");
+                test.assertTrue(equipment.type(level, at).orElseThrow().equals(id), "The API identifies each mast segment");
                 var display = (SignalDisplay) level.getBlockEntity(at);
                 test.assertTrue(display.saveWithoutMetadata(level.registryAccess()).getStringOr("SignalType", "").equals(id.toString()),
                     "The custom signal ID is saved by name");
@@ -2026,10 +2051,31 @@ final class RailwayGameTests {
         BlockPos root = test.absolutePos(new BlockPos(0, 30, 0));
         piece(level, root, TrackGeometry.Kind.WYE, 0, true);
         BlockPos stand = root.west();
-        level.setBlockAndUpdate(stand, Trainmod.STAND.get().defaultBlockState());
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
         straight(level, root.north(), 0);
         var listener = test.makeMockServerPlayerInLevel();
         listener.setPos(Vec3.atBottomCenterOf(stand.west(2)));
+        var standBlock = Trainmod.STAND.get();
+        var motor = org.ja4.trainmod.api.TracksideEquipment.SWITCH_MOTOR;
+        var type = net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "test_motor");
+        var kit = new ItemStack(standBlock);
+        test.assertTrue(EquipmentTypes.DEFAULT.equals(kit.get(Trainmod.SWITCH_MOTOR_TYPE.get())),
+            "The standard switch stand has its type component");
+        kit.set(Trainmod.SWITCH_MOTOR_TYPE.get(), type);
+        listener.setItemInHand(InteractionHand.MAIN_HAND, kit);
+        test.assertTrue(kit.useOn(useAt(listener, stand.below(), 0.5, 1, 0.5)).consumesAction(), "The typed stand kit places");
+        var placed = level.getBlockState(stand);
+        var label = (SwitchStand) level.getBlockEntity(stand);
+        var drops = standBlock.getDrops(placed, new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, Vec3.atCenterOf(stand))
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, ItemStack.EMPTY)
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY, label));
+        test.assertTrue(motor.type(level, stand).orElseThrow().equals(type)
+            && motor.type(standBlock.getCloneItemStack(level, stand, placed, false)).orElseThrow().equals(type)
+            && motor.type(drops.getFirst()).orElseThrow().equals(type)
+            && label.saveWithoutMetadata(level.registryAccess()).getStringOr("EquipmentType", "").equals(type.toString()),
+            "A switch stand preserves its type on placement, pick, drop, and save");
+        listener.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         test.assertTrue(RailNetwork.railAt(level, root).end(true).x > root.getX(), "Unpowered wye selects left");
 
         test.onEachTick(() -> {

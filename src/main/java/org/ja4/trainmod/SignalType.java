@@ -10,13 +10,14 @@ import java.util.Optional;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.network.chat.Component;
+import org.ja4.trainmod.api.TracksideEquipment;
 import net.neoforged.neoforge.registries.NewDatapackRegistryEvent;
 
 /** Visuals for the existing CTC aspects. Coordinates and dimensions are in model pixels. */
 record SignalType(String name, List<Box> housing, Map<String, Lamp> lamps, Optional<Arm> arm,
-                  Map<String, Display> aspects) {
-    static final ResourceKey<Registry<SignalType>> REGISTRY =
-        ResourceKey.createRegistryKey(Identifier.fromNamespaceAndPath(Trainmod.ID, "signal_type"));
+                  Map<String, Display> aspects, Optional<String> translationKey) implements TracksideEquipment.Definition {
+    static final ResourceKey<Registry<TracksideEquipment.Definition>> REGISTRY = TracksideEquipment.SIGNAL.registryKey();
     static final Identifier SEARCHLIGHT = id("searchlight");
     static final Identifier POSITION_LIGHT = id("color_position_light");
     static final Identifier SEMAPHORE = id("semaphore");
@@ -29,7 +30,8 @@ record SignalType(String name, List<Box> housing, Map<String, Lamp> lamps, Optio
         Box.CODEC.listOf(0, 32).optionalFieldOf("housing", List.of()).forGetter(SignalType::housing),
         Codec.unboundedMap(Codec.STRING, Lamp.CODEC).optionalFieldOf("lamps", Map.of()).forGetter(SignalType::lamps),
         Arm.CODEC.optionalFieldOf("arm").forGetter(SignalType::arm),
-        Codec.unboundedMap(Codec.STRING, Display.CODEC).fieldOf("aspects").forGetter(SignalType::aspects)
+        Codec.unboundedMap(Codec.STRING, Display.CODEC).fieldOf("aspects").forGetter(SignalType::aspects),
+        Codec.STRING.optionalFieldOf("translation_key").forGetter(SignalType::translationKey)
     ).apply(instance, SignalType::new)).validate(SignalType::validate);
 
     record Box(float x, float y, float z, float width, float height, float depth, int color) {
@@ -83,7 +85,13 @@ record SignalType(String name, List<Box> housing, Map<String, Lamp> lamps, Optio
 
     Display display(TrafficControl.Aspect aspect) { return aspects.get(aspectId(aspect)); }
 
-    static void register(NewDatapackRegistryEvent event) { event.worldRegistry(REGISTRY, CODEC, CODEC); }
+    @Override
+    public Component displayName() { return EquipmentTypes.name(name, translationKey); }
+
+    static void register(NewDatapackRegistryEvent event) {
+        Codec<TracksideEquipment.Definition> codec = CODEC.xmap(value -> value, value -> (SignalType) value);
+        event.worldRegistry(REGISTRY, codec, codec);
+    }
 
     private static String aspectId(TrafficControl.Aspect aspect) { return aspect.name().toLowerCase(Locale.ROOT); }
 

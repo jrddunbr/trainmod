@@ -1,5 +1,7 @@
 package org.ja4.trainmod;
 
+import org.ja4.trainmod.api.TracksideEquipment;
+
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -127,6 +129,19 @@ final class RailwayBlocks {
             }
         }
 
+        @Override
+        protected ItemStack getCloneItemStack(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
+            return EquipmentTypes.typedPick(TracksideEquipment.SWITCH_MOTOR, level, pos,
+                super.getCloneItemStack(level, pos, state, includeData));
+        }
+
+        @Override
+        protected List<ItemStack> getDrops(BlockState state, net.minecraft.world.level.storage.loot.LootParams.Builder params) {
+            var drops = super.getDrops(state, params);
+            EquipmentTypes.typeDrops(TracksideEquipment.SWITCH_MOTOR, state, params, drops);
+            return drops;
+        }
+
         static Connection connection(BlockGetter level, BlockPos pos) {
             for (Direction direction : Direction.Plane.HORIZONTAL) {
                 Connection found = turnoutAt(level, pos.relative(direction));
@@ -196,9 +211,12 @@ final class RailwayBlocks {
         }
 
         @Override
-        protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState old, boolean moved) {
-            if (!level.isClientSide() && !old.is(this)) {
-                level.scheduleTick(pos, this, 1);
+        public void setPlacedBy(Level level, BlockPos pos, BlockState state,
+                                net.minecraft.world.entity.@org.jspecify.annotations.Nullable LivingEntity placer,
+                                ItemStack stack) {
+            if (level instanceof ServerLevel server) {
+                server.sendBlockUpdated(pos, state, state, UPDATE_CLIENTS);
+                server.scheduleTick(pos, this, 1);
             }
         }
 

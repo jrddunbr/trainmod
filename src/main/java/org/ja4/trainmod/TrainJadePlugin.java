@@ -41,7 +41,7 @@ public final class TrainJadePlugin implements IWailaPlugin {
             if (accessor.getBlock() instanceof TrafficSignal block && signal.type().equals(block.defaultType)) return;
             accessor.getLevel().registryAccess().lookup(SignalType.REGISTRY)
                 .flatMap(types -> types.get(ResourceKey.create(SignalType.REGISTRY, signal.type())))
-                .ifPresent(type -> tooltip.replace(JadeIds.CORE_OBJECT_NAME, Component.literal(type.value().name())));
+                .ifPresent(type -> tooltip.replace(JadeIds.CORE_OBJECT_NAME, type.value().displayName()));
         }
     }
 

@@ -26,6 +26,11 @@ final class DefectDetectorGameTest {
         var player = test.makeMockServerPlayerInLevel();
         player.setPos(Vec3.atCenterOf(site.east()));
         var kit = new ItemStack(Trainmod.DEFECT_DETECTOR_KIT.get());
+        var equipment = org.ja4.trainmod.api.TracksideEquipment.DEFECT_DETECTOR;
+        test.assertTrue(EquipmentTypes.DEFAULT.equals(kit.get(Trainmod.DEFECT_DETECTOR_TYPE.get())),
+            "The standard detector kit includes its component");
+        var type = net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "test_detector");
+        kit.set(Trainmod.DEFECT_DETECTOR_TYPE.get(), type);
         player.setItemInHand(InteractionHand.MAIN_HAND, kit);
         var click = new UseOnContext(player, InteractionHand.MAIN_HAND, hit(track));
         var preview = Trainmod.DEFECT_DETECTOR_KIT.get().preview(click);
@@ -35,6 +40,16 @@ final class DefectDetectorGameTest {
             && level.getBlockState(track.east()).isAir() && DefectDetector.trackPos(level.getBlockState(site), site).equals(track),
             "The detector mounts at the previewed site");
         var detector = (DefectDetector.Sensors) level.getBlockEntity(site);
+        var block = Trainmod.DEFECT_DETECTOR.get();
+        var state = detector.getBlockState();
+        var pick = block.getCloneItemStack(level, site, state, false);
+        var drops = block.getDrops(state, new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, Vec3.atCenterOf(site))
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, ItemStack.EMPTY)
+            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY, detector));
+        test.assertTrue(equipment.type(level, site).orElseThrow().equals(type)
+            && equipment.type(pick).orElseThrow().equals(type) && equipment.type(drops.getFirst()).orElseThrow().equals(type),
+            "A custom detector retains its type on placement, pick, and drop");
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         player.gameMode.useItemOn(player, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit(site));
         test.assertTrue(player.containerMenu instanceof DefectDetectorMenu, "The cabinet opens its settings menu");
@@ -75,7 +90,8 @@ final class DefectDetectorGameTest {
         detector.saveAdditional(saved);
         var restored = new DefectDetector.Sensors(site, detector.getBlockState());
         restored.loadAdditional(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved.buildResult()));
-        test.assertTrue(restored.ending == DetectorAnnouncement.Ending.NONE, "The chosen ending survives saving and loading");
+        test.assertTrue(restored.ending == DetectorAnnouncement.Ending.NONE && restored.type().equals(type),
+            "The chosen ending and detector type survive saving and loading");
         menu.clickMenuButton(player, DefectDetectorMenu.SOUND);
         menu.clickMenuButton(player, DefectDetectorMenu.DRAGGING);
         menu.clickMenuButton(player, DefectDetectorMenu.BEARINGS);

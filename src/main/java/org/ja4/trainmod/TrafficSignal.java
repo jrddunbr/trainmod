@@ -6,9 +6,8 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.network.chat.Component;
+import org.ja4.trainmod.api.TracksideEquipment;
 import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
@@ -86,13 +85,10 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
                             net.minecraft.world.entity.@org.jspecify.annotations.Nullable LivingEntity placer,
                             ItemStack stack) {
         if (!(level instanceof ServerLevel server)) return;
+        if (!(level.getBlockEntity(pos) instanceof SignalDisplay display)) return;
+        display.setType(server, TracksideEquipment.SIGNAL.type(stack).orElse(defaultType));
         if (state.getValue(TALL)) installMast(level, pos, state);
-        var type = stack.get(Trainmod.SIGNAL_TYPE.get());
-        if (this == Trainmod.SIGNAL_KIT.get() && type != null && !type.equals(defaultType)) {
-            for (int part = 0; part <= (state.getValue(TALL) ? 2 : 0); part++) {
-                if (level.getBlockEntity(pos.above(part)) instanceof SignalDisplay display) display.setType(server, type);
-            }
-        }
+        display.startTicks(server);
     }
 
     private static void installMast(Level level, BlockPos base, BlockState state) {
@@ -110,42 +106,35 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
 
     @Override
     public @org.jspecify.annotations.Nullable BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-        return state.getValue(SEGMENT) == 0 || this == Trainmod.SIGNAL_KIT.get() ? new SignalDisplay(pos, state) : null;
+        return new SignalDisplay(pos, state);
     }
 
     @Override
     protected ItemStack getCloneItemStack(LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
         var stack = super.getCloneItemStack(level, pos, state, includeData);
-        if (this == Trainmod.SIGNAL_KIT.get() && level.getBlockEntity(base(pos, state)) instanceof SignalDisplay signal) {
-            setStackType(stack, signal.type(), level.registryAccess());
-        }
+        TracksideEquipment.SIGNAL.type(level, pos).ifPresent(type ->
+            EquipmentTypes.setStackType(stack, TracksideEquipment.SIGNAL, type, defaultType, level.registryAccess()));
         return stack;
     }
 
     @Override
     protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
         var drops = super.getDrops(state, params);
-        if (this == Trainmod.SIGNAL_KIT.get()
-            && params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof SignalDisplay signal) {
-            for (var stack : drops) {
-                if (stack.is(asItem())) setStackType(stack, signal.type(), params.getLevel().registryAccess());
+        var entity = params.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
+        var type = entity instanceof SignalDisplay signal ? signal.type() : defaultType;
+        for (var stack : drops) {
+            if (stack.is(asItem())) {
+                EquipmentTypes.setStackType(stack, TracksideEquipment.SIGNAL, type, defaultType, params.getLevel().registryAccess());
             }
         }
         return drops;
     }
 
-    static ItemStack stack(Identifier type, SignalType definition) {
+    static ItemStack stack(Identifier type, TracksideEquipment.Definition definition) {
         var stack = new ItemStack(Trainmod.SIGNAL_KIT.get());
         stack.set(Trainmod.SIGNAL_TYPE.get(), type);
-        stack.set(DataComponents.ITEM_NAME, Component.literal(definition.name()));
+        stack.set(DataComponents.ITEM_NAME, definition.displayName());
         return stack;
-    }
-
-    private static void setStackType(ItemStack stack, Identifier type, net.minecraft.core.RegistryAccess registries) {
-        if (type.equals(SignalType.SEMAPHORE)) return;
-        stack.set(Trainmod.SIGNAL_TYPE.get(), type);
-        registries.lookupOrThrow(SignalType.REGISTRY).get(ResourceKey.create(SignalType.REGISTRY, type))
-            .ifPresent(entry -> stack.set(DataComponents.ITEM_NAME, Component.literal(entry.value().name())));
     }
 
     @Override
@@ -174,11 +163,6 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
         }
         Direction mount = state.getValue(BlockStateProperties.HANGING) ? Direction.UP : Direction.DOWN;
         return level.getBlockState(pos.relative(mount)).isFaceSturdy(level, pos.relative(mount), mount.getOpposite());
-    }
-
-    @Override
-    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moved) {
-        if (level instanceof ServerLevel server && !previous.is(this) && state.getValue(SEGMENT) == 0) server.scheduleTick(pos, this, 1);
     }
 
     @Override
