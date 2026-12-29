@@ -24,6 +24,12 @@ public abstract class RailcarBehavior {
     /** Runs on the server after Trainmod updates the car. */
     public void serverTick(ServerLevel level, CompoundTag state) {}
 
+    /**
+     * Copies runtime data into the add-on state immediately before a server-side save.
+     * Item drops call this after destruction callbacks. This hook may run more than once.
+     */
+    public void beforeSave(ServerLevel level, CompoundTag state) {}
+
     /** Runs when the server adds this car to the level, after restoring its saved or placement state. */
     public void onLoaded(ServerLevel level, CompoundTag state) {}
 

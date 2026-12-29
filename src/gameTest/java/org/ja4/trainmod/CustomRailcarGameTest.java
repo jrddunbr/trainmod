@@ -32,6 +32,7 @@ import net.neoforged.fml.event.lifecycle.FMLConstructModEvent;
 import net.neoforged.neoforge.capabilities.EntityCapability;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.ja4.trainmod.api.Railcar;
 import org.ja4.trainmod.api.RailcarBehavior;
 import org.ja4.trainmod.api.RailcarType;
 
@@ -187,6 +188,8 @@ final class CustomRailcarGameTest {
         var frontRail = front.cursor();
         front.moveToRail(new RailNetwork.Position(frontRail.rail(), frontRail.distance(), -frontRail.forward()));
         var rear = RailwayGameTests.vehicle(level, TrainVehicle.Kind.FLATCAR, rail.north(4));
+        test.assertTrue(RailcarType.isRailcar(center) && RailcarType.isRailcar(front) && ((Railcar) rear).entity() == rear,
+            "Built-in and add-on cars expose the public railcar entity view");
         double rearMass = RailcarType.mass(rear).orElseThrow();
         test.assertTrue(RailcarType.mass(front).orElseThrow() > rearMass, "A larger empty car weighs more");
         rear.cargo.setItem(0, new ItemStack(Items.IRON_INGOT, 64));
@@ -227,7 +230,16 @@ final class CustomRailcarGameTest {
             test.assertTrue(restoredState.getIntOr("loads", 0) == 2 && restoredState.getDoubleOr("cargo_mass", 0) == 2.5
                 && RailcarType.consist(front).orElseThrow().members().size() == 3,
                 "The load hook sees the saved data and the reloaded couplers resolve");
-            restored.kill(level);
+            test.assertTrue(restoredState.getStringOr("saved_from", "").equals("loaded"), "World saving invokes the save hook");
+            restored.destroy(level, restored.getDropItem());
+            var drop = level.getEntitiesOfClass(ItemEntity.class, restored.getBoundingBox().inflate(2),
+                item -> item.getItem().is(dynamicFixture.item().get())).getFirst().getItem();
+            var savedState = RailcarType.savedItemState(drop).orElseThrow();
+            test.assertTrue(savedState.getStringOr("saved_from", "").equals("KILLED"),
+                "The item save hook runs after the destruction callback");
+            savedState.putString("saved_from", "edited");
+            test.assertTrue(RailcarType.savedItemState(drop).orElseThrow().getStringOr("saved_from", "").equals("KILLED"),
+                "Reading an item's add-on state returns a detached copy");
             restored.setRemoved(Entity.RemovalReason.DISCARDED);
             test.assertTrue(restoredState.getStringOr("removal", "").equals("KILLED"),
                 "Destruction reaches the removal hook only once");
@@ -253,6 +265,11 @@ final class CustomRailcarGameTest {
         @Override
         public void onRemoved(ServerLevel level, Entity.RemovalReason reason, CompoundTag state) {
             state.putString("removal", reason.name());
+        }
+
+        @Override
+        public void beforeSave(ServerLevel level, CompoundTag state) {
+            state.putString("saved_from", state.getStringOr("removal", "loaded"));
         }
 
         @Override

@@ -68,11 +68,12 @@ import net.neoforged.neoforge.transfer.fluid.FluidStacksResourceHandler;
 import net.neoforged.neoforge.transfer.item.VanillaContainerWrapper;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
+import org.ja4.trainmod.api.Railcar;
 import org.ja4.trainmod.api.RailcarBehavior;
 import org.ja4.trainmod.api.RailcarType;
 import org.jspecify.annotations.Nullable;
 
-final class TrainVehicle extends VehicleEntity {
+final class TrainVehicle extends VehicleEntity implements Railcar {
     enum Kind {
         LOCOMOTIVE(1.22f, 3.25f, 0.90f, true),
         FLATCAR(0.5625f, 2.50f, 0.90f, false),
@@ -605,7 +606,18 @@ final class TrainVehicle extends VehicleEntity {
             : new VehicleHitboxes.Shape(List.copyOf(body), customShape.envelope(), customShape.controls());
     }
 
+    @Override
+    public Entity entity() { return this; }
+
     @Nullable CompoundTag customState() { return customState; }
+
+    static java.util.Optional<CompoundTag> savedItemState(ItemStack stack) {
+        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getCompound(RAILCAR_STATE);
+    }
+
+    private void prepareCustomState(ServerLevel level) {
+        if (customBehavior != null && customState != null) customBehavior.beforeSave(level, customState);
+    }
     @Nullable RailcarBehavior customBehavior() { return customBehavior; }
 
     String rosterKind() {
@@ -614,8 +626,7 @@ final class TrainVehicle extends VehicleEntity {
 
     void loadRailcarItemData(ItemStack stack) {
         if (customState != null) {
-            customState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag()
-                .getCompoundOrEmpty(RAILCAR_STATE);
+            customState = savedItemState(stack).orElseGet(CompoundTag::new);
         }
     }
 
@@ -866,6 +877,7 @@ final class TrainVehicle extends VehicleEntity {
             if (tank != null && tank.getAmountAsInt(0) != 0) {
                 stack.set(Trainmod.TANK_CAR_FLUID.get(), tank.getResource(0).toStack(tank.getAmountAsInt(0)));
             }
+            prepareCustomState(level);
             if (customState != null && !customState.isEmpty()) {
                 CustomData.update(DataComponents.CUSTOM_DATA, stack, data -> data.put(RAILCAR_STATE, customState.copy()));
             }
@@ -3613,6 +3625,7 @@ final class TrainVehicle extends VehicleEntity {
 
     @Override
     protected void addAdditionalSaveData(ValueOutput output) {
+        if (level() instanceof ServerLevel server) prepareCustomState(server);
         if (securityCrew != null) securityCrew.save(output);
         if (cabooseFurnace != null) cabooseFurnace.saveWithoutMetadata(output.child("CabooseFurnace"));
         if (customState != null && !customState.isEmpty()) output.store(RAILCAR_STATE, CompoundTag.CODEC, customState);
