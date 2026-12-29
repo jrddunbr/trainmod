@@ -52,6 +52,9 @@ public final class Trainmod {
     private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, ID);
     private static final DeferredRegister.DataComponents DATA_COMPONENTS =
         DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, ID);
+    static final DeferredHolder<DataComponentType<?>, DataComponentType<Identifier>> SIGNAL_TYPE =
+        DATA_COMPONENTS.registerComponentType("signal_type",
+            builder -> builder.persistent(Identifier.CODEC).networkSynchronized(Identifier.STREAM_CODEC));
     static final DeferredHolder<DataComponentType<?>, DataComponentType<RailcarIdentity>> RAILCAR_IDENTITY =
         DATA_COMPONENTS.registerComponentType("railcar_identity",
             builder -> builder.persistent(RailcarIdentity.CODEC).networkSynchronized(RailcarIdentity.STREAM_CODEC));
@@ -263,18 +266,24 @@ public final class Trainmod {
 
     static final DeferredBlock<TrafficBoard> CTC_BOARD = BLOCKS.registerBlock("ctc_board", TrafficBoard::new,
         p -> p.strength(2).sound(SoundType.METAL).noOcclusion());
+    static final DeferredBlock<SignalController> SIGNAL_CONTROLLER = BLOCKS.registerBlock("signal_controller", SignalController::new,
+        p -> p.strength(2).sound(SoundType.METAL).isRedstoneConductor((state, level, pos) -> false));
     static final DeferredBlock<TracksideBoard> BLUE_SIGN = BLOCKS.registerBlock("blue_sign",
         p -> new TracksideBoard(TracksideBoard.Kind.BLUE, p), p -> p.strength(1).sound(SoundType.METAL).noOcclusion().noCollision());
     static final DeferredBlock<TracksideBoard> WHISTLE_BOARD = BLOCKS.registerBlock("whistle_board",
         p -> new TracksideBoard(TracksideBoard.Kind.WHISTLE, p), p -> p.strength(1).sound(SoundType.STONE).noOcclusion().noCollision());
-    static final DeferredBlock<TrafficSignal> SEARCHLIGHT = BLOCKS.registerBlock("searchlight_signal", TrafficSignal::new,
-        p -> p.strength(1.5f).noOcclusion().noCollision()
-            .lightLevel(TrafficSignal::light));
-    static final DeferredBlock<TrafficSignal> POSITION_SIGNAL = BLOCKS.registerBlock("color_position_signal", TrafficSignal::new,
-        p -> p.strength(1.5f).noOcclusion().noCollision()
-            .lightLevel(TrafficSignal::light));
+    static final DeferredBlock<TrafficSignal> SEARCHLIGHT = signal("searchlight_signal", SignalType.SEARCHLIGHT);
+    static final DeferredBlock<TrafficSignal> POSITION_SIGNAL = signal("color_position_signal", SignalType.POSITION_LIGHT);
+    static final DeferredBlock<TrafficSignal> SIGNAL_KIT = signal("signal_kit", SignalType.SEMAPHORE);
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DispatchLabel>> SIGNAL_LABEL =
-        BLOCK_ENTITIES.register("signal_label", () -> new BlockEntityType<>(DispatchLabel::new, SEARCHLIGHT.get(), POSITION_SIGNAL.get()));
+        BLOCK_ENTITIES.register("signal_label", () -> new BlockEntityType<>(SignalDisplay::new,
+            SEARCHLIGHT.get(), POSITION_SIGNAL.get(), SIGNAL_KIT.get()));
+
+    private static DeferredBlock<TrafficSignal> signal(String name, Identifier type) {
+        return BLOCKS.registerBlock(name, properties -> new TrafficSignal(type, properties),
+            p -> p.strength(1.5f).noOcclusion().noCollision());
+    }
+
     static final DeferredItem<TrafficTerminal> CTC_TERMINAL =
         ITEMS.registerItem("ctc_config_terminal", TrafficTerminal::new, p -> p.stacksTo(1));
     static final DeferredBlock<Decapost> DECAPOST = BLOCKS.registerBlock("decapost", Decapost::new,
@@ -419,10 +428,12 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(BRIDGE_FLAG);
         ITEMS.registerSimpleBlockItem(STAND);
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
+        ITEMS.registerSimpleBlockItem(SIGNAL_CONTROLLER);
         ITEMS.registerSimpleBlockItem(BLUE_SIGN);
         ITEMS.registerSimpleBlockItem(WHISTLE_BOARD);
         ITEMS.registerSimpleBlockItem(SEARCHLIGHT);
         ITEMS.registerSimpleBlockItem(POSITION_SIGNAL);
+        ITEMS.registerSimpleBlockItem(SIGNAL_KIT);
         ITEMS.registerSimpleBlockItem(DECAPOST);
         ITEMS.registerSimpleBlockItem(SIGNAL);
         ITEMS.registerSimpleBlockItem(WOOD_TRESTLE);
@@ -487,9 +498,20 @@ public final class Trainmod {
                 output.accept(COUPLER);
                 output.accept(ROSTER);
             });
-        populatedTab("signals", SEARCHLIGHT, "rolling_stock", SEARCHLIGHT, POSITION_SIGNAL, SIGNAL_CABIN,
-            CROSSING_GATE, DEFECT_DETECTOR_KIT, BLUE_SIGN, WHISTLE_BOARD, INTERLOCKING_SIGN, TRACK_LOCATION_SIGN,
-            CTC_BOARD, CTC_TERMINAL, DECAPOST, TAPE_MEASURE);
+        tab("signals", SEARCHLIGHT, "rolling_stock").displayItems((parameters, output) -> {
+            output.accept(SEARCHLIGHT);
+            output.accept(POSITION_SIGNAL);
+            output.accept(SIGNAL_KIT);
+            parameters.holders().lookup(SignalType.REGISTRY).ifPresent(registry -> registry.listElements()
+                .filter(entry -> {
+                    var id = entry.key().identifier();
+                    return !id.equals(SignalType.SEARCHLIGHT) && !id.equals(SignalType.POSITION_LIGHT)
+                        && !id.equals(SignalType.SEMAPHORE);
+                })
+                .forEach(entry -> output.accept(TrafficSignal.stack(entry.key().identifier(), entry.value()))));
+            for (var item : List.<ItemLike>of(SIGNAL_CABIN, CROSSING_GATE, DEFECT_DETECTOR_KIT, BLUE_SIGN, WHISTLE_BOARD,
+                INTERLOCKING_SIGN, TRACK_LOCATION_SIGN, CTC_BOARD, SIGNAL_CONTROLLER, CTC_TERMINAL, DECAPOST, TAPE_MEASURE)) output.accept(item);
+        });
         tab("power", BATTERY_PACK, "signals").displayItems((parameters, output) -> {
             for (var item : List.<ItemLike>of(CATENARY_SINGLE, CATENARY_DOUBLE, CATENARY_GANTRY, TRANSMISSION_KIT,
                 TRANSFORMER_BANK, FUEL_GENERATOR, BATTERY_PACK, WATER_TOWER, COAL_BUNKER)) output.accept(item);
@@ -521,6 +543,7 @@ public final class Trainmod {
     }
 
     public Trainmod(IEventBus bus, ModContainer mod) {
+        bus.addListener(SignalType::register);
         mod.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
         mod.registerConfig(ModConfig.Type.SYNCED, ServerConfig.SPEC);
         bus.addListener(RailroadPreferences::register);

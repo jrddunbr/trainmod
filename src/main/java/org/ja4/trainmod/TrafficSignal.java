@@ -5,8 +5,13 @@ import java.util.Comparator;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
@@ -18,6 +23,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 
 final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBlock {
@@ -27,9 +34,9 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
     static final net.minecraft.world.level.block.state.properties.BooleanProperty DIAGONAL =
         net.minecraft.world.level.block.state.properties.BooleanProperty.create("diagonal");
     private static final List<Direction> FACINGS = List.of(Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST);
-    static final IntegerProperty LAMP = IntegerProperty.create("lamp", 0, 3);
+    static final IntegerProperty ASPECT = IntegerProperty.create("aspect", 0, TrafficControl.Aspect.values().length - 1);
     static final IntegerProperty PAIR = IntegerProperty.create("pair", 0, 2);
-    static final IntegerProperty ANTENNA = IntegerProperty.create("antenna", 0, 7);
+    final Identifier defaultType;
 
     record Binding(BlockPos rail, int route, int direction, double distance, double offset,
                    Vec3 point, Vec3 travel, boolean atExit) {
@@ -45,16 +52,17 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
         }
     }
 
-    TrafficSignal(Properties properties) {
+    TrafficSignal(Identifier defaultType, Properties properties) {
         super(properties);
+        this.defaultType = defaultType;
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.NORTH)
             .setValue(BlockStateProperties.HANGING, false).setValue(SEGMENT, 0).setValue(TALL, false)
-            .setValue(DIAGONAL, false).setValue(LAMP, 1).setValue(PAIR, 0).setValue(ANTENNA, 0));
+            .setValue(DIAGONAL, false).setValue(ASPECT, TrafficControl.Aspect.STOP.ordinal()).setValue(PAIR, 0));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(FACING, BlockStateProperties.HANGING, SEGMENT, TALL, DIAGONAL, LAMP, PAIR, ANTENNA);
+        builder.add(FACING, BlockStateProperties.HANGING, SEGMENT, TALL, DIAGONAL, ASPECT, PAIR);
     }
 
     @Override
@@ -76,23 +84,68 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state,
                             net.minecraft.world.entity.@org.jspecify.annotations.Nullable LivingEntity placer,
-                            net.minecraft.world.item.ItemStack stack) {
+                            ItemStack stack) {
+        if (!(level instanceof ServerLevel server)) return;
         if (state.getValue(TALL)) installMast(level, pos, state);
+        var type = stack.get(Trainmod.SIGNAL_TYPE.get());
+        if (this == Trainmod.SIGNAL_KIT.get() && type != null && !type.equals(defaultType)) {
+            for (int part = 0; part <= (state.getValue(TALL) ? 2 : 0); part++) {
+                if (level.getBlockEntity(pos.above(part)) instanceof SignalDisplay display) display.setType(server, type);
+            }
+        }
     }
 
     private static void installMast(Level level, BlockPos base, BlockState state) {
-        for (int part = 1; part <= 2; part++) level.setBlock(base.above(part), state.setValue(SEGMENT, part), UPDATE_ALL);
+        for (int part = 1; part <= 2; part++) {
+            BlockPos at = base.above(part);
+            level.setBlock(at, state.setValue(SEGMENT, part), UPDATE_ALL);
+            if (level instanceof ServerLevel server && level.getBlockEntity(base) instanceof SignalDisplay parent
+                && level.getBlockEntity(at) instanceof SignalDisplay display) {
+                display.setType(server, parent.type());
+            }
+        }
     }
 
     static BlockPos base(BlockPos pos, BlockState state) { return pos.below(state.getValue(SEGMENT)); }
 
     @Override
     public @org.jspecify.annotations.Nullable BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-        return state.getValue(SEGMENT) == 0 ? new DispatchLabel(pos, state) : null;
+        return state.getValue(SEGMENT) == 0 || this == Trainmod.SIGNAL_KIT.get() ? new SignalDisplay(pos, state) : null;
     }
 
-    static int light(BlockState state) {
-        return state.getValue(TALL) && state.getValue(SEGMENT) != 2 || state.getValue(LAMP) == 0 ? 0 : 5;
+    @Override
+    protected ItemStack getCloneItemStack(LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
+        var stack = super.getCloneItemStack(level, pos, state, includeData);
+        if (this == Trainmod.SIGNAL_KIT.get() && level.getBlockEntity(base(pos, state)) instanceof SignalDisplay signal) {
+            setStackType(stack, signal.type(), level.registryAccess());
+        }
+        return stack;
+    }
+
+    @Override
+    protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
+        var drops = super.getDrops(state, params);
+        if (this == Trainmod.SIGNAL_KIT.get()
+            && params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof SignalDisplay signal) {
+            for (var stack : drops) {
+                if (stack.is(asItem())) setStackType(stack, signal.type(), params.getLevel().registryAccess());
+            }
+        }
+        return drops;
+    }
+
+    static ItemStack stack(Identifier type, SignalType definition) {
+        var stack = new ItemStack(Trainmod.SIGNAL_KIT.get());
+        stack.set(Trainmod.SIGNAL_TYPE.get(), type);
+        stack.set(DataComponents.ITEM_NAME, Component.literal(definition.name()));
+        return stack;
+    }
+
+    private static void setStackType(ItemStack stack, Identifier type, net.minecraft.core.RegistryAccess registries) {
+        if (type.equals(SignalType.SEMAPHORE)) return;
+        stack.set(Trainmod.SIGNAL_TYPE.get(), type);
+        registries.lookupOrThrow(SignalType.REGISTRY).get(ResourceKey.create(SignalType.REGISTRY, type))
+            .ifPresent(entry -> stack.set(DataComponents.ITEM_NAME, Component.literal(entry.value().name())));
     }
 
     @Override
@@ -166,20 +219,10 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
         if (!(level.getBlockEntity(pos) instanceof DispatchLabel)) DispatchLabel.refresh(level, pos);
         var device = ctc.device(pos);
         var tower = device == null ? null : ctc.tower(device.tower());
-        var aspect = tower == null ? TrafficControl.Aspect.STOP : ctc.aspect(pos);
-        int lamp = switch (aspect) {
-            case STOP -> 1;
-            case APPROACH, ADVANCE_APPROACH -> 2;
-            case CLEAR, DIVERGING -> 3;
-        };
-        if (aspect.flashing && (level.getGameTime() / 10 & 1) != 0) lamp = 0;
-        int antenna = 0;
-        if (tower != null) {
-            double radians = Math.atan2(tower.pos().getX() - pos.getX(), pos.getZ() - tower.pos().getZ());
-            antenna = Math.floorMod((int) Math.round(radians * 4 / Math.PI), 8);
-        }
-        var updated = state.setValue(LAMP, lamp).setValue(PAIR, device == null ? 0 : tower != null ? 1 : 2)
-            .setValue(ANTENNA, antenna);
+        var controller = device == null ? null : ctc.controller(device.tower());
+        var aspect = tower == null && controller == null ? TrafficControl.Aspect.STOP : ctc.aspect(level, pos);
+        boolean available = tower != null || controller != null && controller.available(level);
+        var updated = state.setValue(ASPECT, aspect.ordinal()).setValue(PAIR, device == null ? 0 : available ? 1 : 2);
         if (updated != state) {
             level.setBlock(pos, updated, UPDATE_CLIENTS);
             if (updated.getValue(TALL)) for (int part = 1; part <= 2; part++) {
@@ -188,6 +231,10 @@ final class TrafficSignal extends HorizontalDirectionalBlock implements EntityBl
             }
         }
         level.scheduleTick(pos, this, 2);
+    }
+
+    float modelYaw(BlockState state) {
+        return -(FACINGS.indexOf(state.getValue(FACING)) * 90 + (state.getValue(DIAGONAL) ? 45 : 0));
     }
 
     static Vec3 travel(BlockState state) {

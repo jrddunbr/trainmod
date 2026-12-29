@@ -1,0 +1,14 @@
+{
+  "name": "Semaphore Signal",
+  "housing": [
+    {"x": -1.25, "y": -1.25, "z": -3.2, "width": 2.5, "height": 2.5, "depth": 2.8, "color": 4278092}
+  ],
+  "arm": {"length": 12, "color": 13117488, "stripe_color": 15985627},
+  "aspects": {
+    "stop": {"arm_angle": 0},
+    "approach": {"arm_angle": 45},
+    "advance_approach": {"arm_angle": 45},
+    "clear": {"arm_angle": 90},
+    "diverging": {"arm_angle": 90}
+  }
+}

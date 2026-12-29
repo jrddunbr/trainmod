@@ -319,6 +319,71 @@ final class TrafficGameTest {
         });
     }
 
+    static void signalController(GameTestHelper test) {
+        var level = test.getLevel();
+        var root = test.absolutePos(new BlockPos(12, 10, 4));
+        CatenaryPowerGameTest.straightLine(level, root, 0, 14);
+        var head = root.south(4).west();
+        var controllerPos = root.east(6);
+        level.setBlockAndUpdate(head.below(), Blocks.STONE.defaultBlockState());
+        var block = Trainmod.SEARCHLIGHT.get();
+        level.setBlockAndUpdate(head, block.defaultBlockState());
+        level.setBlockAndUpdate(controllerPos, Trainmod.SIGNAL_CONTROLLER.get().defaultBlockState());
+        var traffic = TrafficControl.get(level);
+        var controller = traffic.controllerAt(controllerPos);
+        var track = TrafficSignal.bindings(level, head).getFirst();
+        test.assertTrue(controller != null && traffic.pairController(level, head, controller, track),
+            "A placed controller pairs with the signal and its rail boundary");
+        var signal = traffic.device(head);
+        var trolley = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TROLLEY, root.south(2));
+        var path = RailRouting.find(level, trolley.cursor(), new RailRouting.Key(root.south(12), 0), 0.5).path();
+        test.assertTrue(path != null, "Find the route through the controller signal");
+        test.assertTrue(traffic.wouldPassStop(level, trolley, trolley.cursor(), 4, 0),
+            "An automatic train detects the unpowered signal at Stop");
+
+        var inputs = java.util.Map.of(Direction.NORTH, TrafficControl.Aspect.APPROACH,
+            Direction.EAST, TrafficControl.Aspect.ADVANCE_APPROACH, Direction.SOUTH, TrafficControl.Aspect.CLEAR,
+            Direction.WEST, TrafficControl.Aspect.DIVERGING);
+        for (var entry : inputs.entrySet()) {
+            var input = controllerPos.relative(entry.getKey());
+            level.setBlockAndUpdate(input, Blocks.REDSTONE_BLOCK.defaultBlockState());
+            block.tick(level.getBlockState(head), level, head, level.getRandom());
+            test.assertTrue(traffic.aspect(level, head) == entry.getValue()
+                && level.getBlockState(head.above(2)).getValue(TrafficSignal.ASPECT) == entry.getValue().ordinal(),
+                "Power on " + entry.getKey() + " selects " + entry.getValue() + " on the signal head");
+            test.assertTrue(traffic.authorize(level, trolley, signal, path)
+                && !traffic.wouldPassStop(level, trolley, trolley.cursor(), 4, 0)
+                && !traffic.signalInterlocked(head), "A proceed input grants passage without a dispatcher reservation");
+            level.removeBlock(input, false);
+        }
+
+        level.setBlockAndUpdate(controllerPos.above(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        test.assertTrue(traffic.aspect(level, head) == TrafficControl.Aspect.STOP, "Power above the controller is ignored");
+        level.removeBlock(controllerPos.above(), false);
+        level.setBlockAndUpdate(controllerPos.south(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        level.setBlockAndUpdate(controllerPos.west(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        test.assertTrue(traffic.aspect(level, head) == TrafficControl.Aspect.STOP
+            && !traffic.authorize(level, trolley, signal, path), "Conflicting inputs hold Stop");
+        level.removeBlock(controllerPos.west(), false);
+        var detector = root.east(3);
+        traffic.detectorAlarm(level, detector, 0, trolley.cursor());
+        test.assertTrue(traffic.aspect(level, head) == TrafficControl.Aspect.STOP, "The defect detector still holds Stop");
+        traffic.removeDetector(detector);
+        test.assertTrue(traffic.aspect(level, head) == TrafficControl.Aspect.CLEAR, "The live input resumes after clearing the alarm");
+        level.removeBlock(controllerPos, false);
+        level.setBlockAndUpdate(controllerPos, Trainmod.SIGNAL_CONTROLLER.get().defaultBlockState());
+        test.assertTrue(traffic.device(head).equals(signal) && traffic.aspect(level, head) == TrafficControl.Aspect.STOP
+            && !traffic.authorize(level, trolley, signal, path), "Replacing a controller leaves the old pairing at Stop");
+        var towerPos = controllerPos.south(3);
+        level.setBlockAndUpdate(towerPos, Trainmod.CTC_BOARD.get().defaultBlockState());
+        var tower = traffic.towerAt(towerPos);
+        test.assertTrue(traffic.pair(level, head, tower, track.rail(), track.route(), track.direction(), track.distance())
+            && traffic.device(head).tower().equals(tower.id()) && traffic.controller(controller.id()) == null,
+            "Pairing the signal back to a tower releases the removed controller");
+        trolley.discard();
+        test.succeed();
+    }
+
     static void towers(GameTestHelper test) {
         var level = test.getLevel();
         var root = test.absolutePos(new BlockPos(12, 10, 4));

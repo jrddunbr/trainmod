@@ -2,11 +2,15 @@ package org.ja4.trainmod;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import snownee.jade.api.BlockAccessor;
 import snownee.jade.api.EntityAccessor;
+import snownee.jade.api.IBlockComponentProvider;
 import snownee.jade.api.IEntityComponentProvider;
 import snownee.jade.api.ITooltip;
 import snownee.jade.api.IWailaClientRegistration;
 import snownee.jade.api.IWailaPlugin;
+import snownee.jade.api.JadeIds;
 import snownee.jade.api.WailaPlugin;
 import snownee.jade.api.config.IPluginConfig;
 import snownee.jade.api.ui.JadeUI;
@@ -15,11 +19,30 @@ import snownee.jade.api.ui.JadeUI;
 public final class TrainJadePlugin implements IWailaPlugin {
     @Override
     public void registerClient(IWailaClientRegistration registration) {
+        registration.registerBlockComponent(SignalNameProvider.INSTANCE, TrafficSignal.class);
         registration.registerEntityComponent(RailcarIdentityProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(TimetableProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(FuelGaugesProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(CargoSummaryProvider.INSTANCE, TrainVehicle.class);
         registration.registerEntityComponent(TreecutterStatusProvider.INSTANCE, TreecuttersWorker.class);
+    }
+
+    private enum SignalNameProvider implements IBlockComponentProvider {
+        INSTANCE;
+
+        private static final Identifier ID = Identifier.fromNamespaceAndPath(Trainmod.ID, "signal_type_name");
+
+        @Override
+        public Identifier getUid() { return ID; }
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, BlockAccessor accessor, IPluginConfig config) {
+            if (!(accessor.getBlockEntity() instanceof SignalDisplay signal)) return;
+            if (accessor.getBlock() instanceof TrafficSignal block && signal.type().equals(block.defaultType)) return;
+            accessor.getLevel().registryAccess().lookup(SignalType.REGISTRY)
+                .flatMap(types -> types.get(ResourceKey.create(SignalType.REGISTRY, signal.type())))
+                .ifPresent(type -> tooltip.replace(JadeIds.CORE_OBJECT_NAME, Component.literal(type.value().name())));
+        }
     }
 
     private enum TimetableProvider implements IEntityComponentProvider {

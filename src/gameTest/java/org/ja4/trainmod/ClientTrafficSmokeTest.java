@@ -16,6 +16,7 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
@@ -28,6 +29,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 @EventBusSubscriber(modid = Trainmod.ID)
 final class ClientTrafficSmokeTest {
+    private static final Identifier DATAPACK_TEST_SIGNAL = Identifier.fromNamespaceAndPath("trainmod_test", "purple_signal");
     private static final boolean ENABLED = Boolean.getBoolean("trainmod.clientTrafficSmoke");
     private static final boolean SAVED = Boolean.getBoolean("trainmod.clientSavedTraffic");
     private static int phase;
@@ -122,6 +124,13 @@ final class ClientTrafficSmokeTest {
                 || car.nextTimetableStop().stream().noneMatch(stop -> stop.getString().equals("Depot"))) return;
             Screenshot.grab(client.gameDirectory, "timetable-hover.png", client.gameRenderer.mainRenderTarget(), 1,
                 result -> LogUtils.getLogger().info("{}", result.getString()));
+            phase = 32;
+            openEquipment(server, user, signal);
+            return;
+        }
+        if (phase == 34 && client.gui.screen() == null) {
+            Screenshot.grab(client.gameDirectory, "datapack-test-signal-clear.png", client.gameRenderer.mainRenderTarget(), 1,
+                result -> LogUtils.getLogger().info("{}", result.getString()));
             phase = 7;
             openEquipment(server, user, signal);
             return;
@@ -167,6 +176,25 @@ final class ClientTrafficSmokeTest {
                         player.teleportTo(player.level(), pos.x - 2, car.getY(), pos.z, Set.of(), -90, 30, true);
                     }
                 });
+            }
+            case 32 -> {
+                var controller = screen.page().choices().stream()
+                    .filter(choice -> choice.label().startsWith("Signal Controller ")).findFirst();
+                controller.ifPresent(option -> choose(screen, option.label()));
+            }
+            case 33 -> {
+                if (screen.page().note().contains("Paired with Signal Controller ")
+                    && client.level.getBlockEntity(signal) instanceof SignalDisplay head && head.type().equals(DATAPACK_TEST_SIGNAL)
+                    && client.level.getBlockState(signal).getValue(TrafficSignal.ASPECT) == TrafficControl.Aspect.CLEAR.ordinal()) {
+                    screen.onClose();
+                    phase = 34;
+                    delay = 10;
+                    server.execute(() -> {
+                        var player = server.getPlayerList().getPlayer(user);
+                        var view = Vec3.atBottomCenterOf(signal).add(-1, 0, -3.5);
+                        player.teleportTo(player.level(), view.x, view.y, view.z, Set.of(), -16, -17, true);
+                    });
+                }
             }
             case 7 -> {
                 var option = screen.page().choices().stream().filter(choice -> choice.label().startsWith("Tower ")).findFirst();
@@ -344,7 +372,7 @@ final class ClientTrafficSmokeTest {
             }
             case 30 -> {
                 if (!screen.page().board()) break;
-                LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board, including equipment names, coordinate destination, and blue protection");
+                LogUtils.getLogger().info("TRAINMOD TRAFFIC CLIENT PASSED timetable, tower pairing, and dispatch board, including redstone controller pairing, equipment names, coordinate destination, and blue protection");
                 phase = 31;
                 client.stop();
             }
@@ -517,13 +545,17 @@ final class ClientTrafficSmokeTest {
         board = root.west(4).south(4);
         signal = root.west().south(5);
         BlockPos hanging = root.south(10).above(4);
+        BlockPos semaphore = root.east(2).south(7);
         BlockPos whistle = root.south(2).west();
         level.setBlockAndUpdate(whistle.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(whistle, Trainmod.WHISTLE_BOARD.get().defaultBlockState()
             .setValue(BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.EAST));
         level.setBlockAndUpdate(board, Trainmod.CTC_BOARD.get().defaultBlockState());
         level.setBlockAndUpdate(signal.below(), Blocks.STONE.defaultBlockState());
-        level.setBlockAndUpdate(signal, Trainmod.SEARCHLIGHT.get().defaultBlockState());
+        level.setBlockAndUpdate(signal, Trainmod.SIGNAL_KIT.get().defaultBlockState());
+        ((SignalDisplay) level.getBlockEntity(signal)).setType(level, DATAPACK_TEST_SIGNAL);
+        level.setBlockAndUpdate(semaphore.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(semaphore, Trainmod.SIGNAL_KIT.get().defaultBlockState());
         level.setBlockAndUpdate(hanging.above(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(hanging, Trainmod.POSITION_SIGNAL.get().defaultBlockState().setValue(BlockStateProperties.HANGING, true));
         BlockPos stand = root.south(6).west();
@@ -533,6 +565,9 @@ final class ClientTrafficSmokeTest {
         UUID markerId = UUID.randomUUID();
         signs.update(marker, markerId, "Summit");
         signs.toggle(stand, markerId);
+        var controller = board.west().south(3);
+        level.setBlockAndUpdate(controller, Trainmod.SIGNAL_CONTROLLER.get().defaultBlockState());
+        level.setBlockAndUpdate(controller.south(), Blocks.REDSTONE_BLOCK.defaultBlockState());
         var control = TrafficControl.get(level);
         var junction = RailwayBlocks.Stand.connection(level, stand);
         control.pair(level, stand, control.towerAt(board), junction.position(), 0, 0, 0);

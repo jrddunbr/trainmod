@@ -83,6 +83,7 @@ final class RailwayGameTests {
         new Case("bore_lining_existing_curve", RailwayGameTests::boreLiningExistingCurve),
         new Case("flat_ground_grades", RailwayGameTests::flatGroundGrades),
         new Case("diagonal_grades", RailwayGameTests::diagonalGrades),
+        new Case("data_pack_signal", RailwayGameTests::dataPackSignal),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
         new Case("rail_and_ballast_break_speed", RailwayGameTests::railAndBallastBreakSpeed),
         new Case("ballast_bag", RailwayGameTests::ballastBag),
@@ -215,6 +216,7 @@ final class RailwayGameTests {
         new Case("bridge_engineering_car", RailwayAdditionsGameTest::bridgeEngineeringCar, 300),
         new Case("parallel_bridge_construction", RailwayAdditionsGameTest::parallelBridgeConstruction),
         new Case("ctc_towers", TrafficGameTest::towers),
+        new Case("signal_controller", TrafficGameTest::signalController),
         new Case("ctc_signal_inside_turnout", TrafficGameTest::signalInsideTurnout, 420),
         new Case("ctc_early_dispatch", TrafficGameTest::earlyDispatch),
         new Case("ctc_trolley_approach_speed", TrafficGameTest::trolleyApproachSpeed, 300),
@@ -866,6 +868,75 @@ final class RailwayGameTests {
                     "A parked car rolls downhill along both axes");
                 car.discard();
             }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    private static void dataPackSignal(GameTestHelper test) {
+        var level = test.getLevel();
+        var registry = level.registryAccess().lookupOrThrow(SignalType.REGISTRY);
+        var id = net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod_test", "purple_signal");
+        var definition = registry.getOrThrow(net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, id)).value();
+        var stop = definition.display(TrafficControl.Aspect.STOP);
+        var clear = definition.display(TrafficControl.Aspect.CLEAR);
+        test.assertTrue(stop.lamps().get("head") == 0xff3526 && clear.lamps().get("head") == 0x9b59ff,
+            "A pack definition controls the appearance of the existing Stop and Clear aspects");
+        test.assertTrue(registry.getOrThrow(net.minecraft.resources.ResourceKey.create(SignalType.REGISTRY, SignalType.SEMAPHORE))
+            .value().display(TrafficControl.Aspect.CLEAR).armAngle() == 90, "The built-in semaphore raises its arm at Clear");
+
+        var root = test.absolutePos(new BlockPos(2, 5, 2));
+        level.setBlockAndUpdate(root.below(), Blocks.STONE.defaultBlockState());
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setItemInHand(InteractionHand.MAIN_HAND, TrafficSignal.stack(id, definition));
+            player.setPos(Vec3.atBottomCenterOf(root.north(2)));
+            player.setYRot(0);
+            var placement = useAt(player, root.below(), 0.5, 1, 0.5);
+            test.assertTrue(player.getMainHandItem().useOn(placement).consumesAction(), "The custom signal kit places");
+            var signal = Trainmod.SIGNAL_KIT.get();
+            for (int part = 0; part <= 2; part++) {
+                BlockPos at = root.above(part);
+                var state = level.getBlockState(at);
+                test.assertTrue(state.is(signal) && state.getValue(TrafficSignal.SEGMENT) == part,
+                    "The custom signal uses the same three-part mast");
+                test.assertTrue(level.getBlockEntity(at) instanceof SignalDisplay display && display.type().equals(id),
+                    "Every mast part retains the custom type when the head or post is broken");
+                var display = (SignalDisplay) level.getBlockEntity(at);
+                test.assertTrue(display.saveWithoutMetadata(level.registryAccess()).getStringOr("SignalType", "").equals(id.toString()),
+                    "The custom signal ID is saved by name");
+                var pick = signal.getCloneItemStack(level, at, state, false);
+                test.assertTrue(id.equals(pick.get(Trainmod.SIGNAL_TYPE.get())), "Pick block retains the custom type");
+                var drops = signal.getDrops(state, new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                    .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, Vec3.atCenterOf(at))
+                    .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, ItemStack.EMPTY)
+                    .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY, display));
+                test.assertTrue(drops.size() == 1 && id.equals(drops.getFirst().get(Trainmod.SIGNAL_TYPE.get())),
+                    "Breaking any mast part returns the custom signal kit");
+            }
+
+            CatenaryPowerGameTest.straightLine(level, root.east(), -1, 2);
+            var controllerPos = root.west(4);
+            var leverPos = controllerPos.south();
+            level.setBlockAndUpdate(controllerPos, Trainmod.SIGNAL_CONTROLLER.get().defaultBlockState());
+            level.setBlockAndUpdate(leverPos.below(), Blocks.STONE.defaultBlockState());
+            var lever = Blocks.LEVER.defaultBlockState();
+            level.setBlockAndUpdate(leverPos, lever);
+            var traffic = TrafficControl.get(level);
+            var controller = traffic.controllerAt(controllerPos);
+            var track = TrafficSignal.bindings(level, root).getFirst();
+            test.assertTrue(controller != null && traffic.pairController(level, root, controller, track),
+                "The Datapack Test Signal pairs to a redstone controller");
+            signal.tick(level.getBlockState(root), level, root, level.getRandom());
+            test.assertTrue(level.getBlockState(root).getValue(TrafficSignal.ASPECT) == TrafficControl.Aspect.STOP.ordinal(),
+                "With the lever off, the custom signal is at Stop");
+
+            level.setBlockAndUpdate(leverPos, lever.setValue(BlockStateProperties.POWERED, true));
+            signal.tick(level.getBlockState(root), level, root, level.getRandom());
+            var displayed = TrafficControl.Aspect.values()[level.getBlockState(root).getValue(TrafficSignal.ASPECT)];
+            test.assertTrue(displayed == TrafficControl.Aspect.CLEAR && definition.display(displayed).lamps().get("head") == 0x9b59ff,
+                "Powering the south lever selects purple Clear on the custom signal");
         } finally {
             level.getServer().getPlayerList().remove(player);
         }

@@ -1327,8 +1327,28 @@ public final class TrainAssets {
             Map.of("variants", stationFacing("ctc_board", "")));
         item("ctc_board", "block/ctc_board");
         loot("ctc_board", "trainmod:ctc_board");
-        trafficSignal("searchlight_signal", false, textures);
-        trafficSignal("color_position_signal", true, textures);
+        var controllerTextures = new HashMap<>(textures);
+        controllerTextures.put("orange", "minecraft:block/orange_terracotta");
+        controllerTextures.put("lime", "minecraft:block/lime_terracotta");
+        solidModel("signal_controller", controllerTextures, List.of(
+            cube(0, 0, 0, 16, 2, 16, "iron"),
+            cube(0, 2, 0, 16, 13, 16, "panel"),
+            cube(0, 13, 0, 16, 15, 16, "iron"),
+            cube(6, 7, -0.25, 10, 11, 1, "yellow"),
+            cube(15, 7, 6, 16.25, 11, 10, "orange"),
+            cube(6, 7, 15, 10, 11, 16.25, "green"),
+            cube(-0.25, 7, 6, 1, 11, 10, "lime"),
+            cube(6, 15, 1, 10, 15.5, 4, "yellow"),
+            cube(12, 15, 6, 15, 15.5, 10, "orange"),
+            cube(6, 15, 12, 10, 15.5, 15, "green"),
+            cube(1, 15, 6, 4, 15.5, 10, "lime"),
+            cube(5, 15, 5, 11, 16, 11, "silver")));
+        write("assets/trainmod/blockstates/signal_controller.json", Map.of("variants", Map.of("", ref("signal_controller"))));
+        item("signal_controller", "block/signal_controller");
+        loot("signal_controller", "trainmod:signal_controller");
+        trafficSignal("searchlight_signal", textures);
+        trafficSignal("color_position_signal", textures);
+        trafficSignal("signal_kit", textures);
         generatedItem("freight_schedule");
         generatedItem("timetable");
         model("ctc_config_terminal", textures, List.of(cube(3, 1, 6, 13, 13, 10, "iron"),
@@ -1337,8 +1357,7 @@ public final class TrainAssets {
         item("ctc_config_terminal", "block/ctc_config_terminal");
     }
 
-    private void trafficSignal(String id, boolean position, Map<String, String> textures) throws IOException {
-        List<String> colors = List.of("dark", "red", "yellow", "green");
+    private void trafficSignal(String id, Map<String, String> textures) throws IOException {
         List<String> directions = List.of("north", "east", "south", "west");
         List<Map<String, Object>> parts = new ArrayList<>();
         for (String mount : List.of("compact", "hanging", "tall")) {
@@ -1356,57 +1375,25 @@ public final class TrainAssets {
                 parts.add(Map.of("when", signalState(state, "segment", "1"), "apply", ref(mast + "_middle")));
                 parts.add(Map.of("when", signalState(state, "segment", "2"), "apply", ref(mast + "_top")));
             }
-            double center = hanging ? 6 : 11.4;
             double panel = hanging ? 12.4 : 2.1;
-            for (int lamp = 0; lamp < 4; lamp++) {
-                var boxes = new ArrayList<Map<String, Object>>();
-                double radius = position ? 4.1 : 2.9;
-                boxes.add(cube(8 - radius + 1.05, center - radius, 5.8, 8 + radius - 1.05, center + radius, 8.5, "iron"));
-                boxes.add(cube(8 - radius, center - radius + 1.05, 5.8, 8 + radius, center + radius - 1.05, 8.5, "iron"));
-                if (position) {
-                    for (int row : new int[]{1, 2, 3}) for (int side : new int[]{-1, 1}) {
-                        double x = 8 + (row == 1 ? 2.55 * side : row == 2 ? 1.85 * side : 0);
-                        double y = center + (row == 1 ? 0 : row == 2 ? 1.85 : 2.55) * side;
-                        boxes.add(signalLens(x - 0.68, y - 0.68, 5.65, x + 0.68, y + 0.68, 5.81,
-                            row == lamp ? colors.get(lamp) : "dark"));
-                    }
-                } else {
-                    boxes.add(cube(6.1, center + 0.65, 4.5, 9.9, center + 2.1, 6.05, "iron"));
-                    boxes.add(signalLens(6.85, center - 1.15, 5.58, 9.15, center + 1.15, 5.81, colors.get(lamp)));
-                }
-                directionalSignalModel(parts, id + "_head_" + mount + "_" + lamp, textures, boxes, directions,
-                    signalState(state, "segment", tall ? "2" : "0", "lamp", "" + lamp));
-            }
-            for (int paired = 0; paired < 3; paired++) {
-                var boxes = List.of(cube(5.8, panel, 6.3, 10.2, panel + 2, 9.1, "iron"),
-                    cube(7.65, panel + 0.5, 6.12, 8.35, panel + 1.2, 6.32,
-                        paired == 0 ? "yellow" : paired == 1 ? "green" : "red"));
-                directionalSignalModel(parts, id + "_pair_" + mount + "_" + paired, textures, boxes, directions,
-                    signalState(state, "segment", "0", "pair", "" + paired));
-            }
-            for (int diagonal = 0; diagonal < 2; diagonal++) {
-                String antenna = id + "_antenna_" + mount + "_" + diagonal;
-                List<Map<String, Object>> wire = List.of(cube(7.88, panel + 2.05, 4.9, 8.12, panel + 2.3, 9.65, "silver"),
-                    cube(6.75, panel + 2.07, 5.35, 9.25, panel + 2.28, 5.55, "silver"),
-                    cube(6.18, panel + 2.07, 6.68, 9.82, panel + 2.28, 6.88, "silver"),
-                    cube(5.78, panel + 2.07, 8.35, 10.22, panel + 2.28, 8.55, "silver"));
-                if (diagonal != 0) wire.forEach(element -> element.put("rotation", Map.of("origin", vector(8, 8, 8), "y", 45)));
-                model(antenna, textures, wire);
-                for (int quarter = 0; quarter < 4; quarter++) parts.add(Map.of(
-                    "when", signalState(state, "segment", "0", "antenna", "" + (quarter * 2 + diagonal)),
-                    "apply", Map.of("model", "trainmod:block/" + antenna, "y", quarter * 90)));
-            }
+            directionalSignalModel(parts, id + "_box_" + mount, textures,
+                List.of(cube(5.8, panel, 6.3, 10.2, panel + 2, 9.1, "iron")), directions,
+                signalState(state, "segment", "0"));
         }
         write("assets/trainmod/blockstates/" + id + ".json", Map.of("multipart", parts));
-        item(id, "block/" + id + "_head_compact_1");
+        var icon = new ArrayList<>(List.of(cube(7.3, 1, 7.3, 8.7, 12, 8.7, "silver"),
+            cube(5.5, 0, 5.5, 10.5, 1.6, 10.5, "iron")));
+        if (id.equals("signal_kit")) {
+            icon.add(cube(7, 10, 6, 14.5, 12, 7, "red"));
+            icon.add(cube(11, 10, 5.9, 12.4, 12, 6, "silver"));
+        } else {
+            double radius = id.equals("color_position_signal") ? 4.1 : 2.9;
+            icon.add(cube(9.05 - radius, 11 - radius, 5.8, 6.95 + radius, 11 + radius, 8.5, "iron"));
+            icon.add(cube(8 - radius, 12.05 - radius, 5.8, 8 + radius, 9.95 + radius, 8.5, "iron"));
+        }
+        model(id + "_item", textures, icon);
+        item(id, "block/" + id + "_item");
         loot(id, "trainmod:" + id);
-    }
-
-    private static Map<String, Object> signalLens(double x1, double y1, double z1,
-            double x2, double y2, double z2, String texture) {
-        var geometry = cube(x1, y1, z1, x2, y2, z2, texture);
-        if (!texture.equals("dark")) geometry.put("light_emission", 15);
-        return geometry;
     }
 
     private void directionalSignalModel(List<Map<String, Object>> parts, String name, Map<String, String> textures,
@@ -1824,9 +1811,11 @@ public final class TrainAssets {
         shapeless("blue_sign", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:blue_dye");
         shapeless("whistle_board", 1, "minecraft:iron_ingot", "minecraft:stick", "minecraft:white_dye");
         shapeless("ctc_board", 1, "minecraft:iron_block", "minecraft:redstone", "minecraft:glass_pane", "minecraft:lever");
+        shapeless("signal_controller", 1, "minecraft:iron_ingot", "minecraft:redstone", "minecraft:repeater");
         shapeless("ctc_config_terminal", 1, "minecraft:copper_ingot", "minecraft:iron_ingot", "minecraft:redstone", "minecraft:compass");
         shapeless("searchlight_signal", 1, "minecraft:iron_ingot", "minecraft:copper_ingot", "minecraft:redstone_torch", "minecraft:glass_pane");
         shapeless("color_position_signal", 1, "trainmod:searchlight_signal", "minecraft:iron_ingot", "minecraft:glass_pane");
+        shapeless("signal_kit", 1, "minecraft:iron_ingot", "minecraft:redstone_torch", "minecraft:red_dye");
 
         recipe("railroad_watch", 1, List.of(" G ", "GRG", " G "), Map.of("R", "redstone", "G", "gold_nugget"));
         shapeless("roster", 1, "minecraft:writable_book", "trainmod:railroad_watch");

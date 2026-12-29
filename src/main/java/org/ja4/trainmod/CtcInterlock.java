@@ -213,7 +213,8 @@ final class CtcInterlock {
                                      Map<BlockPos, TrafficControl.Device> switches, RailRouting.Goal goal, RailRouting.Span span) {
         for (var hit : ctc.encounters(level, span)) {
             var signal = hit.device();
-            if (!signal.tower().equals(tower.id()) && ctc.tower(signal.tower()) != null
+            if (!signal.tower().equals(tower.id())
+                && (ctc.tower(signal.tower()) != null || ctc.controller(signal.tower()) != null)
                 && (!span.key().equals(goal.rail()) || Math.abs(span.to() - goal.distance()) > 1e-5
                     || Math.abs(hit.distance() - span.to()) > 1e-5)) return false;
         }
