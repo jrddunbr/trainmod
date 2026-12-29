@@ -13,6 +13,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -23,6 +24,12 @@ import org.ja4.trainmod.RailcarRegistration;
 /** Registers unpowered rolling stock using the add-on's own entity and item registries. */
 public final class RailcarType {
     private RailcarType() {}
+
+    /** Recognizes built-in and add-on Trainmod railcar entities on either side. */
+    public static boolean isRailcar(Entity entity) { return RailcarRegistration.isRailcar(entity); }
+
+    /** Returns a detached copy of the add-on state saved on a railcar item. */
+    public static Optional<CompoundTag> savedItemState(ItemStack stack) { return RailcarRegistration.savedItemState(stack); }
 
     /**
      * Reads the complete server-side consist of a built-in or add-on railcar. Returns empty

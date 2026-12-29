@@ -13,6 +13,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.ja4.trainmod.api.RailcarBehavior;
 import org.ja4.trainmod.api.RailcarType;
@@ -24,6 +25,13 @@ public final class RailcarRegistration {
     record Registered(RailcarType.Registration registration, RailcarType.Definition definition) {}
 
     private RailcarRegistration() {}
+
+    public static boolean isRailcar(Entity entity) { return entity instanceof TrainVehicle; }
+
+    public static Optional<CompoundTag> savedItemState(ItemStack stack) {
+        return stack.isEmpty() || !(stack.getItem() instanceof VehicleItem)
+            ? Optional.empty() : TrainVehicle.savedItemState(stack);
+    }
 
     public static Optional<RailcarType.Consist> consist(Entity entity) {
         return entity instanceof TrainVehicle car && car.isAlive() && car.level() instanceof ServerLevel server

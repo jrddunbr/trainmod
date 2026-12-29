@@ -60,6 +60,12 @@ Extend `RailcarBehavior` and pass a constructor reference such as `MyCarBehavior
 
 A menu, capability, or loader with an entity can retrieve the typed behavior using `registration.behavior(car, MyCarBehavior.class)`. For dynamic picking, override `bodyHitboxes` on both sides. Base the result on synchronized entity data and keep the boxes within the envelope of the registered dimensions and hitboxes. Trainmod uses those dimensions for physical clearance and spacing, and keeps its standard coupler and handbrake targets.
 
+## Railcar identity and item state
+
+`RailcarType.isRailcar(entity)` recognizes built-in and add-on cars on either side. An entity that implements the public `Railcar` interface exposes its Minecraft entity through `entity()`.
+
+`RailcarType.savedItemState(stack)` returns a detached copy of the add-on state stored on a placement item. It returns empty when the stack has no saved add-on state. An item tooltip can use this accessor.
+
 ## Consists and transfer safety
 
 `RailcarType.consist(car)` reads a server-side snapshot for built-in and add-on cars. It lists the coupled members front to rear relative to the queried car and marks which members face forward. The movement owner is the car that moved the consist this tick or the car selected to run its movement. That can be an automatic motor coach, a driven locomotive, or the unpowered car that handles coasting. A powered consist without an active controller may have no movement owner.
@@ -69,6 +75,8 @@ An empty snapshot means the car is unavailable or a coupled member is missing. T
 ## Lifecycle and weight
 
 `RailcarBehavior.onLoaded` runs when the server adds the car to the level, after restoring its state. `onRemoved` receives Minecraft's removal reason. Use `KILLED` for destruction effects and treat `DISCARDED` according to your add-on's removal rules. Chunk unload and dimension change have distinct reasons for releasing dock or controller references. The removal hook receives the state tag directly. A chunk unload saves the tag before the hook runs. A dropped placement item receives the tag after the destruction hook runs.
+
+Override `beforeSave(ServerLevel level, CompoundTag state)` to capture runtime values just before Trainmod serializes the add-on state. The hook runs for server entity saves and for destruction drops. On the drop path it runs after `onRemoved`. Copy values into the provided tag and allow repeated calls.
 
 `RailcarType.mass(car)` reports mass in units of an empty boxcar. Trainmod uses the car's dimensions to estimate empty mass and adds cargo according to how full each stack is. Twenty-seven full stacks add one unit, as does a full built-in tank car tank. An add-on can return `additionalMass` for cargo it manages. Return a finite, nonnegative number in the same units. Trainmod caps this contribution at 64 units per car. Trainmod can sample the hook from another car's tick, so keep it read-only. Trainmod uses mass for push response and for coasting on grades. Added cargo also slows powered acceleration while the train keeps its configured speed limits and braking behavior.
 
