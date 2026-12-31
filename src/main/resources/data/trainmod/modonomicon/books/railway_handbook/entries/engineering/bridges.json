@@ -21,6 +21,18 @@
       "text": "book.trainmod.railway_handbook.engineering.bridges.page2.text"
     },
     {
+      "id": "mark_a_flyover",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.bridges.page4.title",
+      "text": "book.trainmod.railway_handbook.engineering.bridges.page4.text"
+    },
+    {
+      "id": "keep_both_tracks_open",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.bridges.page5.title",
+      "text": "book.trainmod.railway_handbook.engineering.bridges.page5.text"
+    },
+    {
       "id": "place_girder_decks_by_hand",
       "type": "modonomicon:text",
       "title": "book.trainmod.railway_handbook.engineering.bridges.page3.title",

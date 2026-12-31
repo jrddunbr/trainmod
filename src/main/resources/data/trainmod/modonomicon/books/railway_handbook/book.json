@@ -3,5 +3,8 @@
   "description": "book.trainmod.railway_handbook.description",
   "display_mode": "index",
   "model": "modonomicon:modonomicon_blue",
-  "show_recently_unlocked": false
+  "show_recently_unlocked": false,
+  "font": "minecraft:default",
+  "default_auto_scale": false,
+  "default_allow_page_split": true
 }
