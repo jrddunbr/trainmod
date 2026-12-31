@@ -207,7 +207,8 @@ final class TrackWork {
         int dx = (int) Math.round(heading.x), dz = (int) Math.round(heading.z);
         int rotation = RailwayBlocks.Ballast.heading((float) Math.toDegrees(Math.atan2(-heading.x, heading.z)));
         BlockState existingRoadbed = level.getBlockState(next.below());
-        boolean needsStone = lay && (clearableVegetation(existingRoadbed) || !TrackBlock.supported(level, next));
+        boolean needsStone = lay && (existingRoadbed.is(Culvert.STREAMS) || clearableVegetation(existingRoadbed)
+            || !TrackBlock.supported(level, next));
         boolean bridge = bridgeFoundation(existingRoadbed);
         var trackKind = bridge ? TrackGeometry.Kind.BRIDGE_STRAIGHT : TrackGeometry.Kind.UNBALLASTED_STRAIGHT;
         List<SimpleContainer> gondolas = trailing.stream().map(car -> car.cargo).toList();
@@ -326,12 +327,14 @@ final class TrackWork {
             if (RailNetwork.isRail(old) || logs.contains(cell) && ConnectedLogs.supportsTrack(level, cell)) {
                 return at("bore_track_in_cut", cell);
             }
-            if (old.hasBlockEntity() || old.getBlock() instanceof CargoStation) {
+            boolean stream = old.is(Culvert.STREAMS);
+            if ((old.hasBlockEntity() && !Culvert.streamBlockEntity(old))
+                || old.getBlock() instanceof CargoStation) {
                 return at("bore_block_entity", cell, old.getBlock().getName());
             }
             if (old.getDestroySpeed(level, cell) < 0) return at("bore_unbreakable", cell, old.getBlock().getName());
             if (!mayBreak(level, driver, cell, old)) return at("bore_protected", cell);
-            if (clearableVegetation(old)) continue;
+            if (stream || clearableVegetation(old)) continue;
             for (ItemStack drop : Block.getDrops(old, level, cell, null, driver, logs.contains(cell) ? axe : pickaxe)) {
                 if (!inventory.collect(cargo, drop)) return at("bore_full", next, drop.getHoverName());
             }
@@ -517,8 +520,10 @@ final class TrackWork {
         if (!canWorkAt(level, driver, pos)) return false;
         BlockState old = level.getBlockState(pos);
         boolean replacesSoil = ballastFloor(old);
+        boolean convertsBallast = old.is(Trainmod.BALLAST.get()) && Culvert.aboveStreamBed(level, pos);
         if (workerInWay(level, pos)
-            || !replacesSoil && (!ballastOpen(old) || clearableVegetation(level.getBlockState(pos.below())) || !TrackBlock.supported(level, pos))) {
+            || !replacesSoil && !convertsBallast
+                && (!ballastOpen(old) || clearableVegetation(level.getBlockState(pos.below())) || !TrackBlock.supported(level, pos))) {
             return false;
         }
         return layBallast(level, driver, pos, ballast, cargo, replacesSoil);
@@ -534,10 +539,11 @@ final class TrackWork {
         if (BridgeFlag.protectsColumn(level, pos)) return false;
         BlockPos floor = pos.below();
         if (level.getBlockState(floor).is(Culvert.STREAM_BEDS)) {
-            var axis = Culvert.streamAxis(level, floor);
-            if (!ballast.is(Trainmod.BALLAST.get()) || axis == null
-                || !inventory.supply(cargo, Trainmod.CULVERT.get(), 1)) return false;
-            ballast = Trainmod.CULVERT.get().defaultBlockState().setValue(Culvert.AXIS, axis);
+            if (!ballast.is(Trainmod.BALLAST.get())) return false;
+            var alignment = new BridgeAlignment(Vec3.directionFromRotation(0, ballast.getValue(TrackBlock.ROTATION) * 22.5f));
+            var axis = Culvert.streamAxis(level, floor, alignment.across().getAxis());
+            if (axis == null || !inventory.supply(cargo, Trainmod.CULVERT.get(), 1)) return false;
+            ballast = Culvert.section(level, pos, axis);
             if (!level.isUnobstructed(ballast, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())) return false;
         } else if (Culvert.clearsBallast(level, pos)) return false;
         if (!clearSurface && level.getBlockState(pos).isAir()) {
@@ -641,7 +647,8 @@ final class TrackWork {
             if (depth < 0 && !centerState.is(Trainmod.BALLAST.get())) return 0;
             for (int layer = depth - 1; layer >= 1 && placed < limit; layer--) {
                 var pos = center.below(layer);
-                if (finishedRoadbed(level.getBlockState(pos))) continue;
+                var state = level.getBlockState(pos);
+                if (finishedRoadbed(state) && !(state.is(Trainmod.BALLAST.get()) && Culvert.aboveStreamBed(level, pos))) continue;
                 if (clearance.contains(pos) || FlyoverWork.protectedBy(passages, pos) || !replaceRoadbed(level, actor, pos, material, cargo)) return placed;
                 placed += ballastCost(level, pos);
             }
@@ -775,7 +782,7 @@ final class TrackWork {
                     && (!ballastFloor(state) || !ballastOpen(above)
                         || !level.isLoaded(outward) || retainingWall(level, pos, outward)
                         || diagonal && (step & 1) != 0 && retainingWall(level, pos, pos.offset(dx * side, 0, 0)))) break;
-                if (!finishedRoadbed(state)) {
+                if (!finishedRoadbed(state) || state.is(Trainmod.BALLAST.get()) && Culvert.aboveStreamBed(level, pos)) {
                     if (placed < limit && replaceRoadbed(level, actor, pos, material, cargo)) placed += ballastCost(level, pos);
                     else if (open) pending.add(pos);
                     else break;
@@ -844,8 +851,13 @@ final class TrackWork {
 
     private static boolean placeShoulder(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState material,
                                          List<SimpleContainer> cargo) {
-        if (!canWorkAt(level, actor, pos) || !ballastOpen(level.getBlockState(pos))
+        if (!canWorkAt(level, actor, pos)
             || RailNetwork.isRail(level.getBlockState(pos.above())) || workerInWay(level, pos)) return false;
+        var state = level.getBlockState(pos);
+        if (state.is(Trainmod.BALLAST.get()) && Culvert.aboveStreamBed(level, pos)) {
+            return layBallast(level, actor, pos, material, cargo, false);
+        }
+        if (!ballastOpen(state)) return false;
         BlockState ground = level.getBlockState(pos.below());
         return !clearableVegetation(ground) && ground.isFaceSturdy(level, pos.below(), Direction.UP)
             && level.isUnobstructed(material, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())

@@ -3,6 +3,7 @@ package org.ja4.trainmod;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
@@ -258,10 +259,51 @@ final class TerrainWorkGameTest {
                 test.assertTrue(level.getBlockState(pos.below()).is(Blocks.STONE), "Installation preserves the ground below the channel");
             }
             test.assertTrue(driver.getMainHandItem().isEmpty(), "Survival placement spends one item per block");
+            var pipe = floor.above();
+            var beside = pipe.north();
+            level.setBlockAndUpdate(beside.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(beside, Culvert.section(level, beside, Direction.Axis.X));
+            test.assertTrue(level.getBlockState(pipe).getValue(Culvert.OPEN_LEFT)
+                && level.getBlockState(beside).getValue(Culvert.OPEN_RIGHT),
+                "Parallel culverts open into one wide channel");
+            var sharedWall = Block.box(0, 0, 0, 16, 12, 3);
+            test.assertTrue(!net.minecraft.world.phys.shapes.Shapes.joinIsNotEmpty(level.getBlockState(pipe)
+                .getCollisionShape(level, pipe), sharedWall, net.minecraft.world.phys.shapes.BooleanOp.AND),
+                "The shared wall leaves room for a stream to cross sideways");
+            level.removeBlock(beside, false);
+            test.assertTrue(!level.getBlockState(pipe).getValue(Culvert.OPEN_LEFT),
+                "Removing a parallel section closes the exposed side");
+            BuiltInRegistries.BLOCK.getOptional(Identifier.fromNamespaceAndPath("watershed", "stream_bed"))
+                .ifPresent(bed -> regulateStream(test, driver, floor.east(4).south(6), bed));
         } finally {
             level.getServer().getPlayerList().remove(driver);
         }
         test.succeed();
+    }
+
+    private static void regulateStream(GameTestHelper test, net.minecraft.server.level.ServerPlayer driver,
+                                       BlockPos floor, Block bed) {
+        var level = test.getLevel();
+        var rail = floor.above(2);
+        RailwayGameTests.straight(level, rail, 0);
+        RailwayGameTests.straight(level, rail.south(), 0);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = 0; z <= 1; z++) level.setBlockAndUpdate(floor.offset(x, 0, z), bed.defaultBlockState());
+        }
+        level.setBlockAndUpdate(floor.above(), Trainmod.BALLAST.get().defaultBlockState());
+        var cargo = new SimpleContainer(6);
+        cargo.setItem(0, new ItemStack(Trainmod.CULVERT.get().asItem(), 32));
+        TrackWork.ballast(level, driver, rail.below(), 32 * TrackWork.BALLAST_PORTIONS,
+            TrainVehicle.BallastMode.WIDE, List.of(cargo), false);
+        TrackWork.ballast(level, driver, rail.south().below(), 32 * TrackWork.BALLAST_PORTIONS,
+            TrainVehicle.BallastMode.WIDE, List.of(cargo), false);
+        var center = level.getBlockState(floor.above());
+        var shoulder = level.getBlockState(floor.south().above());
+        test.assertTrue(center.is(Trainmod.CULVERT.get()) && shoulder.is(Trainmod.CULVERT.get())
+            && center.getValue(Culvert.AXIS) == Direction.Axis.X && center.getValue(Culvert.OPEN_RIGHT)
+            && shoulder.getValue(Culvert.OPEN_LEFT),
+            "The regulator replaces ballast with adjoining pipes over a wide stream");
+        test.assertTrue(level.getBlockState(floor).is(bed), "The pipe preserves the Watershed bed beneath it");
     }
 
     static void flaggedCulvert(GameTestHelper test) {
@@ -515,6 +557,15 @@ final class TerrainWorkGameTest {
         }
         // The first part is prelaid track. The remainder requires the bore to lay new rail.
         for (int row = 1; row <= 3; row++) RailwayGameTests.straight(level, start.south(row), 0);
+        var stream = BuiltInRegistries.BLOCK.getOptional(Identifier.fromNamespaceAndPath("watershed", "stream_bed"));
+        var streamInCut = start.south(2).east().above();
+        var streamOutside = start.south(2).east(3);
+        stream.ifPresent(bed -> {
+            level.setBlockAndUpdate(streamInCut, bed.defaultBlockState());
+            level.setBlockAndUpdate(streamOutside, bed.defaultBlockState());
+            BuiltInRegistries.BLOCK.getOptional(Identifier.fromNamespaceAndPath("watershed", "stream_fall"))
+                .ifPresent(fall -> level.setBlockAndUpdate(streamInCut.above(), fall.defaultBlockState()));
+        });
         var bore = RailwayGameTests.vehicle(level, TrainVehicle.Kind.TUNNEL_BORE, start.north(2));
         var regulator = RailwayGameTests.vehicle(level, TrainVehicle.Kind.BALLAST_CAR, start.north(5));
         regulator.moveToRail(RailNetwork.advance(level, bore.cursor(), -(bore.kind.length + regulator.kind.length) / 2));
@@ -535,11 +586,24 @@ final class TerrainWorkGameTest {
         bore.supplies.setItem(TrainVehicle.BORE_FUEL_SLOT, new ItemStack(Trainmod.DIESEL_BUCKET.get()));
         test.assertTrue(driver.startRiding(bore), "Board the bore at the submerged approach");
         try {
+            var chest = start.north(2).east(3);
+            level.setBlockAndUpdate(chest, Blocks.CHEST.defaultBlockState());
+            var blocked = TrackWork.finishExcavation(level, driver, bore, chest, java.util.Set.of(chest),
+                new java.util.LinkedHashMap<>(java.util.Map.of(chest, Blocks.AIR.defaultBlockState())), new WorkCargo(),
+                List.of(bore.cargo), java.util.Set.of(), 0);
+            test.assertTrue(blocked != null && blocked.key().equals("bore_block_entity")
+                && level.getBlockState(chest).is(Blocks.CHEST), "The bore leaves ordinary block entities intact");
             for (int tick = 0; tick < 128; tick++) {
                 bore.receiveControls(driver, tick == 0 ? (byte) (TrainControls.WORK | TrainControls.FORWARD) : TrainControls.FORWARD);
                 bore.tick();
             }
-            test.assertTrue(bore.getZ() > start.getZ() + 6, "The bore advances from existing track into a water-filled cut");
+            test.assertTrue(bore.getZ() > start.getZ() + 6,
+                "The bore advances from existing track into a water-filled cut, position " + bore.position());
+            if (stream.isPresent()) {
+                test.assertTrue(level.getBlockState(streamInCut).isAir() && level.getBlockState(streamInCut.above()).isAir()
+                    && level.getBlockState(streamOutside).is(stream.orElseThrow()),
+                    "The bore clears the stream inside the tunnel and preserves the bed outside the cut");
+            }
             test.assertTrue(level.getBlockState(dryBulkhead).isAir(), "The bore removes its temporary cap after the water has drained");
             test.assertTrue(bore.supplies.getItem(TrainVehicle.STONE_SUPPLY).getCount() < 64, "The cut spends cobblestone");
             for (int row = 1; row <= 6; row++) {

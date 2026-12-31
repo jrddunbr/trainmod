@@ -6,19 +6,25 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -27,22 +33,35 @@ import org.jspecify.annotations.Nullable;
 
 final class Culvert extends Block {
     static final EnumProperty<Direction.Axis> AXIS = BlockStateProperties.HORIZONTAL_AXIS;
+    static final BooleanProperty OPEN_LEFT = BooleanProperty.create("open_left");
+    static final BooleanProperty OPEN_RIGHT = BooleanProperty.create("open_right");
     static final TagKey<Block> STREAM_BEDS = TagKey.create(Registries.BLOCK,
         Identifier.fromNamespaceAndPath(Trainmod.ID, "stream_beds"));
     static final TagKey<Block> STREAM_FALLS = TagKey.create(Registries.BLOCK,
         Identifier.fromNamespaceAndPath(Trainmod.ID, "stream_falls"));
+    static final TagKey<Block> STREAMS = TagKey.create(Registries.BLOCK,
+        Identifier.fromNamespaceAndPath(Trainmod.ID, "streams"));
+    private static final ResourceKey<Block> WATERSHED_BED = ResourceKey.create(Registries.BLOCK,
+        Identifier.fromNamespaceAndPath("watershed", "stream_bed"));
+    private static final ResourceKey<Block> WATERSHED_FALL = ResourceKey.create(Registries.BLOCK,
+        Identifier.fromNamespaceAndPath("watershed", "stream_fall"));
     private static final VoxelShape ROOF = box(0, 13, 0, 16, 16, 16);
-    private static final VoxelShape NORTH_SOUTH = Shapes.or(ROOF, box(0, 0, 0, 3, 13, 16), box(13, 0, 0, 16, 13, 16));
-    private static final VoxelShape EAST_WEST = Shapes.or(ROOF, box(0, 0, 0, 16, 13, 3), box(0, 0, 13, 16, 13, 16));
+    private static final VoxelShape LEFT_WALL = box(0, 0, 0, 3, 13, 16);
+    private static final VoxelShape RIGHT_WALL = box(13, 0, 0, 16, 13, 16);
+    private static final List<VoxelShape> NORTH_SOUTH = List.of(Shapes.or(ROOF, LEFT_WALL, RIGHT_WALL),
+        Shapes.or(ROOF, RIGHT_WALL), Shapes.or(ROOF, LEFT_WALL), ROOF);
+    private static final List<VoxelShape> EAST_WEST = NORTH_SOUTH.stream()
+        .map(shape -> Shapes.rotateHorizontal(shape).get(Direction.EAST)).toList();
 
     Culvert(Properties properties) {
         super(properties);
-        registerDefaultState(defaultBlockState().setValue(AXIS, Direction.Axis.Z));
+        registerDefaultState(defaultBlockState().setValue(AXIS, Direction.Axis.Z)
+            .setValue(OPEN_LEFT, false).setValue(OPEN_RIGHT, false));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(AXIS);
+        builder.add(AXIS, OPEN_LEFT, OPEN_RIGHT);
     }
 
     @Override
@@ -53,26 +72,73 @@ final class Culvert extends Block {
         var face = context.getClickedFace();
         var attached = level.getBlockState(pos.relative(face.getOpposite()));
         var axis = face.getAxis().isHorizontal() && attached.is(this) ? attached.getValue(AXIS) : context.getHorizontalDirection().getAxis();
-        return defaultBlockState().setValue(AXIS, axis);
+        return section(level, pos, axis);
     }
 
     @Override
     protected BlockState rotate(BlockState state, Rotation rotation) {
         var direction = Direction.get(Direction.AxisDirection.POSITIVE, state.getValue(AXIS));
-        return state.setValue(AXIS, rotation.rotate(direction).getAxis());
+        var axis = rotation.rotate(direction).getAxis();
+        return orient(state, axis, rotation.rotate(left(state.getValue(AXIS))));
+    }
+
+    @Override
+    protected BlockState mirror(BlockState state, Mirror mirror) {
+        var axis = state.getValue(AXIS);
+        return orient(state, axis, mirror.mirror(left(axis)));
+    }
+
+    private static BlockState orient(BlockState state, Direction.Axis axis, Direction newLeft) {
+        var oriented = state.setValue(AXIS, axis);
+        return newLeft == left(axis) ? oriented
+            : oriented.setValue(OPEN_LEFT, state.getValue(OPEN_RIGHT)).setValue(OPEN_RIGHT, state.getValue(OPEN_LEFT));
+    }
+
+    private static Direction left(Direction.Axis axis) {
+        return axis == Direction.Axis.Z ? Direction.WEST : Direction.NORTH;
+    }
+
+    private static boolean parallel(BlockState state, Direction.Axis axis) {
+        return state.getBlock() instanceof Culvert && state.getValue(AXIS) == axis;
+    }
+
+    static BlockState section(BlockGetter level, BlockPos pos, Direction.Axis axis) {
+        Direction side = left(axis);
+        return Trainmod.CULVERT.get().defaultBlockState().setValue(AXIS, axis)
+            .setValue(OPEN_LEFT, parallel(level.getBlockState(pos.relative(side)), axis))
+            .setValue(OPEN_RIGHT, parallel(level.getBlockState(pos.relative(side.getOpposite())), axis));
+    }
+
+    @Override
+    protected BlockState updateShape(BlockState state, LevelReader level, ScheduledTickAccess ticks, BlockPos pos,
+                                     Direction side, BlockPos neighborPos, BlockState neighbor, RandomSource random) {
+        var axis = state.getValue(AXIS);
+        if (side == left(axis)) return state.setValue(OPEN_LEFT, parallel(neighbor, axis));
+        if (side == left(axis).getOpposite()) return state.setValue(OPEN_RIGHT, parallel(neighbor, axis));
+        return state;
     }
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return state.getValue(AXIS) == Direction.Axis.X ? EAST_WEST : NORTH_SOUTH;
+        int openings = (state.getValue(OPEN_LEFT) ? 1 : 0) + (state.getValue(OPEN_RIGHT) ? 2 : 0);
+        return (state.getValue(AXIS) == Direction.Axis.X ? EAST_WEST : NORTH_SOUTH).get(openings);
     }
 
-    static Direction.@Nullable Axis streamAxis(Level level, BlockPos bed) {
+    static Direction.@Nullable Axis streamAxis(Level level, BlockPos bed, Direction.Axis acrossTrack) {
         boolean eastWest = bedContinues(level, bed.west()) || bedContinues(level, bed.east());
         boolean northSouth = bedContinues(level, bed.north()) || bedContinues(level, bed.south());
-        // Leave bends, junctions and single beds for the player to lay out.
-        if (eastWest == northSouth) return null;
+        if (eastWest && northSouth) return acrossTrack;
+        if (!eastWest && !northSouth) return null;
         return eastWest ? Direction.Axis.X : Direction.Axis.Z;
+    }
+
+    static boolean aboveStreamBed(Level level, BlockPos pos) {
+        return bedContinues(level, pos.below());
+    }
+
+    static boolean streamBlockEntity(BlockState state) {
+        var block = state.getBlock().builtInRegistryHolder();
+        return block.is(WATERSHED_BED) || block.is(WATERSHED_FALL);
     }
 
     private static boolean bedContinues(Level level, BlockPos pos) {
@@ -106,9 +172,8 @@ final class Culvert extends Block {
                             BlockPos marker, int crestWidth, int ballastLimit, List<SimpleContainer> cargo) {
         Direction across = alignment.across();
         var culvert = Trainmod.CULVERT.get();
-        var state = culvert.defaultBlockState().setValue(AXIS, across.getAxis());
         var ballast = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, alignment.rotation());
-        int markerFloor = level.getBlockState(marker.below()) == state ? marker.getY() - 1 : marker.getY();
+        int markerFloor = parallel(level.getBlockState(marker.below()), across.getAxis()) ? marker.getY() - 1 : marker.getY();
         int height = Math.min(center.getY(), markerFloor);
         int halfWidth = center.getY() - height + crestWidth + 1;
         var channel = new BlockPos(center.getX(), height, center.getZ());
@@ -120,7 +185,11 @@ final class Culvert extends Block {
             var pos = channel.relative(across, offset);
             if (!TrackWork.canWorkAt(level, actor, pos) || actor.blockActionRestricted(level, pos, actor.gameMode())) return -1;
             var old = level.getBlockState(pos);
-            if (old == state) continue;
+            var state = section(level, pos, across.getAxis());
+            if (parallel(old, across.getAxis())) {
+                if (old != state) changes.put(pos, state);
+                continue;
+            }
             if (!level.isUnobstructed(state, pos, CollisionContext.empty())) return -1;
             if (old.is(Trainmod.BALLAST.get())) {
                 if (!TrackWork.mayBreak(level, actor, pos, old)) return -1;
