@@ -22,7 +22,7 @@ final class VehiclePaint {
         static Pattern of(VehicleModels.Box source) {
             var panel = source.panel();
             return panel.onTop() ? new Pattern(panel, source.width(), source.length())
-                : new Pattern(panel, source.length(), source.height());
+                : new Pattern(panel, panel == VehicleModels.Panel.BRIDGE_DRAWERS ? source.width() : source.length(), source.height());
         }
 
         int pixelWidth() { return (int) Math.ceil(width * TEXELS_PER_UNIT); }

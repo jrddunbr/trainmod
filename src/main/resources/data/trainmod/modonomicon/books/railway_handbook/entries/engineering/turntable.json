@@ -1,0 +1,23 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/turntable",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.turntable.name",
+  "icon": "trainmod:turntable",
+  "x": 0,
+  "y": 0,
+  "sort_number": 5,
+  "pages": [
+    {
+      "id": "turn_the_train",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.turntable.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.turntable.page1.text"
+    },
+    {
+      "id": "recipe_turntable",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:turntable"
+    }
+  ]
+}

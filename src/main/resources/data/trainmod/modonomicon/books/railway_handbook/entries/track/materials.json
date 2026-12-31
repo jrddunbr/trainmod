@@ -1,0 +1,47 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/materials",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.materials.name",
+  "icon": "trainmod:rail_extruder",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "rail_extruder",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.materials.page1.title",
+      "text": "book.trainmod.railway_handbook.track.materials.page1.text"
+    },
+    {
+      "id": "recipe_rail_extruder",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:rail_extruder",
+      "recipe_id_2": "trainmod:tie_bundle"
+    },
+    {
+      "id": "recipe_tie_bundle_stonecutter",
+      "type": "modonomicon:stonecutting_recipe",
+      "recipe_id_1": "trainmod:tie_bundle_stonecutter",
+      "recipe_id_2": "trainmod:gravel_stonecutter"
+    },
+    {
+      "id": "recipe_ballast",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:ballast"
+    },
+    {
+      "id": "recipe_ballast_stonecutter",
+      "type": "modonomicon:stonecutting_recipe",
+      "recipe_id_1": "trainmod:ballast_stonecutter",
+      "recipe_id_2": "trainmod:nether_ballast_stonecutter"
+    },
+    {
+      "id": "ballast_by_hand",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.materials.page6.title",
+      "text": "book.trainmod.railway_handbook.track.materials.page6.text"
+    }
+  ]
+}

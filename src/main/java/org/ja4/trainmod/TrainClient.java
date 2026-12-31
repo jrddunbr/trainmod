@@ -11,9 +11,11 @@ import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.BlockModelRenderState;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -139,6 +141,7 @@ public final class TrainClient {
                 SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ() + 3));
         }
         boolean ballast = oldState.is(Trainmod.BALLAST.get()) || newState.is(Trainmod.BALLAST.get())
+            || oldState.is(Trainmod.CULVERT.get()) || newState.is(Trainmod.CULVERT.get())
             || BallastSurface.covered(oldState) != BallastSurface.covered(newState)
             || TrackBlock.netherBallasted(oldState) != TrackBlock.netherBallasted(newState)
             || (oldState.getBlock() instanceof Turntable) != (newState.getBlock() instanceof Turntable)
@@ -384,6 +387,7 @@ public final class TrainClient {
         float boreTurn;
         int headlight;
         boolean treecuttersActive;
+        boolean bridgeEngineerActive;
         boolean craneEnabled;
         boolean catenaryLive;
         int craneKits;
@@ -428,6 +432,9 @@ public final class TrainClient {
         private static final RenderType GRAVEL = RenderTypes.entityCutout(Identifier.withDefaultNamespace("textures/block/gravel.png"));
         private static final RenderType COBBLESTONE = RenderTypes.entityCutout(Identifier.withDefaultNamespace("textures/block/cobblestone.png"));
         private static final RenderType DIRT = RenderTypes.entityCutout(Identifier.withDefaultNamespace("textures/block/dirt.png"));
+        private static final RenderType ALEX_SKIN = RenderTypes.entityCutout(
+            Identifier.withDefaultNamespace("textures/entity/player/slim/alex.png"));
+        private static final float ENGINEER_SCALE = 0.65f;
         private static final float BULK_HEIGHT = 5.38f;
         private final Map<Integer, ModelPart> groups;
         private final @Nullable VehicleLettering lettering;
@@ -466,6 +473,7 @@ public final class TrainClient {
         private final MetricEntityModel piston;
         private final List<Map<Integer, ModelPart>> lights;
         private final List<Map<Integer, ModelPart>> treecuttersLantern;
+        private final @Nullable ModelPart bridgeEngineer;
         private final BlockModelRenderState craftingTable;
         private final List<BlockModelRenderState> bunk;
         private final Vec3 cranePivot;
@@ -537,6 +545,7 @@ public final class TrainClient {
             treecuttersLantern = kind == TrainVehicle.Kind.TREECUTTERS_PASSENGER_CAR
                 ? List.of(bakeVehicleCubes(VehicleModels.treecuttersLantern(kind, false)),
                     bakeVehicleCubes(VehicleModels.treecuttersLantern(kind, true))) : List.of();
+            bridgeEngineer = kind == TrainVehicle.Kind.BRIDGE_CAR ? bakeBridgeEngineer() : null;
             boolean crane = kind == TrainVehicle.Kind.CATENARY_CAR;
             cranePivot = crane ? VehicleModels.cranePivot(kind) : Vec3.ZERO;
             craneBoom = crane ? bakeVehicleCubes(VehicleModels.craneBoom(kind)) : Map.of();
@@ -584,6 +593,32 @@ public final class TrainClient {
             pose.translate(-0.31, SleepingBerths.LOWER_BASE, -2.01);
             pose.scale(0.62f, 1.61f, 1);
             bunk.get(2).submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+            pose.popPose();
+        }
+
+        private static ModelPart bakeBridgeEngineer() {
+            var mesh = PlayerModel.createMesh(CubeDeformation.NONE, true);
+            var alex = LayerDefinition.create(mesh, 64, 64).bakeRoot();
+            alex.getChild("head").xRot = 0.12f;
+            for (String arm : List.of("left_arm", "right_arm")) {
+                alex.getChild(arm).xRot = -1.46f;
+            }
+            for (String leg : List.of("left_leg", "right_leg")) {
+                alex.getChild(leg).xRot = -1.13f;
+            }
+            return alex;
+        }
+
+        private void submitBridgeEngineer(VehicleState state, PoseStack pose, SubmitNodeCollector collector) {
+            if (bridgeEngineer == null) return;
+            pose.pushPose();
+            // The vanilla model points down and faces negative Z. Align the seated hips with the chair.
+            pose.translate(0, (VehicleModels.BRIDGE_CHAIR_TOP + 12 * ENGINEER_SCALE) / 16,
+                VehicleModels.BRIDGE_CHAIR_Z * TrainVehicle.Kind.BRIDGE_CAR.length / 40);
+            pose.rotateDegrees(Axis.XP, 180);
+            pose.scale(ENGINEER_SCALE, ENGINEER_SCALE, ENGINEER_SCALE);
+            collector.submitModelPart(bridgeEngineer, pose, ALEX_SKIN, state.lightCoords,
+                OverlayTexture.NO_OVERLAY, null, 0xffffffff, state.outlineColor);
             pose.popPose();
         }
 
@@ -657,6 +692,7 @@ public final class TrainClient {
                 state.containerLayout = train.containerLayout();
                 state.containerLabels = train.containerLabels();
                 state.treecuttersActive = train.treecuttersActive();
+                state.bridgeEngineerActive = train.bridgeEngineerActive();
                 if (!craneBoom.isEmpty()) {
                     state.craneEnabled = train.craneEnabled();
                     state.catenaryLive = train.catenaryLive();
@@ -678,6 +714,7 @@ public final class TrainClient {
         @Override
         protected AABB getBoundingBoxForCulling(T entity, float partial) {
             AABB bounds = super.getBoundingBoxForCulling(entity, partial).inflate(0.5);
+            if (bridgeEngineer != null) bounds = bounds.expandTowards(0, 0.75, 0);
             if (pantographArm != null) return bounds.expandTowards(0, 3.4, 0);
             if (!boreHub.isEmpty()) {
                 var front = Vec3.directionFromRotation(entity.getXRot(), entity.getYRot()).scale(BoreCutter.FRONT_Z);
@@ -704,6 +741,7 @@ public final class TrainClient {
                 pose.translate(0, -CargoStationRenderer.PIVOT, 0);
             }
             submitParts(groups, state, pose, collector);
+            if (state.bridgeEngineerActive && bridgeEngineer != null) submitBridgeEngineer(state, pose, collector);
             if (state.containerLayout != 0) {
                 for (var load : WellCargo.loads(state.containerLayout)) {
                     pose.pushPose();

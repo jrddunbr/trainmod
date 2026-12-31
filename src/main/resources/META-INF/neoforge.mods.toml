@@ -14,7 +14,7 @@ config="trainmod.mixins.json"
 [[dependencies.trainmod]]
 modId="neoforge"
 type="required"
-versionRange="[26.3.0.115,26.4)"
+versionRange="[26.3.0.119,26.4)"
 ordering="NONE"
 side="BOTH"
 [[dependencies.trainmod]]

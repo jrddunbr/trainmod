@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/freight_schedule",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.freight_schedule.name",
+  "icon": "trainmod:freight_schedule",
+  "x": 0,
+  "y": 0,
+  "sort_number": 3,
+  "pages": [
+    {
+      "id": "set_up_a_freight_run",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.freight_schedule.page1.title",
+      "text": "book.trainmod.railway_handbook.service.freight_schedule.page1.text"
+    },
+    {
+      "id": "choose_when_to_depart",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.freight_schedule.page2.title",
+      "text": "book.trainmod.railway_handbook.service.freight_schedule.page2.text"
+    },
+    {
+      "id": "recipe_freight_schedule",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:freight_schedule"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.service.name",
+  "description": "book.trainmod.railway_handbook.service.description",
+  "icon": "trainmod:station_sign",
+  "display_mode": "index",
+  "sort_number": 2
+}

@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:trains/driving",
+  "category": "trainmod:trains",
+  "name": "book.trainmod.railway_handbook.trains.driving.name",
+  "icon": "trainmod:coupler",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "place_and_drive",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.driving.page1.title",
+      "text": "book.trainmod.railway_handbook.trains.driving.page1.text"
+    },
+    {
+      "id": "couple_cars",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.driving.page2.title",
+      "text": "book.trainmod.railway_handbook.trains.driving.page2.text"
+    },
+    {
+      "id": "recipe_coupler",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:coupler"
+    }
+  ]
+}

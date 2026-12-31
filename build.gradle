@@ -73,7 +73,7 @@ group = 'org.ja4.trainmod'
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
-    version = '26.3.0.115'
+    version = '26.3.0.119'
     runs {
         client {
             client()

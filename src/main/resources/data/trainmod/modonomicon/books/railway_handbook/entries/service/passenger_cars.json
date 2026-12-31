@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/passenger_cars",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.passenger_cars.name",
+  "icon": "trainmod:open_passenger_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "onboard",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.passenger_cars.page1.title",
+      "text": "book.trainmod.railway_handbook.service.passenger_cars.page1.text"
+    },
+    {
+      "id": "recipe_open_passenger_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:open_passenger_car",
+      "recipe_id_2": "trainmod:sleeping_car"
+    },
+    {
+      "id": "recipe_security_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:security_car"
+    }
+  ]
+}

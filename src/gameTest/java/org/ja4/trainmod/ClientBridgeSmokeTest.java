@@ -8,6 +8,8 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -21,10 +23,12 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 final class ClientBridgeSmokeTest {
     private static final String SITE = System.getProperty("trainmod.clientBridgeSite");
     private static final List<String> FILES = SITE == null
-        ? List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png", "bridge-wide-diagonal.png")
+        ? List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png", "bridge-wide-diagonal.png",
+            "bridge-car-paused.png", "bridge-car-active.png")
         : List.of("bridge-wide-steel.png", "bridge-steel-truss.png", "bridge-retained-ballast.png");
     private static final BridgeAlignment DIAGONAL = new BridgeAlignment(1, 1);
     private static BlockPos site;
+    private static TrainVehicle bridgeCar;
     private static boolean ready;
     private static boolean started;
     private static int ticks;
@@ -51,11 +55,27 @@ final class ClientBridgeSmokeTest {
         }
         if (!ready) return;
         int tick = ticks++;
+        if (tick == 0 && !ClientDriveSmokeTest.checkCreativeInventory(client)) {
+            LogUtils.getLogger().error("TRAINMOD BRIDGE CLIENT FAILED to populate the railway creative tabs");
+            client.stop();
+            return;
+        }
+
         if (tick < FILES.size() * 80 && tick % 80 == 0) {
             int index = tick / 80;
             server.execute(() -> camera(server.getPlayerList().getPlayer(id), index));
         }
         if (tick < FILES.size() * 80 && tick % 80 == 65) {
+            int index = tick / 80;
+            if (index >= 4) {
+                var cars = client.player.level().getEntitiesOfClass(TrainVehicle.class, new AABB(site.south(11)).inflate(2),
+                    car -> car.kind == TrainVehicle.Kind.BRIDGE_CAR);
+                if (cars.size() != 1 || cars.getFirst().bridgeEngineerActive() != (index == 5)) {
+                    LogUtils.getLogger().error("TRAINMOD BRIDGE CLIENT FAILED to synchronize the bridge engineer");
+                    client.stop();
+                    return;
+                }
+            }
             Screenshot.grab(client.gameDirectory, FILES.get(tick / 80), client.gameRenderer.mainRenderTarget(), 1,
                 message -> LogUtils.getLogger().info("{}", message.getString()));
         }
@@ -143,6 +163,7 @@ final class ClientBridgeSmokeTest {
         if (rail == null) throw new IllegalStateException("Bridge preview has no track");
         car.moveToRail(new RailNetwork.Position(rail, rail.path().length / 2, 1));
         level.addFreshEntity(car);
+        bridgeCar = car;
         player.setGameMode(GameType.SPECTATOR);
     }
 
@@ -152,11 +173,14 @@ final class ClientBridgeSmokeTest {
     }
 
     private static void camera(ServerPlayer player, int index) {
-        var center = Vec3.atCenterOf(index == 3 ? DIAGONAL.row(sampleStart(index), 7) : sampleStart(index).south(12));
+        if (index == 5) bridgeCar.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        var center = index >= 4 ? bridgeCar.position().add(0, 1.0, 0)
+            : Vec3.atCenterOf(index == 3 ? DIAGONAL.row(sampleStart(index), 7) : sampleStart(index).south(12));
         var eye = switch (index) {
             case 0 -> center.add(16, 7, 10);
             case 1 -> center.add(15, 4, 6);
             case 3 -> center.add(13, 8, -13);
+            case 4, 5 -> center.add(3.25, 2.2, 2.9);
             default -> center.add(14, 7, -7);
         };
         var direction = center.subtract(eye);

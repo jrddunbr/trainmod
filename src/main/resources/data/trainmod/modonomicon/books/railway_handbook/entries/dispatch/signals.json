@@ -1,0 +1,41 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:dispatch/signals",
+  "category": "trainmod:dispatch",
+  "name": "book.trainmod.railway_handbook.dispatch.signals.name",
+  "icon": "trainmod:searchlight_signal",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "place_signals",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.signals.page1.title",
+      "text": "book.trainmod.railway_handbook.dispatch.signals.page1.text"
+    },
+    {
+      "id": "redstone_control",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.signals.page2.title",
+      "text": "book.trainmod.railway_handbook.dispatch.signals.page2.text"
+    },
+    {
+      "id": "recipe_searchlight_signal",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:searchlight_signal",
+      "recipe_id_2": "trainmod:color_position_signal"
+    },
+    {
+      "id": "recipe_signal_kit",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:signal_kit",
+      "recipe_id_2": "trainmod:signal_controller"
+    },
+    {
+      "id": "recipe_signal_cabin",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:signal_cabin"
+    }
+  ]
+}

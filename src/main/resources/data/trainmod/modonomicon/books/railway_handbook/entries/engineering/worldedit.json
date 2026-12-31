@@ -1,0 +1,18 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/worldedit",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.worldedit.name",
+  "icon": "trainmod:straight_3_rail",
+  "x": 0,
+  "y": 0,
+  "sort_number": 7,
+  "pages": [
+    {
+      "id": "copy_complete_pieces",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.worldedit.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.worldedit.page1.text"
+    }
+  ]
+}

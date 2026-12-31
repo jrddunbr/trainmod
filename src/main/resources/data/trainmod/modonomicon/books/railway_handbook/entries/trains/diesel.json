@@ -1,0 +1,23 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:trains/diesel",
+  "category": "trainmod:trains",
+  "name": "book.trainmod.railway_handbook.trains.diesel.name",
+  "icon": "trainmod:locomotive",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "fuel_and_drive",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.diesel.page1.title",
+      "text": "book.trainmod.railway_handbook.trains.diesel.page1.text"
+    },
+    {
+      "id": "recipe_locomotive",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:locomotive"
+    }
+  ]
+}

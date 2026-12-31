@@ -85,6 +85,9 @@ final class RailwayGameTests {
         new Case("diagonal_grades", RailwayGameTests::diagonalGrades),
         new Case("data_pack_signal", RailwayGameTests::dataPackSignal),
         new Case("ballast_steps", RailwayGameTests::ballastSteps),
+        new Case("culvert_sections", TerrainWorkGameTest::culvertSections),
+        new Case("flagged_culvert", TerrainWorkGameTest::flaggedCulvert),
+        new Case("ballast_stops_at_abutment", TerrainWorkGameTest::ballastStopsAtAbutment),
         new Case("rail_and_ballast_break_speed", RailwayGameTests::railAndBallastBreakSpeed),
         new Case("ballast_bag", RailwayGameTests::ballastBag),
         new Case("crossovers", RailwayGameTests::crossovers),
@@ -128,6 +131,7 @@ final class RailwayGameTests {
         new Case("survival_steel_river_crossing", TerrainWorkGameTest::steelRiverCrossing),
         new Case("ballast_and_deep_bridge_footings", TerrainWorkGameTest::footings),
         new Case("construction_truss_bridge_island_spacing", TerrainWorkGameTest::trussBridgeIslandSpacing),
+        new Case("construction_flyovers", TerrainWorkGameTest::flyovers),
         new Case("construction_flagged_bridge", TerrainWorkGameTest::flaggedBridge),
         new Case("construction_flag_in_cut", TerrainWorkGameTest::flagInCut),
         new Case("construction_stepped_embankment", TerrainWorkGameTest::steppedEmbankment),
@@ -983,6 +987,20 @@ final class RailwayGameTests {
                 "The ballast matches the same collision profile at either end");
         }
         test.assertTrue(TrackBlock.supported(level, cell.above()), "The crest supports rail");
+        var pipe = Trainmod.CULVERT.get().defaultBlockState().setValue(Culvert.AXIS, Direction.Axis.X);
+        var neighborPipe = cell.east();
+        var outletPipe = cell.west().south();
+        level.setBlockAndUpdate(neighborPipe, pipe);
+        level.setBlockAndUpdate(outletPipe, pipe);
+        var trimmed = ballast.getCollisionShape(level, cell);
+        test.assertTrue(trimmed.max(Direction.Axis.Y, 1.375, 0.5) <= 0
+            && trimmed.max(Direction.Axis.Y, 0.5, 1.375) <= 0
+            && trimmed.max(Direction.Axis.Y, 0.5, -0.375) == 0.75,
+            "Ballast slopes clear the pipe and its outlet while keeping the other shoulders");
+        level.removeBlock(neighborPipe, false);
+        level.removeBlock(outletPipe, false);
+        test.assertTrue(ballast.getCollisionShape(level, cell).max(Direction.Axis.Y, 1.375, 0.5) == 0.75,
+            "Removing the pipe restores the neighboring ballast slopes");
         test.succeed();
     }
 

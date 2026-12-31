@@ -287,6 +287,8 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
         SynchedEntityData.defineId(TrainVehicle.class, Trainmod.RAILCAR_IDENTITY_DATA.get());
     private static final EntityDataAccessor<Integer> CRANE_KITS =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> BRIDGE_ENGINEER_ACTIVE =
+        SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> CRANE_ENABLED =
         SynchedEntityData.defineId(TrainVehicle.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> CATENARY_LIVE =
@@ -364,6 +366,7 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
         builder.define(RAILCAR_IDENTITY, Optional.empty());
         builder.define(CRANE_KITS, 0);
         builder.define(CRANE_ENABLED, false);
+        builder.define(BRIDGE_ENGINEER_ACTIVE, false);
         builder.define(CATENARY_LIVE, false);
         builder.define(CRANE_PLACEMENT, 0L);
         builder.define(FUEL_LEVELS, 0);
@@ -639,6 +642,8 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
     boolean treecuttersActive() { return entityData.get(TREECUTTERS_LANTERN); }
 
     int craneKits() { return entityData.get(CRANE_KITS); }
+
+    boolean bridgeEngineerActive() { return entityData.get(BRIDGE_ENGINEER_ACTIVE); }
 
     boolean craneEnabled() { return entityData.get(CRANE_ENABLED); }
 
@@ -1287,6 +1292,7 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
                 inventoryTitle(Component.translatable("menu.trainmod.ballast_crusher_fuel"))));
         } else if (kind == Kind.BRIDGE_CAR) {
             working = !working;
+            entityData.set(BRIDGE_ENGINEER_ACTIVE, working);
             message(player, working ? "bridge_on" : "bridge_off");
         } else if (kind == Kind.MODEL_60) {
             if (control == VehicleHitboxes.Component.CAB_SEAT) {
@@ -2790,7 +2796,9 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
 
     static boolean ballastSupply(Item item) {
         return ordinaryBallastSupply(item) || item == Items.COBBLESTONE || item == Items.STONE_BRICKS
-            || item == Items.NETHERRACK || item == Trainmod.NETHER_BALLAST.get();
+            || item == FlyoverWork.CONCRETE.getBlock().asItem() || item == FlyoverWork.GRAY_CONCRETE.getBlock().asItem()
+            || item == Items.NETHERRACK
+            || item == Trainmod.NETHER_BALLAST.get() || item == Trainmod.CULVERT.asItem();
     }
 
     static boolean ordinaryBallastSupply(Item item) { return item == Items.GRAVEL || item == Trainmod.BALLAST.asItem(); }
@@ -3584,6 +3592,7 @@ final class TrainVehicle extends VehicleEntity implements Railcar {
         links[0] = input.read("Front", UUIDUtil.CODEC).orElse(null);
         links[1] = input.read("Rear", UUIDUtil.CODEC).orElse(null);
         working = input.getBooleanOr("Working", false);
+        if (kind == Kind.BRIDGE_CAR) entityData.set(BRIDGE_ENGINEER_ACTIVE, working);
         if (treecuttersCrew != null) setTreecuttersActive(working);
         if (catenaryCrew != null) {
             entityData.set(CRANE_ENABLED, working);

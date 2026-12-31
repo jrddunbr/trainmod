@@ -22,9 +22,11 @@ final class BridgeFlag extends HorizontalDirectionalBlock {
     // Two rows per bearing and five clear rows between them.
     static final int HALF_SPAN = 4;
     static final int SPAN = HALF_SPAN * 2 + 1;
-    private static final int MAX_BELOW_RAIL = TrackWork.BALLAST_DEPTH;
+    private static final int BRIDGE_SEARCH_DEPTH = 32;
+    private static final int CULVERT_SEARCH_DEPTH = TrackWork.BALLAST_DEPTH + 1;
     private static final BridgeWork.Design[] DESIGNS = BridgeWork.Design.values();
-    static final IntegerProperty DESIGN = IntegerProperty.create("design", 0, DESIGNS.length - 1);
+    static final int CULVERT = DESIGNS.length;
+    static final IntegerProperty DESIGN = IntegerProperty.create("design", 0, CULVERT);
     private static final VoxelShape OUTLINE = box(1, 0, 1, 15, 15, 15);
 
     BridgeFlag(Properties properties) {
@@ -53,37 +55,74 @@ final class BridgeFlag extends HorizontalDirectionalBlock {
     }
 
     private static @Nullable Span at(Level level, BlockPos track, BridgeAlignment along) {
+        var marker = centerMarker(level, track, along);
+        if (marker == null) marker = markerAt(level, track, along, false);
+        return marker == null ? null : new Span(track, marker, DESIGNS[level.getBlockState(marker).getValue(DESIGN)]);
+    }
+
+    private static @Nullable BlockPos centerMarker(Level level, BlockPos track, BridgeAlignment along) {
+        var alignment = trackAlignment(level, track);
+        if (alignment == null || !along.equals(alignment) && !along.opposite().equals(alignment)) return null;
+        for (int depth = 1; depth <= BRIDGE_SEARCH_DEPTH && track.getY() - depth >= level.getMinY(); depth++) {
+            var pos = track.below(depth);
+            var state = level.getBlockState(pos);
+            if (RailNetwork.isRail(state)) break;
+            if (state.getBlock() instanceof BridgeFlag && state.getValue(DESIGN) != CULVERT) return pos;
+        }
+        return null;
+    }
+
+    static @Nullable BlockPos culvertMarker(Level level, BlockPos track, BridgeAlignment along) {
+        if (along.diagonal() || !(level.getBlockState(track).getBlock() instanceof TrackBlock rail)
+            || !rail.kind.flexibleStraight()) return null;
+        for (int depth = 1; depth <= CULVERT_SEARCH_DEPTH && track.getY() - depth >= level.getMinY(); depth++) {
+            var pos = track.below(depth);
+            var marker = level.getBlockState(pos);
+            if (marker.is(Trainmod.BRIDGE_FLAG.get()) && marker.getValue(DESIGN) == CULVERT) return pos;
+        }
+        return markerAt(level, track, along, true);
+    }
+
+    private static @Nullable BlockPos markerAt(Level level, BlockPos track, BridgeAlignment along, boolean culvert) {
         var across = along.across();
+        int searchDepth = culvert ? CULVERT_SEARCH_DEPTH : BRIDGE_SEARCH_DEPTH;
         for (var face : new Direction[]{across, across.getOpposite()}) {
             var column = track.relative(face.getOpposite());
             if (!level.isLoaded(column)) continue;
             var probe = column.mutable();
-            for (int depth = 0; depth <= MAX_BELOW_RAIL; depth++) {
+            for (int depth = 0; depth <= searchDepth && column.getY() - depth >= level.getMinY(); depth++) {
                 probe.setY(column.getY() - depth);
                 var flag = level.getBlockState(probe);
-                if (!(flag.getBlock() instanceof BridgeFlag)) continue;
+                if (!(flag.getBlock() instanceof BridgeFlag) || (flag.getValue(DESIGN) == CULVERT) != culvert) continue;
                 var facing = flag.getValue(FACING);
-                var target = nearbyTrack(level, probe, facing);
+                var target = nearbyTrack(level, probe, facing, searchDepth);
                 boolean matches = target == null ? depth == 0 && facing == face
                     : track.equals(target.pos()) && (along.equals(target.alignment()) || along.opposite().equals(target.alignment()));
-                if (matches) return new Span(track, probe.immutable(), DESIGNS[flag.getValue(DESIGN)]);
+                if (matches) return probe.immutable();
             }
         }
         return null;
     }
 
-    private static @Nullable NearbyTrack nearbyTrack(Level level, BlockPos marker, Direction preferred) {
-        for (int rise = 0; rise <= MAX_BELOW_RAIL; rise++) {
+    private static @Nullable BridgeAlignment trackAlignment(Level level, BlockPos pos) {
+        var rail = level.getBlockState(pos);
+        if (!(rail.getBlock() instanceof TrackBlock track) || track instanceof CargoStation.Track
+            || !(track.kind.flexibleStraight() || track.kind == TrackGeometry.Kind.DIAGONAL)) return null;
+        return new BridgeAlignment(track.shape(rail).routes().getFirst().tangent(0));
+    }
+
+    private static @Nullable NearbyTrack nearbyTrack(Level level, BlockPos marker, Direction preferred, int searchDepth) {
+        for (int rise = 0; rise <= searchDepth; rise++) {
+            var center = marker.above(rise);
+            var overhead = trackAlignment(level, center);
+            if (overhead != null) return new NearbyTrack(center, overhead, preferred);
             NearbyTrack found = null;
             boolean tied = false;
             for (var facing : Direction.Plane.HORIZONTAL) {
                 var pos = marker.above(rise).relative(facing);
                 if (!level.isLoaded(pos)) continue;
-                var rail = level.getBlockState(pos);
-                if (!(rail.getBlock() instanceof TrackBlock track) || track instanceof CargoStation.Track
-                    || !(track.kind.flexibleStraight() || track.kind == TrackGeometry.Kind.DIAGONAL)) continue;
-                var alignment = new BridgeAlignment(track.shape(rail).routes().getFirst().tangent(0));
-                if (alignment.across().getAxis() != facing.getAxis()) continue;
+                var alignment = trackAlignment(level, pos);
+                if (alignment == null || alignment.across().getAxis() != facing.getAxis()) continue;
                 var candidate = new NearbyTrack(pos, alignment, facing);
                 if (facing == preferred) return candidate;
                 tied = found != null;
@@ -96,7 +135,7 @@ final class BridgeFlag extends HorizontalDirectionalBlock {
 
     static boolean protectsColumn(Level level, BlockPos pos) {
         var probe = pos.mutable();
-        for (int depth = 0; depth <= MAX_BELOW_RAIL; depth++) {
+        for (int depth = 0; depth <= CULVERT_SEARCH_DEPTH; depth++) {
             probe.setY(pos.getY() - depth);
             if (level.getBlockState(probe).getBlock() instanceof BridgeFlag) return true;
         }
@@ -107,7 +146,8 @@ final class BridgeFlag extends HorizontalDirectionalBlock {
     public @Nullable BlockState getStateForPlacement(BlockPlaceContext context) {
         var facing = context.getHorizontalDirection();
         var marker = context.getClickedPos();
-        var target = nearbyTrack(context.getLevel(), marker, facing);
+        if (context.getLevel().getBlockState(marker).is(Culvert.STREAM_FALLS)) return null;
+        var target = nearbyTrack(context.getLevel(), marker, facing, BRIDGE_SEARCH_DEPTH);
         var along = target == null ? new BridgeAlignment(facing.getClockWise()) : target.alignment();
         if (target != null) facing = target.facing();
         var track = target == null ? marker.relative(facing) : target.pos();
@@ -128,9 +168,10 @@ final class BridgeFlag extends HorizontalDirectionalBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (!level.isClientSide() && level.mayInteract(player, pos)) {
-            int design = (state.getValue(DESIGN) + 1) % DESIGNS.length;
+            int design = (state.getValue(DESIGN) + 1) % (CULVERT + 1);
             level.setBlockAndUpdate(pos, state.setValue(DESIGN, design));
-            player.sendOverlayMessage(Component.translatable("message.trainmod.bridge_flag." + DESIGNS[design].id()));
+            String id = design == CULVERT ? "culvert" : DESIGNS[design].id();
+            player.sendOverlayMessage(Component.translatable("message.trainmod.bridge_flag." + id));
         }
         return InteractionResult.SUCCESS;
     }

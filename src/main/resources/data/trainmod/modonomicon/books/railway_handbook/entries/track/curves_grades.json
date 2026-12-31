@@ -1,0 +1,53 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/curves_grades",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.curves_grades.name",
+  "icon": "trainmod:curve_medium_rail",
+  "x": 0,
+  "y": 0,
+  "sort_number": 3,
+  "pages": [
+    {
+      "id": "curves",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.curves_grades.page1.title",
+      "text": "book.trainmod.railway_handbook.track.curves_grades.page1.text"
+    },
+    {
+      "id": "grades",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.curves_grades.page2.title",
+      "text": "book.trainmod.railway_handbook.track.curves_grades.page2.text"
+    },
+    {
+      "id": "recipe_curve_small_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:curve_small_rail",
+      "recipe_id_2": "trainmod:curve_medium_rail"
+    },
+    {
+      "id": "recipe_curve_large_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:curve_large_rail",
+      "recipe_id_2": "trainmod:curve_medium_grade_rail"
+    },
+    {
+      "id": "recipe_curve_large_grade_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:curve_large_grade_rail",
+      "recipe_id_2": "trainmod:grade_6_rail"
+    },
+    {
+      "id": "recipe_grade_8_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:grade_8_rail",
+      "recipe_id_2": "trainmod:grade_12_rail"
+    },
+    {
+      "id": "recipe_grade_16_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:grade_16_rail"
+    }
+  ]
+}

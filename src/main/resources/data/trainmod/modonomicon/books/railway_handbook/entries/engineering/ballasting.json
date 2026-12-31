@@ -1,0 +1,30 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/ballasting",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.ballasting.name",
+  "icon": "trainmod:ballast_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "run_the_regulator",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.ballasting.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.ballasting.page1.text"
+    },
+    {
+      "id": "crush_and_retain",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.ballasting.page2.title",
+      "text": "book.trainmod.railway_handbook.engineering.ballasting.page2.text"
+    },
+    {
+      "id": "recipe_ballast_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:ballast_car",
+      "recipe_id_2": "trainmod:ballast_crusher"
+    }
+  ]
+}

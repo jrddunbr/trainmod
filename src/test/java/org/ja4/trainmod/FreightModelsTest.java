@@ -189,7 +189,7 @@ final class FreightModelsTest {
             var region = VehiclePaint.REGIONS.get(pattern);
             float u0 = face.panelU(box.x(), box.z()), u1 = face.panelU(box.x() + box.width(), box.z() + box.length());
             float v0 = face.panelV(box.y(), box.z()), v1 = face.panelV(box.y() + box.height(), box.z() + box.length());
-            float u = (face.panel().onTop() ? box.width() : box.length()) * VehiclePaint.TEXELS_PER_UNIT;
+            float u = (face.direction().getAxis() == Direction.Axis.X ? box.length() : box.width()) * VehiclePaint.TEXELS_PER_UNIT;
             float v = (face.panel().onTop() ? box.length() : box.height()) * VehiclePaint.TEXELS_PER_UNIT;
             assertEquals(u, Math.abs(region.u(u1) - region.u(u0)) * VehiclePaint.ATLAS_WIDTH, 0.0001, face.panel().name());
             assertEquals(v, Math.abs(region.v(v1) - region.v(v0)) * VehiclePaint.ATLAS_HEIGHT, 0.0001, face.panel().name());

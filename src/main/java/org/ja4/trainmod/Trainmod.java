@@ -2,7 +2,10 @@ package org.ja4.trainmod;
 
 import org.ja4.trainmod.api.TracksideEquipment;
 
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.JsonOps;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +32,7 @@ import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.common.NeoForge;
@@ -121,7 +125,9 @@ public final class Trainmod {
 
     static final DeferredBlock<RailwayBlocks.Ballast> BALLAST =
         BLOCKS.registerBlock("ballast", RailwayBlocks.Ballast::new,
-            p -> p.mapColor(MapColor.STONE).strength(0.5f, 0.7f).sound(SoundType.GRAVEL).noOcclusion());
+            p -> p.mapColor(MapColor.STONE).strength(0.5f, 0.7f).sound(SoundType.GRAVEL).noOcclusion().dynamicShape());
+    static final DeferredBlock<Culvert> CULVERT = BLOCKS.registerBlock("culvert", Culvert::new,
+        p -> p.mapColor(MapColor.STONE).strength(1.8f, 6).sound(SoundType.STONE).requiresCorrectToolForDrops().noOcclusion());
     static final DeferredBlock<CrossingDeck> CROSSING_FLAT = BLOCKS.registerBlock("crossing_flat",
         p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion().dynamicShape());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
@@ -256,6 +262,8 @@ public final class Trainmod {
     static final DeferredItem<Item> TIE_BUNDLE = ITEMS.registerSimpleItem("tie_bundle");
     static final DeferredItem<Item> TRACK_SCRAP = ITEMS.registerSimpleItem("track_scrap");
     static final DeferredBlock<BridgeFlag> BRIDGE_FLAG = BLOCKS.registerBlock("bridge_flag", BridgeFlag::new,
+        p -> p.strength(0.5f).sound(SoundType.WOOD).noCollision().noOcclusion());
+    static final DeferredBlock<FlyoverFlag> FLYOVER_FLAG = BLOCKS.registerBlock("flyover_flag", FlyoverFlag::new,
         p -> p.strength(0.5f).sound(SoundType.WOOD).noCollision().noOcclusion());
     static final DeferredBlock<RailwayBlocks.Stand> STAND =
         BLOCKS.registerBlock("switch_stand", RailwayBlocks.Stand::new, p -> p.strength(1.5f).noOcclusion().noCollision());
@@ -412,6 +420,7 @@ public final class Trainmod {
 
     static {
         ITEMS.registerSimpleBlockItem(BALLAST);
+        ITEMS.registerSimpleBlockItem(CULVERT);
         ITEMS.registerSimpleBlockItem(PRESENT);
         ITEMS.registerItem("christmas_tree", p -> new ChristmasTree.Kit(CHRISTMAS_TREE.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerSimpleBlockItem(SLEIGH);
@@ -435,6 +444,7 @@ public final class Trainmod {
         ITEMS.registerSimpleBlockItem(CROSSING_RAMP);
         ITEMS.registerSimpleBlockItem(CROSSING_GATE);
         ITEMS.registerSimpleBlockItem(BRIDGE_FLAG);
+        ITEMS.registerSimpleBlockItem(FLYOVER_FLAG);
         ITEMS.registerItem(STAND.getId().getPath(), p -> new net.minecraft.world.item.BlockItem(STAND.get(),
             EquipmentTypes.kit(p, TracksideEquipment.SWITCH_MOTOR, EquipmentTypes.DEFAULT)));
         ITEMS.registerSimpleBlockItem(CTC_BOARD);
@@ -492,9 +502,16 @@ public final class Trainmod {
     private static void creativeTabs() {
         tab("railway", TRACK_ITEMS.get(TrackGeometry.Kind.STRAIGHT))
             .displayItems((parameters, output) -> {
+                if (ModList.get().isLoaded("modonomicon")) {
+                    var book = JsonParser.parseString("""
+                        {"id":"modonomicon:modonomicon","components":{"modonomicon:book_id":"trainmod:railway_handbook"}}
+                        """);
+                    ItemStack.CODEC.parse(parameters.holders().createSerializationContext(JsonOps.INSTANCE), book)
+                        .resultOrPartial(LogUtils.getLogger()::warn).ifPresent(output::accept);
+                }
                 TrackGeometry.Kind.KITS.forEach(kind -> output.accept(TRACK_ITEMS.get(kind)));
-                for (var item : List.<ItemLike>of(STAND, BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER, BRIDGE_FLAG,
-                    CROSSING_FLAT, CROSSING_RAMP, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
+                for (var item : List.<ItemLike>of(STAND, BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER, BRIDGE_FLAG, FLYOVER_FLAG,
+                    CROSSING_FLAT, CROSSING_RAMP, CULVERT, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
                     CLOCKWISE_ASCENDING_HELIX, DESCENDING_HELIX, COUNTERCLOCKWISE_DESCENDING_HELIX,
                     RAIL_EXTRUDER, RAIL, TIE_BUNDLE, TRACK_SCRAP)) output.accept(item);
                 EquipmentTypes.addVariants(TracksideEquipment.SWITCH_MOTOR, STAND.get().asItem(), parameters.holders(), output);

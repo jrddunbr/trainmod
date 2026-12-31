@@ -144,6 +144,15 @@ public final class TrainAssets {
         item("nether_ballast", "block/nether_ballast_item");
         generatedItem("ballast_bag");
 
+        model("culvert", Map.of("concrete", STATION_CONCRETE, "particle", STATION_CONCRETE),
+            List.of(cube(0, 13, 0, 16, 16, 16, "concrete"), cube(0, 0, 0, 3, 13, 16, "concrete"),
+                cube(13, 0, 0, 16, 13, 16, "concrete")));
+        write("assets/trainmod/blockstates/culvert.json", Map.of("variants", Map.of(
+            "axis=z", ref("culvert"), "axis=x", Map.of("model", "trainmod:block/culvert", "y", 90))));
+        item("culvert", "block/culvert");
+        loot("culvert", "trainmod:culvert");
+        recipe("culvert", 4, List.of(" C ", "C C", " C "), Map.of("C", "#c:concretes"));
+
         texture("block/white_enamel", 0xe3dcc5, 16);
         texture("block/red_enamel", 0xbe2f2b, 16);
         model("signal_retired", Map.of("metal", "trainmod:block/cast_iron", "glass", "trainmod:block/red_enamel",
@@ -191,7 +200,7 @@ public final class TrainAssets {
             "trainmod:fuel_generator", "trainmod:transformer_bank", "trainmod:transmission_extension", "trainmod:bore_bulkhead",
             "trainmod:station_platform", "trainmod:station_platform_edge", "trainmod:stone_station_platform",
             "trainmod:stone_station_platform_edge", "trainmod:station_lamp", "trainmod:turntable", "trainmod:decapost",
-            "trainmod:crossing_ramp", "trainmod:crossing_flat", "trainmod:crossing_gate")));
+            "trainmod:crossing_ramp", "trainmod:crossing_flat", "trainmod:crossing_gate", "trainmod:culvert")));
     }
 
     private void turntable() throws IOException {
@@ -611,6 +620,7 @@ public final class TrainAssets {
         signalCabin();
         bridgeModels();
         bridgeFlag();
+        flyoverFlag();
         catenaryTowers();
         for (String id : List.of("wood_trestle", "steel_girder", "stone_arch", "catenary_single",
             "catenary_double", "catenary_gantry")) {
@@ -1037,17 +1047,40 @@ public final class TrainAssets {
     private void bridgeFlag() throws IOException {
         String id = "bridge_flag";
         var variants = new LinkedHashMap<String, Object>();
-        var colors = List.of("white_wool", "yellow_wool", "red_wool");
-        for (var design : BridgeWork.Design.values()) {
-            String name = id + "_" + design.id();
-            model(name, Map.of("pole", "minecraft:block/spruce_planks", "flag", "minecraft:block/" + colors.get(design.ordinal()),
+        var designs = new ArrayList<>(java.util.Arrays.stream(BridgeWork.Design.values()).map(BridgeWork.Design::id).toList());
+        designs.add("culvert");
+        var colors = List.of("white_wool", "yellow_wool", "red_wool", "light_blue_wool");
+        for (int design = 0; design < designs.size(); design++) {
+            String name = id + "_" + designs.get(design);
+            model(name, Map.of("pole", "minecraft:block/spruce_planks", "flag", "minecraft:block/" + colors.get(design),
                 "particle", "minecraft:block/spruce_planks"),
                 List.of(cube(7, 0, 7, 9, 15, 9, "pole"), cube(9, 9, 7.6, 15, 15, 8.4, "flag"),
                     cube(15, 11, 7.6, 16, 15, 8.4, "flag")));
-            variants.putAll(stationFacing(name, "design=" + design.ordinal() + ","));
+            variants.putAll(stationFacing(name, "design=" + design + ","));
         }
         write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
         item(id, "block/" + id + "_steel");
+        loot(id, "trainmod:" + id);
+    }
+
+    private void flyoverFlag() throws IOException {
+        String id = "flyover_flag";
+        var variants = new LinkedHashMap<String, Object>();
+        for (boolean covered : new boolean[]{false, true}) {
+            for (var orientation : FlyoverFlag.Angle.values()) {
+                int angle = orientation.ordinal();
+                String name = id + "_" + (covered ? "covered_" : "bridge_") + orientation.id();
+                var stripe = cube(11.5, 8.5, 7.25, 13.5, 14.5, 8.75, "stripe");
+                stripe.put("rotation", Map.of("origin", vector(12.5, 11.5, 8), "z", (angle - 1) * 45));
+                model(name, Map.of("pole", "minecraft:block/dark_oak_planks",
+                    "flag", "minecraft:block/" + (covered ? "purple_wool" : "orange_wool"),
+                    "stripe", "minecraft:block/white_wool", "particle", "minecraft:block/dark_oak_planks"),
+                    List.of(cube(7, 0, 7, 9, 15, 9, "pole"), cube(9, 8, 7.5, 16, 15, 8.5, "flag"), stripe));
+                variants.putAll(stationFacing(name, "angle=" + angle + ",covered=" + covered + ","));
+            }
+        }
+        write("assets/trainmod/blockstates/" + id + ".json", Map.of("variants", variants));
+        item(id, "block/flyover_flag_covered_perpendicular");
         loot(id, "trainmod:" + id);
     }
 
@@ -1234,8 +1267,33 @@ public final class TrainAssets {
             case TENDER_COAL -> 112 + Math.floorMod(x / 4 * 17 ^ y / 2 * 41, 112) + 4 * noise;
             case TENDER_SIDE -> v > 0.55 && v < 0.97 ? 242 : 194;
             case TANK_SIDE, TANK_TOP -> tankPaint(pattern.panel(), u, v, y);
+            case BRIDGE_BLUEPRINT -> bridgeBlueprint(u, v, x, y, noise);
+            case BRIDGE_DRAWERS -> bridgeDrawers(u, v, noise);
         };
         return pattern.panel().fullColor() ? 0xff000000 | paint : grey(Math.clamp(paint + noise, 0, 255));
+    }
+
+    private static int bridgeBlueprint(double u, double v, int x, int y, int noise) {
+        if (u < 0.055 || u > 0.945 || v < 0.09 || v > 0.91) return noise > 0 ? 0x77563f : 0x71503a;
+        if (u < 0.11 || u > 0.89 || v < 0.14 || v > 0.86) return 0xcad9d5;
+        if (u > 0.16 && u < 0.84) {
+            double bay = (u - 0.16) * (4 / 0.68) % 1;
+            double brace = 0.37 + 0.18 * (1 - Math.abs(2 * bay - 1));
+            if (Math.abs(v - 0.37) < 0.027 || Math.abs(v - 0.55) < 0.024 || Math.abs(v - brace) < 0.022
+                || v > 0.55 && v < 0.65 && (bay < 0.16 || bay > 0.84)) return 0xd6eeea;
+        }
+        if (u > 0.59 && u < 0.83 && Math.abs(v - 0.75) < 0.027) return 0xa3d4df;
+        return x % 3 == 0 || y % 4 == 0 ? 0x306a9f : 0x1b4f84;
+    }
+
+    private static int bridgeDrawers(double u, double v, int noise) {
+        if (u < 0.08 || u > 0.92 || v < 0.04 || v > 0.96) return 0x4f544e;
+        double drawer = (v - 0.04) * (3 / 0.92) % 1;
+        if (drawer < 0.13) return 0x444944;
+        if (drawer < 0.27) return 0x91958a;
+        if (u > 0.32 && u < 0.67 && drawer > 0.40 && drawer < 0.63) return 0xc4c7bc;
+        if (u > 0.69 && u < 0.88 && drawer > 0.67 && drawer < 0.90) return 0xdcd4ba;
+        return noise > 0 ? 0x6f746a : 0x666b62;
     }
 
     private static int tankPaint(VehicleModels.Panel panel, double u, double v, int row) {
@@ -1945,6 +2003,8 @@ public final class TrainAssets {
         recipe("ballast_car", 1, List.of(" H ", "PFP"), Map.of("H", "hopper", "P", "piston", "F", "trainmod:flatcar"));
         recipe("ballast_crusher", 1, List.of(" H ", "PBP", " F "), Map.of("H", "hopper", "P", "piston",
             "B", "blast_furnace", "F", "trainmod:flatcar"));
+        recipe("flyover_flag", 4, List.of("SW", "SC"),
+            Map.of("S", "stick", "W", "#minecraft:wool", "C", "#trainmod:flyover_flag_materials"));
         recipe("bridge_flag", 4, List.of("SW", "S "), Map.of("S", "stick", "W", "#minecraft:wool"));
         recipe("bridge_car", 1, List.of("IPI", "BFB"), Map.of("I", "iron_ingot", "P", "piston",
             "B", "stone_bricks", "F", "trainmod:long_flatcar"));

@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.trains.name",
+  "description": "book.trainmod.railway_handbook.trains.description",
+  "icon": "trainmod:locomotive",
+  "display_mode": "index",
+  "sort_number": 1
+}

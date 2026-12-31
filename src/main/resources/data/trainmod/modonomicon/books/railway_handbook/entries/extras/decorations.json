@@ -1,0 +1,36 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:extras/decorations",
+  "category": "trainmod:extras",
+  "name": "book.trainmod.railway_handbook.extras.decorations.name",
+  "icon": "trainmod:wreath",
+  "x": 0,
+  "y": 0,
+  "sort_number": 1,
+  "pages": [
+    {
+      "id": "decorate_a_station",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.extras.decorations.page1.title",
+      "text": "book.trainmod.railway_handbook.extras.decorations.page1.text"
+    },
+    {
+      "id": "recipe_christmas_tree",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:christmas_tree",
+      "recipe_id_2": "trainmod:sleigh"
+    },
+    {
+      "id": "recipe_present",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:present",
+      "recipe_id_2": "trainmod:wreath"
+    },
+    {
+      "id": "recipe_wreath_crate",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:wreath_crate",
+      "recipe_id_2": "trainmod:unpack_wreath_crate"
+    }
+  ]
+}

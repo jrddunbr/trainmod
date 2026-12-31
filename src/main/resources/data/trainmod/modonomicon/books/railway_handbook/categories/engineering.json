@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.engineering.name",
+  "description": "book.trainmod.railway_handbook.engineering.description",
+  "icon": "trainmod:tunnel_bore",
+  "display_mode": "index",
+  "sort_number": 4
+}

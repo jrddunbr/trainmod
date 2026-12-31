@@ -1,0 +1,30 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/helix",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.helix.name",
+  "icon": "trainmod:ascending_helix_blueprint",
+  "x": 0,
+  "y": 0,
+  "sort_number": 5,
+  "pages": [
+    {
+      "id": "build_a_helix",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.helix.page1.title",
+      "text": "book.trainmod.railway_handbook.track.helix.page1.text"
+    },
+    {
+      "id": "recipe_ascending_helix_blueprint",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:ascending_helix_blueprint",
+      "recipe_id_2": "trainmod:clockwise_ascending_helix_blueprint"
+    },
+    {
+      "id": "recipe_descending_helix_blueprint",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:descending_helix_blueprint",
+      "recipe_id_2": "trainmod:counterclockwise_descending_helix_blueprint"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:dispatch/crossings",
+  "category": "trainmod:dispatch",
+  "name": "book.trainmod.railway_handbook.dispatch.crossings.name",
+  "icon": "trainmod:crossing_gate",
+  "x": 0,
+  "y": 0,
+  "sort_number": 3,
+  "pages": [
+    {
+      "id": "build_the_road_deck",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.crossings.page1.title",
+      "text": "book.trainmod.railway_handbook.dispatch.crossings.page1.text"
+    },
+    {
+      "id": "gate_the_crossing",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.crossings.page2.title",
+      "text": "book.trainmod.railway_handbook.dispatch.crossings.page2.text"
+    },
+    {
+      "id": "recipe_crossing_ramp",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:crossing_ramp",
+      "recipe_id_2": "trainmod:crossing_flat"
+    },
+    {
+      "id": "recipe_crossing_gate",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:crossing_gate"
+    }
+  ]
+}

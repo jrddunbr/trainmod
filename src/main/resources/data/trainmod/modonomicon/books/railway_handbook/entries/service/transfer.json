@@ -1,0 +1,48 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/transfer",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.transfer.name",
+  "icon": "trainmod:gondola_loader",
+  "x": 0,
+  "y": 0,
+  "sort_number": 4,
+  "pages": [
+    {
+      "id": "overhead_and_rotary",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.transfer.page1.title",
+      "text": "book.trainmod.railway_handbook.service.transfer.page1.text"
+    },
+    {
+      "id": "docks_and_side_loaders",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.transfer.page2.title",
+      "text": "book.trainmod.railway_handbook.service.transfer.page2.text"
+    },
+    {
+      "id": "filter_cargo",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.transfer.page3.title",
+      "text": "book.trainmod.railway_handbook.service.transfer.page3.text"
+    },
+    {
+      "id": "recipe_gondola_loader",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:gondola_loader",
+      "recipe_id_2": "trainmod:rotary_unloader"
+    },
+    {
+      "id": "recipe_wood_loading_dock",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:wood_loading_dock",
+      "recipe_id_2": "trainmod:stone_loading_dock"
+    },
+    {
+      "id": "recipe_side_loader",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:side_loader",
+      "recipe_id_2": "trainmod:side_unloader"
+    }
+  ]
+}

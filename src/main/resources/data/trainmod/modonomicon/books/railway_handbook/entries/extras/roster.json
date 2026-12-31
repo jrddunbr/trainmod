@@ -1,0 +1,24 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:extras/roster",
+  "category": "trainmod:extras",
+  "name": "book.trainmod.railway_handbook.extras.roster.name",
+  "icon": "trainmod:roster",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "register_rolling_stock",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.extras.roster.page1.title",
+      "text": "book.trainmod.railway_handbook.extras.roster.page1.text"
+    },
+    {
+      "id": "recipe_railroad_watch",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:railroad_watch",
+      "recipe_id_2": "trainmod:roster"
+    }
+  ]
+}

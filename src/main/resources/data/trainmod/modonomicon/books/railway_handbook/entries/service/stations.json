@@ -1,0 +1,58 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/stations",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.stations.name",
+  "icon": "trainmod:station_platform",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "build_a_station",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.stations.page1.title",
+      "text": "book.trainmod.railway_handbook.service.stations.page1.text"
+    },
+    {
+      "id": "ride_a_train",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.stations.page2.title",
+      "text": "book.trainmod.railway_handbook.service.stations.page2.text"
+    },
+    {
+      "id": "recipe_station_sign",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:station_sign",
+      "recipe_id_2": "trainmod:ticket_booth"
+    },
+    {
+      "id": "recipe_station_platform",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:station_platform",
+      "recipe_id_2": "trainmod:station_platform_edge"
+    },
+    {
+      "id": "recipe_dark_wood_station_platform",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:dark_wood_station_platform",
+      "recipe_id_2": "trainmod:dark_wood_station_platform_edge"
+    },
+    {
+      "id": "recipe_stone_station_platform_stonecutter",
+      "type": "modonomicon:stonecutting_recipe",
+      "recipe_id_1": "trainmod:stone_station_platform_stonecutter"
+    },
+    {
+      "id": "recipe_stone_station_platform_edge",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:stone_station_platform_edge",
+      "recipe_id_2": "trainmod:station_bench"
+    },
+    {
+      "id": "recipe_station_lamp",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:station_lamp"
+    }
+  ]
+}
