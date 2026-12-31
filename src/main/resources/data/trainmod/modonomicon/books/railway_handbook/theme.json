@@ -1,0 +1,11 @@
+{
+  "id": "trainmod:railway_handbook",
+  "layout": {
+    "book_text_offset_x": 5,
+    "book_text_offset_y": 6,
+    "book_text_offset_width": -10,
+    "book_text_offset_height": -10,
+    "index_text_offset_x": 5,
+    "index_text_offset_width": -10
+  }
+}
