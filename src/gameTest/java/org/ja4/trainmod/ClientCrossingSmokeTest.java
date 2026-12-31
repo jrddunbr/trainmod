@@ -174,9 +174,10 @@ final class ClientCrossingSmokeTest {
         }
         RailwayGameTests.piece(level, center.offset(-5, 0, -5), TrackGeometry.Kind.STRAIGHT_12, 14, true);
         var ramp = Trainmod.CROSSING_RAMP.get().defaultBlockState();
+        var spruceRamp = Trainmod.SPRUCE_CROSSING_RAMP.get().defaultBlockState();
         for (int lane = 0; lane <= 1; lane++) {
             var track = center.offset(lane, 0, lane);
-            level.setBlockAndUpdate(track.offset(-1, 0, 1), CrossingHeading.NORTH_EAST.apply(ramp));
+            level.setBlockAndUpdate(track.offset(-1, 0, 1), CrossingHeading.NORTH_EAST.apply(spruceRamp));
             level.setBlockAndUpdate(track.offset(1, 0, -1), CrossingHeading.SOUTH_WEST.apply(ramp));
         }
         var gate = Trainmod.CROSSING_GATE.get().defaultBlockState().setValue(CrossingGate.LENGTH, 2);

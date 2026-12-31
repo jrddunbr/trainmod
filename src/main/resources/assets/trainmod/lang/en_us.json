@@ -1,6 +1,7 @@
 {
   "block.trainmod.crossing_flat": "Railroad Crossing Flat",
   "block.trainmod.crossing_ramp": "Railroad Crossing Ramp",
+  "block.trainmod.spruce_crossing_ramp": "Spruce Railroad Crossing Ramp",
   "block.trainmod.crossing_gate": "Railroad Crossing Gate",
   "message.trainmod.crossing_gate_length": "Crossing gate length: %s blocks",
   "message.trainmod.signal_controller_aspect": "Signal Controller · %s",
@@ -123,6 +124,7 @@
   "tooltip.trainmod.usage.wide_steel_girder": "Face along a straight or diagonal span to\nplace the wide deck. Lay track along its center.",
   "tooltip.trainmod.usage.crossing_flat": "Place at rail height between two parallel\ntracks to extend the road across both.",
   "tooltip.trainmod.usage.crossing_ramp": "Place at rail height on either approach,\nfacing uphill toward the rails.",
+  "tooltip.trainmod.usage.spruce_crossing_ramp": "Place at rail height on either approach,\nfacing uphill toward the rails.",
   "tooltip.trainmod.usage.crossing_gate": "Place beside the approach with the arm over\nthe road. Sneak-use the mast with an empty\nhand to change the arm length.",
   "tooltip.trainmod.usage.switch_stand": "Place beside the first rail block of a\nturnout. Use the stand to throw the points.",
   "tooltip.trainmod.usage.signal_cabin": "Use to open the door. Crouch to enter.",

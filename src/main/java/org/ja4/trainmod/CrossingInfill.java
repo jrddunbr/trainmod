@@ -11,7 +11,7 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
-/** Joins the corners of diagonal deck cells with concrete in the intervening half-blocks. */
+/** Joins the corners of diagonal deck cells in the intervening half-blocks. */
 final class CrossingInfill {
     private static final double TOP = CrossingDeck.HEIGHT / 16;
     private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
@@ -29,10 +29,21 @@ final class CrossingInfill {
         }
     }
 
-    record Patch(BlockPos offset, int edges, List<Vec3> outline, double centerHeight) {
+    record Patch(BlockPos offset, int edges, List<Vec3> outline, double centerHeight,
+                 List<CrossingDeck.DeckPanels> cuts) {
         void faces(CrossingDeck.Face face) {
             Vec3 shift = Vec3.atLowerCornerOf(offset);
-            Vec3 center = shift.add(0, centerHeight, 0);
+            Vec3 center = new Vec3(0, centerHeight, 0);
+            if (!cuts.isEmpty()) {
+                CrossingDeck.Face shifted = (a, b, c, d) -> face.add(a.add(shift), b.add(shift), c.add(shift), d.add(shift));
+                for (int i = 0; i < 4; i++) {
+                    if (!contains(edges, i)) continue;
+                    var triangle = List.of(outline.get((i + 3) % 4), center, outline.get(i));
+                    for (var panel : CrossingDeck.clearPanels(triangle, cuts)) CrossingDeck.prism(shifted, panel, 0);
+                }
+                return;
+            }
+            center = center.add(shift);
             for (int i = 0; i < 4; i++) {
                 if (!contains(edges, i)) continue;
                 Vec3 a = outline.get((i + 3) % 4).add(shift);
@@ -55,7 +66,8 @@ final class CrossingInfill {
         for (var side : SIDES) {
             var patch = patch(level, pos, side);
             if (patch == null) continue;
-            result = Shapes.or(result, SHAPES[patch.edges].move(side.getStepX(), 0, side.getStepZ()));
+            var shape = CrossingDeck.clearCollision(SHAPES[patch.edges], patch.cuts);
+            result = Shapes.or(result, shape.move(side.getStepX(), 0, side.getStepZ()));
         }
         return result;
     }
@@ -105,12 +117,13 @@ final class CrossingInfill {
             }
             outline[i] = corner.with(Direction.Axis.Y, count == 0 ? 0 : sum / count);
         }
-        return new Patch(gap.subtract(owner), edges, List.of(outline), height / Integer.bitCount(edges));
+        return new Patch(gap.subtract(owner), edges, List.of(outline), height / Integer.bitCount(edges),
+            CrossingDeck.clearancePanels(level, gap));
     }
 
     private static @Nullable Surface surface(BlockGetter level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
-        if (state.getBlock() == Trainmod.CROSSING_RAMP.get()) {
+        if (state.getBlock() instanceof CrossingDeck.Ramp) {
             var ramp = CrossingHeading.of(state);
             return ramp.diagonal() ? new Surface(ramp) : null;
         }

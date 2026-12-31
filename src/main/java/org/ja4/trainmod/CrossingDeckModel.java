@@ -3,6 +3,7 @@ package org.ja4.trainmod;
 import com.mojang.serialization.MapCodec;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -34,8 +35,11 @@ final class CrossingDeckModel extends DelegateBlockStateModel {
     @Override
     public void collectParts(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random,
                              List<BlockStateModelPart> parts) {
-        delegate.collectParts(level, pos, state, random, parts);
-        addInfill(level, pos, delegate.particleMaterial(level, pos, state), parts);
+        var surface = delegate.particleMaterial(level, pos, state);
+        var cuts = CrossingDeck.clearancePanels(level, pos);
+        if (cuts.isEmpty()) delegate.collectParts(level, pos, state, random, parts);
+        else addSurface(surface, parts, face -> CrossingDeck.approachFaces(state, cuts, face));
+        addInfill(level, pos, surface, parts);
     }
 
     @Override
@@ -43,16 +47,20 @@ final class CrossingDeckModel extends DelegateBlockStateModel {
         return null;
     }
 
-    static void addInfill(BlockAndTintGetter level, BlockPos pos, Material.Baked concrete, List<BlockStateModelPart> parts) {
-        var material = BakedQuad.MaterialInfo.of(concrete, concrete.sprite().transparency(), -1, null, 0, false);
-        List<BakedQuad> quads = new ArrayList<>();
-        CrossingInfill.patches(level, pos, patch -> patch.faces((a, b, c, d) ->
-            SurfaceUv.face(a, b, c, d, 0, 0,
-                (p, q, r, s) -> quads.add(BakedSurface.quad(p, q, r, s, new Vec3(-0.5, 0, -0.5), material, null)))));
-        if (!quads.isEmpty()) parts.add(new InfillPart(List.copyOf(quads), concrete, material.flags()));
+    static void addInfill(BlockAndTintGetter level, BlockPos pos, Material.Baked surface, List<BlockStateModelPart> parts) {
+        addSurface(surface, parts, face -> CrossingInfill.patches(level, pos, patch -> patch.faces(face)));
     }
 
-    private record InfillPart(List<BakedQuad> quads, Material.Baked particleMaterial, int materialFlags) implements BlockStateModelPart {
+    private static void addSurface(Material.Baked surface, List<BlockStateModelPart> parts, Consumer<CrossingDeck.Face> faces) {
+        var material = BakedQuad.MaterialInfo.of(surface, surface.sprite().transparency(), -1, null, 0, false);
+        List<BakedQuad> quads = new ArrayList<>();
+        faces.accept((a, b, c, d) ->
+            SurfaceUv.face(a, b, c, d, 0, 0,
+                (p, q, r, s) -> quads.add(BakedSurface.quad(p, q, r, s, new Vec3(-0.5, 0, -0.5), material, null))));
+        if (!quads.isEmpty()) parts.add(new DeckPart(List.copyOf(quads), surface, material.flags()));
+    }
+
+    private record DeckPart(List<BakedQuad> quads, Material.Baked particleMaterial, int materialFlags) implements BlockStateModelPart {
         @Override
         public List<BakedQuad> getQuads(@Nullable Direction side) { return side == null ? quads : List.of(); }
 
