@@ -327,7 +327,7 @@ To capture a CTC board from a saved world, run `./gradlew smokeTrainmod --offlin
 
 Use `./gradlew runClient` for a regular development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
 
-If you keep multiple release branches checked out, run the client from the worktree for your Minecraft version, such as `neoforge-26.4.1/`. Each checkout uses its own `run/mods/`, `run/config/`, and `run/saves/`.
+Run the client from the worktree for your Minecraft version, `neoforge-26.3/` or `neoforge-26.4.1/`. Each checkout uses its own `run/mods/`, `run/config/`, and `run/saves/`.
 
 ### Railcar add-ons
 
@@ -339,18 +339,19 @@ Use Git tags in the form `MAJOR.MINOR.FIX-mc<Minecraft version>`, with one tag p
 
 | Minecraft | Release branch | Example tag |
 | --- | --- | --- |
-| 26.3 | `neoforge-26.3` | `0.9.1-mc26.3` |
-| 26.4 | `neoforge-26.4` | `0.9.1-mc26.4` |
-| 26.4.1 | `neoforge-26.4.1` | `0.9.9-mc26.4.1` |
+| 26.3 | `neoforge-26.3` | `1.0.1-mc26.3` |
+| 26.4.1 | `neoforge-26.4.1` | `1.0.1-mc26.4.1` |
+
+Minecraft 26.4 support ended with `1.0.0-mc26.4`. Use the 26.4.1 branch for later releases.
 
 Push the matching branch before pushing its tag. These commands release the 26.3 branch.
 
 ```bash
 git push origin neoforge-26.3
-git tag -a 0.9.1-mc26.3 neoforge-26.3 -m "Trainmod 0.9.1 for Minecraft 26.3"
-git push origin refs/tags/0.9.1-mc26.3
+git tag -a 1.0.1-mc26.3 neoforge-26.3 -m "Trainmod 1.0.1 for Minecraft 26.3"
+git push origin refs/tags/1.0.1-mc26.3
 ```
 
-GitHub Actions checks that the tagged commit belongs to the corresponding branch and builds that commit once with Java 25. The release includes `trainmod-0.9.1-mc26.3.jar`, `trainmod-0.9.1-mc26.3-api.jar`, and a changelog since the previous reachable tag for that Minecraft version. The first release on each line falls back to the previous reachable legacy `vMAJOR.MINOR.FIX` tag.
+GitHub Actions checks that the tagged commit belongs to the corresponding branch and builds that commit once with Java 25. The release includes `trainmod-1.0.1-mc26.3.jar`, `trainmod-1.0.1-mc26.3-api.jar`, and a changelog since the previous reachable tag for that Minecraft version. The first release on each line falls back to the previous reachable legacy `vMAJOR.MINOR.FIX` tag.
 
-A clean local checkout of the tag uses the same version in the JAR and in NeoForge. To require the exact release tag locally, run `./gradlew clean build -PreleaseTag=0.9.1-mc26.3`. Development builds record the commits since the nearest matching release tag, the branch, and the short commit hash. Uncommitted changes add `.dirty`.
+A clean local checkout of the tag uses the same version in the JAR and in NeoForge. To require the exact release tag locally, run `./gradlew clean build -PreleaseTag=1.0.1-mc26.3`. Development builds record the commits since the nearest matching release tag, the branch, and the short commit hash. Uncommitted changes add `.dirty`.

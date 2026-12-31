@@ -6,4 +6,4 @@ Use `./gradlew smokeTrainmod --offline` for the default graphical smoke fixture 
 
 # Release branch feature parity
 
-Keep `neoforge-26.3` and `neoforge-26.4` at feature parity. For each feature, bug fix, API change, or related test, apply equivalent changes to both release branches in the same task. Use the existing worktrees and keep the commit split aligned across branches. Adapt Minecraft and NeoForge API calls for each version. Run the applicable verification in both worktrees and report any branch that remains incomplete.
+Keep `neoforge-26.3` and `neoforge-26.4.1` at feature parity. For each feature, bug fix, API change, or related test, apply equivalent changes to both release branches in the same task. Use the existing worktrees and keep the commit split aligned across branches. Adapt Minecraft and NeoForge API calls for each version. Run the applicable verification in both worktrees and report any branch that remains incomplete.

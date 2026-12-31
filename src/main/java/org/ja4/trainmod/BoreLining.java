@@ -24,9 +24,10 @@ final class BoreLining {
     private BoreLining() {}
 
     static boolean wet(ServerLevel level, BlockPos cell) {
-        if (connectedWater(level, cell)) return true;
+        if (connectedWater(level, cell) || stream(level, cell)) return true;
         for (Direction direction : Direction.values()) {
-            if (connectedWater(level, cell.relative(direction))) return true;
+            var neighbor = cell.relative(direction);
+            if (connectedWater(level, neighbor) || stream(level, neighbor)) return true;
         }
         return false;
     }
@@ -53,6 +54,10 @@ final class BoreLining {
 
     private static boolean water(ServerLevel level, BlockPos cell) {
         return level.isLoaded(cell) && level.getFluidState(cell).is(FluidTags.WATER);
+    }
+
+    private static boolean stream(ServerLevel level, BlockPos cell) {
+        return level.isLoaded(cell) && level.getBlockState(cell).is(Culvert.STREAMS);
     }
 
     static Supplies seal(ServerLevel level, Set<BlockPos> cut, Map<BlockPos, Integer> wetCut, Set<BlockPos> continuation,

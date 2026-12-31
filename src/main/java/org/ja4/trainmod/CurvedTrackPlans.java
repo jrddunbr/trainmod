@@ -435,7 +435,7 @@ final class CurvedTrackPlans extends SavedData {
         for (var track : tracks) {
             var floor = track.below();
             floors.add(floor);
-            if (plan != null && !TrackBlock.supported(level, track)) {
+            if (plan != null && (level.getBlockState(floor).is(Culvert.STREAMS) || !TrackBlock.supported(level, track))) {
                 changes.put(floor, Blocks.COBBLESTONE.defaultBlockState());
                 stone++;
             }

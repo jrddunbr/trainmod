@@ -158,11 +158,21 @@ public final class TrainAssets {
         item("nether_ballast", "block/nether_ballast_item");
         generatedItem("ballast_bag");
 
-        model("culvert", Map.of("concrete", STATION_CONCRETE, "particle", STATION_CONCRETE),
-            List.of(cube(0, 13, 0, 16, 16, 16, "concrete"), cube(0, 0, 0, 3, 13, 16, "concrete"),
-                cube(13, 0, 0, 16, 13, 16, "concrete")));
-        write("assets/trainmod/blockstates/culvert.json", Map.of("variants", Map.of(
-            "axis=z", ref("culvert"), "axis=x", Map.of("model", "trainmod:block/culvert", "y", 90))));
+        var culvertStates = new LinkedHashMap<String, Object>();
+        for (boolean left : new boolean[]{false, true}) {
+            for (boolean right : new boolean[]{false, true}) {
+                String name = "culvert" + (left ? "_open_left" : "") + (right ? "_open_right" : "");
+                var elements = new ArrayList<Map<String, Object>>();
+                elements.add(cube(0, 13, 0, 16, 16, 16, "concrete"));
+                if (!left) elements.add(cube(0, 0, 0, 3, 13, 16, "concrete"));
+                if (!right) elements.add(cube(13, 0, 0, 16, 13, 16, "concrete"));
+                model(name, Map.of("concrete", STATION_CONCRETE, "particle", STATION_CONCRETE), elements);
+                String openings = ",open_left=" + left + ",open_right=" + right;
+                culvertStates.put("axis=z" + openings, ref(name));
+                culvertStates.put("axis=x" + openings, Map.of("model", "trainmod:block/" + name, "y", 90));
+            }
+        }
+        write("assets/trainmod/blockstates/culvert.json", Map.of("variants", culvertStates));
         item("culvert", "block/culvert");
         loot("culvert", "trainmod:culvert");
         recipe("culvert", 4, List.of(" C ", "C C", " C "), Map.of("C", "#c:concretes"));
