@@ -33,6 +33,7 @@ final class CrossingGameTest {
         var diagonalNext = diagonal.offset(1, 0, 1);
         var straight = root.offset(15, 0, 5);
         RailwayGameTests.straight(level, straight, 0);
+        RailwayGameTests.straight(level, straight.north(), 0);
         var cardinalMast = first.offset(-2, 0, -1);
         var angledMast = first.offset(-3, 0, -1);
         var diagonalMast = diagonal.offset(-2, 0, 0);
@@ -52,7 +53,7 @@ final class CrossingGameTest {
             place(test, player, gate, cardinalMast, 0);
             place(test, player, gate, angledMast, -45);
             for (var rail : List.of(diagonal, diagonalNext)) {
-                place(test, player, ramp, rail.offset(-1, 0, 1), -135);
+                place(test, player, Trainmod.SPRUCE_CROSSING_RAMP.get(), rail.offset(-1, 0, 1), -135);
                 place(test, player, ramp, rail.offset(1, 0, -1), 45);
             }
             place(test, player, gate, diagonalMast, -45);
@@ -67,11 +68,31 @@ final class CrossingGameTest {
             "Cardinal ramps and flats pave a diagonal track at a skew crossing");
         test.assertTrue(CrossingDeck.coveredAxis(level, straight, level.getBlockState(straight)) == CrossingHeading.SOUTH,
             "Diagonal ramps can also pave a cardinal track");
+        var straightGroove = Vec3.atLowerCornerOf(straight.north()).add(0.70, 0.18, 0.85);
+        test.assertTrue(level.noBlockCollision(null, AABB.ofSize(straightGroove, 0.01, 0.01, 0.01)),
+            "Diagonal road infill leaves the flangeway open in the neighboring cardinal track block");
         var panels = railState.getCollisionShape(level, first).toAabbs();
         double offset = CurveBanking.GAUGE / (2 * Math.sqrt(2));
         test.assertTrue(panels.stream().anyMatch(box -> box.contains(0.5, 0.21, 0.5))
             && panels.stream().noneMatch(box -> box.contains(0.5 + offset, 0.21, 0.5 - offset)
                 || box.contains(0.5 - offset, 0.21, 0.5 + offset)), "The deck fills the gauge and leaves both diagonal flangeways open");
+        for (var track : List.of(first, diagonal)) {
+            double inside = (CurveBanking.GAUGE / 2 - 0.045) / Math.sqrt(2);
+            for (int side : new int[]{-1, 1}) {
+                var point = Vec3.atBottomCenterOf(track).add(side * (0.46 + inside), 0.21, side * (0.46 - inside));
+                test.assertTrue(level.noBlockCollision(null, AABB.ofSize(point, 0.01, 0.01, 0.01)),
+                    "Both flangeways stay clear where the rails cross the edges of the track block");
+            }
+        }
+        for (var axis : List.of(CrossingHeading.NORTH_WEST, CrossingHeading.SOUTH_WEST)) {
+            var across = new Vec3(-axis.z, 0, axis.x).normalize();
+            CrossingDeck.panelFaces(axis, (a, b, c, d) -> {
+                var projections = List.of(a.dot(across), b.dot(across), c.dot(across), d.dot(across));
+                double min = java.util.Collections.min(projections), max = java.util.Collections.max(projections);
+                test.assertTrue(!(min < -0.20 && max > -0.20) && !(min < 0.20 && max > 0.20),
+                    "The diagonal deck mesh leaves both grooves open down to the ties");
+            });
+        }
         test.assertTrue(CrossingHeading.of(level.getBlockState(diagonal.offset(-1, 0, 1))) == CrossingHeading.NORTH_EAST
             && CrossingHeading.of(level.getBlockState(diagonalMast)) == CrossingHeading.SOUTH_EAST,
             "Ramp and gate items place at 45 degrees");
@@ -118,6 +139,12 @@ final class CrossingGameTest {
         var slabRecipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, slabInput, level).orElseThrow().value();
         test.assertTrue(slabRecipe.assemble(slabInput).is(Blocks.CONCRETE_SLAB.pick(DyeColor.GRAY).asItem()),
             "A horizontal concrete row still crafts vanilla slabs");
+        var spruce = new ItemStack(Blocks.SPRUCE_PLANKS);
+        var rampInput = CraftingInput.of(2, 2, List.of(spruce, ItemStack.EMPTY, spruce, spruce));
+        var rampRecipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, rampInput, level).orElseThrow().value();
+        var spruceRamps = rampRecipe.assemble(rampInput);
+        test.assertTrue(spruceRamps.is(Trainmod.SPRUCE_CROSSING_RAMP.get().asItem()) && spruceRamps.getCount() == 4,
+            "Three spruce planks in an L craft four spruce crossing ramps");
 
         var root = test.absolutePos(new BlockPos(8, 3, 6));
         RailwayGameTests.straight(level, root.north(), 0);
@@ -137,7 +164,7 @@ final class CrossingGameTest {
         var player = test.makeMockServerPlayerInLevel();
         try {
             var ramp = Trainmod.CROSSING_RAMP.get();
-            place(test, player, ramp, west, -90);
+            place(test, player, Trainmod.SPRUCE_CROSSING_RAMP.get(), west, -90);
             place(test, player, ramp, east, 90);
             place(test, player, Trainmod.CROSSING_FLAT.get(), track.east(), -90);
             place(test, player, Trainmod.CROSSING_FLAT.get(), track.east(2), -90);

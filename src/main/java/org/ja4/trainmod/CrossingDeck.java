@@ -1,8 +1,10 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
@@ -18,6 +20,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -31,7 +34,9 @@ class CrossingDeck extends Block {
     private static final double[][] PANELS = {{0, OUTER_EDGE}, {INNER_EDGE, 1 - INNER_EDGE}, {1 - OUTER_EDGE, 1}};
     private static final VoxelShape TRACK_Z = trackShape();
     private static final VoxelShape TRACK_X = Shapes.rotateHorizontal(TRACK_Z).get(Direction.EAST);
-    private static final Map<CrossingHeading, VoxelShape> TRACK_DIAGONAL = new EnumMap<>(CrossingHeading.class);
+    private static final DeckPanels PANELS_Z = new DeckPanels(new Vec3(1, 0, 0), 0, TRACK_Z);
+    private static final DeckPanels PANELS_X = new DeckPanels(new Vec3(0, 0, 1), 0, TRACK_X);
+    private static final Map<CrossingHeading, List<DeckPanels>> TRACK_DIAGONAL = new EnumMap<>(CrossingHeading.class);
     private static final List<Vec3> CELL = List.of(new Vec3(-0.5, 0, -0.5), new Vec3(-0.5, 0, 0.5),
         new Vec3(0.5, 0, 0.5), new Vec3(0.5, 0, -0.5));
     private static final VoxelShape FLAT = box(0, 0, 0, 16, HEIGHT, 16);
@@ -39,7 +44,10 @@ class CrossingDeck extends Block {
 
     static {
         for (var heading : List.of(CrossingHeading.SOUTH_WEST, CrossingHeading.NORTH_WEST)) {
-            TRACK_DIAGONAL.put(heading, diagonalCollision(heading));
+            Vec3 normal = new Vec3(-heading.z, 0, heading.x).normalize();
+            double step = Math.abs(normal.x);
+            TRACK_DIAGONAL.put(heading, List.of(new DeckPanels(normal, -step),
+                new DeckPanels(normal, 0), new DeckPanels(normal, step)));
         }
     }
 
@@ -93,7 +101,7 @@ class CrossingDeck extends Block {
 
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return CrossingInfill.collision(level, pos, FLAT);
+        return CrossingInfill.collision(level, pos, clearCollision(FLAT, clearancePanels(level, pos)));
     }
 
     static boolean connects(BlockState state, CrossingHeading towardRails) {
@@ -128,20 +136,63 @@ class CrossingDeck extends Block {
     static VoxelShape trackCollision(BlockGetter level, BlockPos pos, BlockState state) {
         var axis = coveredAxis(level, pos, state);
         if (axis == null) return Shapes.empty();
-        VoxelShape panels = axis.diagonal() ? TRACK_DIAGONAL.get(axis) : axis == CrossingHeading.SOUTH ? TRACK_Z : TRACK_X;
+        VoxelShape panels = axis.diagonal() ? TRACK_DIAGONAL.get(axis).get(1).collision()
+            : axis == CrossingHeading.SOUTH ? TRACK_Z : TRACK_X;
         return CrossingInfill.collision(level, pos, panels);
     }
 
-    private static Vec3 perpendicular(CrossingHeading heading) {
-        return new Vec3(-heading.z, 0, heading.x).normalize();
+    static List<DeckPanels> clearancePanels(BlockGetter level, BlockPos pos) {
+        List<DeckPanels> panels = new ArrayList<>();
+        var rail = railAxis(level.getBlockState(pos));
+        if (rail != null) {
+            panels.add(rail.diagonal() ? TRACK_DIAGONAL.get(rail).get(1)
+                : rail == CrossingHeading.SOUTH ? PANELS_Z : PANELS_X);
+        }
+        // Diagonal rails cross the corners of the cells next to their own track blocks.
+        for (var side : Direction.Plane.HORIZONTAL) {
+            var axis = railAxis(level.getBlockState(pos.relative(side)));
+            if (axis == null || !axis.diagonal()) continue;
+            int offset = axis.x * side.getStepZ() - axis.z * side.getStepX();
+            var cut = TRACK_DIAGONAL.get(axis).get(offset + 1);
+            if (!panels.contains(cut)) panels.add(cut);
+        }
+        return panels;
     }
 
-    private static double panelLow(double[] panel) { return panel[0] == 0 ? -1 : panel[0] - 0.5; }
+    static VoxelShape clearCollision(VoxelShape shape, List<DeckPanels> panels) {
+        for (var cut : panels) shape = Shapes.join(shape, cut.collision(), BooleanOp.AND);
+        return shape;
+    }
 
-    private static double panelHigh(double[] panel) { return panel[1] == 1 ? 1 : panel[1] - 0.5; }
+    record DeckPanels(Vec3 normal, double offset, VoxelShape collision) {
+        DeckPanels(Vec3 normal, double offset) {
+            this(normal, offset, diagonalCollision(normal, offset));
+        }
 
-    private static VoxelShape diagonalCollision(CrossingHeading heading) {
-        Vec3 normal = perpendicular(heading);
+        void clip(List<Vec3> polygon, Consumer<List<Vec3>> output) {
+            for (var panel : PANELS) {
+                var clipped = RailMesh.clip(RailMesh.clip(polygon, normal, panelHigh(panel) + offset),
+                    normal.reverse(), -panelLow(panel) - offset);
+                if (clipped.size() >= 3) output.accept(clipped);
+            }
+        }
+    }
+
+    static List<List<Vec3>> clearPanels(List<Vec3> polygon, List<DeckPanels> panels) {
+        List<List<Vec3>> pieces = List.of(polygon);
+        for (var cut : panels) {
+            List<List<Vec3>> clipped = new ArrayList<>();
+            for (var piece : pieces) cut.clip(piece, clipped::add);
+            pieces = clipped;
+        }
+        return pieces;
+    }
+
+    private static double panelLow(double[] panel) { return panel[0] == 0 ? Double.NEGATIVE_INFINITY : panel[0] - 0.5; }
+
+    private static double panelHigh(double[] panel) { return panel[1] == 1 ? Double.POSITIVE_INFINITY : panel[1] - 0.5; }
+
+    private static VoxelShape diagonalCollision(Vec3 normal, double offset) {
         VoxelShape shape = Shapes.empty();
         // Keep the collision strips inside each panel so the approximations do not fill the flangeways.
         int slices = 32;
@@ -149,7 +200,7 @@ class CrossingDeck extends Block {
             double x0 = i / (double) slices - 0.5;
             double x1 = (i + 1) / (double) slices - 0.5;
             for (var panel : PANELS) {
-                double a = panelLow(panel) / normal.z, b = panelHigh(panel) / normal.z;
+                double a = (panelLow(panel) + offset) / normal.z, b = (panelHigh(panel) + offset) / normal.z;
                 double atLeft = -x0 * normal.x / normal.z, atRight = -x1 * normal.x / normal.z;
                 double z0 = Math.max(-0.5, Math.min(a, b) + Math.max(atLeft, atRight));
                 double z1 = Math.min(0.5, Math.max(a, b) + Math.min(atLeft, atRight));
@@ -179,17 +230,22 @@ class CrossingDeck extends Block {
         prism(face, top, 0);
     }
 
+    static void approachFaces(BlockState state, List<DeckPanels> cuts, Face face) {
+        List<Vec3> top = CELL.stream().map(p -> p.with(Direction.Axis.Y, approachHeight(state, p))).toList();
+        for (var panel : clearPanels(top, cuts)) prism(face, panel, 0);
+    }
+
+    private static double approachHeight(BlockState state, Vec3 point) {
+        if (!(state.getBlock() instanceof Ramp)) return HEIGHT / 16;
+        var heading = CrossingHeading.of(state);
+        double run = point.x * heading.x + point.z * heading.z;
+        return (0.5 + run / (heading.diagonal() ? 2 : 1)) * HEIGHT / 16;
+    }
+
     static void panelFaces(CrossingHeading axis, Face face) {
         if (axis.diagonal()) {
-            // Recessed concrete covers ballast in the flangeways below the rail heads.
-            double floor = 3.05 / 16;
-            profile(face, -0.5, 0.5, 0.15625, floor, floor);
-            Vec3 normal = perpendicular(axis);
-            for (var panel : PANELS) {
-                var polygon = RailMesh.clip(RailMesh.clip(CELL, normal, panelHigh(panel)), normal.reverse(), -panelLow(panel));
-                var top = polygon.stream().map(p -> new Vec3(p.x, HEIGHT / 16, p.z)).toList();
-                prism(face, top, 0.15625);
-            }
+            var top = CELL.stream().map(p -> p.with(Direction.Axis.Y, HEIGHT / 16)).toList();
+            TRACK_DIAGONAL.get(axis).get(1).clip(top, panel -> prism(face, panel, 0.15625));
             return;
         }
         Face oriented = axis == CrossingHeading.SOUTH ? face
@@ -197,7 +253,7 @@ class CrossingDeck extends Block {
         for (var panel : PANELS) profile(oriented, panel[0] - 0.5, panel[1] - 0.5, 0.15625, HEIGHT / 16, HEIGHT / 16);
     }
 
-    private static void prism(Face face, List<Vec3> top, double y) {
+    static void prism(Face face, List<Vec3> top, double y) {
         var bottom = top.stream().map(p -> p.with(Direction.Axis.Y, y)).toList();
         for (int i = 1; i + 1 < top.size(); i += 2) {
             int end = Math.min(i + 2, top.size() - 1);
