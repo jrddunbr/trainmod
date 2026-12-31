@@ -1,0 +1,35 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/first_line",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.first_line.name",
+  "icon": "trainmod:straight_rail",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "lay_your_first_line",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.first_line.page1.title",
+      "text": "book.trainmod.railway_handbook.track.first_line.page1.text"
+    },
+    {
+      "id": "ballast_and_test",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.first_line.page2.title",
+      "text": "book.trainmod.railway_handbook.track.first_line.page2.text"
+    },
+    {
+      "id": "lift_or_protect_track",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.first_line.page3.title",
+      "text": "book.trainmod.railway_handbook.track.first_line.page3.text"
+    },
+    {
+      "id": "recipe_buffer_stop",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:buffer_stop"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/straights",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.straights.name",
+  "icon": "trainmod:bridge_straight_rail",
+  "x": 0,
+  "y": 0,
+  "sort_number": 2,
+  "pages": [
+    {
+      "id": "straight_track",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.straights.page1.title",
+      "text": "book.trainmod.railway_handbook.track.straights.page1.text"
+    },
+    {
+      "id": "recipe_straight_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:straight_rail",
+      "recipe_id_2": "trainmod:bridge_straight_rail"
+    },
+    {
+      "id": "recipe_straight_3_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:straight_3_rail",
+      "recipe_id_2": "trainmod:straight_6_rail"
+    },
+    {
+      "id": "recipe_straight_8_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:straight_8_rail",
+      "recipe_id_2": "trainmod:straight_12_rail"
+    }
+  ]
+}

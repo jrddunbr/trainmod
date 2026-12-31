@@ -1,0 +1,41 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:trains/freight_cars",
+  "category": "trainmod:trains",
+  "name": "book.trainmod.railway_handbook.trains.freight_cars.name",
+  "icon": "trainmod:flatcar",
+  "x": 0,
+  "y": 0,
+  "sort_number": 4,
+  "pages": [
+    {
+      "id": "cargo_and_riding",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.freight_cars.page1.title",
+      "text": "book.trainmod.railway_handbook.trains.freight_cars.page1.text"
+    },
+    {
+      "id": "caboose_workshops",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.freight_cars.page2.title",
+      "text": "book.trainmod.railway_handbook.trains.freight_cars.page2.text"
+    },
+    {
+      "id": "recipe_flatcar",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:flatcar",
+      "recipe_id_2": "trainmod:long_flatcar"
+    },
+    {
+      "id": "recipe_gondola",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:gondola",
+      "recipe_id_2": "trainmod:boxcar"
+    },
+    {
+      "id": "recipe_n6b_caboose",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:n6b_caboose"
+    }
+  ]
+}

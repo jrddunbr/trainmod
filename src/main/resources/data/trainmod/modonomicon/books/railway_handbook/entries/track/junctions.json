@@ -1,0 +1,66 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:track/junctions",
+  "category": "trainmod:track",
+  "name": "book.trainmod.railway_handbook.track.junctions.name",
+  "icon": "trainmod:switch_stand",
+  "x": 0,
+  "y": 0,
+  "sort_number": 4,
+  "pages": [
+    {
+      "id": "switch_points",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.junctions.page1.title",
+      "text": "book.trainmod.railway_handbook.track.junctions.page1.text"
+    },
+    {
+      "id": "crossovers",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.track.junctions.page2.title",
+      "text": "book.trainmod.railway_handbook.track.junctions.page2.text"
+    },
+    {
+      "id": "recipe_switch_stand",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:switch_stand",
+      "recipe_id_2": "trainmod:crossover_90_rail"
+    },
+    {
+      "id": "recipe_crossover_45_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:crossover_45_rail",
+      "recipe_id_2": "trainmod:turnout_45_compact_rail"
+    },
+    {
+      "id": "recipe_turnout_45_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:turnout_45_rail",
+      "recipe_id_2": "trainmod:turnout_45_medium_rail"
+    },
+    {
+      "id": "recipe_turnout_45_large_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:turnout_45_large_rail",
+      "recipe_id_2": "trainmod:turnout_parallel_rail"
+    },
+    {
+      "id": "recipe_turnout_parallel_long_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:turnout_parallel_long_rail",
+      "recipe_id_2": "trainmod:wye_rail"
+    },
+    {
+      "id": "recipe_wye_medium_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:wye_medium_rail",
+      "recipe_id_2": "trainmod:scissors_rail"
+    },
+    {
+      "id": "recipe_scissors_extended_rail",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:scissors_extended_rail",
+      "recipe_id_2": "trainmod:scissors_long_rail"
+    }
+  ]
+}

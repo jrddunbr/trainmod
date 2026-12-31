@@ -1,0 +1,41 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/containers",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.containers.name",
+  "icon": "trainmod:well_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 6,
+  "pages": [
+    {
+      "id": "load_a_well_car",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.containers.page1.title",
+      "text": "book.trainmod.railway_handbook.service.containers.page1.text"
+    },
+    {
+      "id": "handle_containers",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.containers.page2.title",
+      "text": "book.trainmod.railway_handbook.service.containers.page2.text"
+    },
+    {
+      "id": "recipe_well_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:well_car",
+      "recipe_id_2": "trainmod:container_crane"
+    },
+    {
+      "id": "recipe_crane_control",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:crane_control",
+      "recipe_id_2": "trainmod:container_20"
+    },
+    {
+      "id": "recipe_container_40",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:container_40"
+    }
+  ]
+}

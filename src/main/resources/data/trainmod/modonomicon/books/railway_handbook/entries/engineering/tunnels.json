@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/tunnels",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.tunnels.name",
+  "icon": "trainmod:tunnel_bore",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "supply_the_bore",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.tunnels.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.tunnels.page1.text"
+    },
+    {
+      "id": "cut_and_lay_track",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.tunnels.page2.title",
+      "text": "book.trainmod.railway_handbook.engineering.tunnels.page2.text"
+    },
+    {
+      "id": "recipe_tunnel_bore",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:tunnel_bore"
+    }
+  ]
+}

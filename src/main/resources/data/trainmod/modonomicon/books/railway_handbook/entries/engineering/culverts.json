@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/culverts",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.culverts.name",
+  "icon": "trainmod:culvert",
+  "x": 0,
+  "y": 0,
+  "sort_number": 3,
+  "pages": [
+    {
+      "id": "keep_a_channel_open",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.culverts.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.culverts.page1.text"
+    },
+    {
+      "id": "work_over_streams",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.culverts.page2.title",
+      "text": "book.trainmod.railway_handbook.engineering.culverts.page2.text"
+    },
+    {
+      "id": "recipe_culvert",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:culvert"
+    }
+  ]
+}

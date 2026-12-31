@@ -1,0 +1,23 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/treecutters",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.treecutters.name",
+  "icon": "trainmod:treecutters_passenger_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 6,
+  "pages": [
+    {
+      "id": "call_the_crew",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.treecutters.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.treecutters.page1.text"
+    },
+    {
+      "id": "recipe_treecutters_passenger_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:treecutters_passenger_car"
+    }
+  ]
+}

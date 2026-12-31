@@ -1,0 +1,35 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/fluids",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.fluids.name",
+  "icon": "trainmod:tank_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 5,
+  "pages": [
+    {
+      "id": "transfer_fluid",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.fluids.page1.title",
+      "text": "book.trainmod.railway_handbook.service.fluids.page1.text"
+    },
+    {
+      "id": "fill_the_car_by_hand",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.fluids.page2.title",
+      "text": "book.trainmod.railway_handbook.service.fluids.page2.text"
+    },
+    {
+      "id": "recipe_tank_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:tank_car",
+      "recipe_id_2": "trainmod:fluid_loader"
+    },
+    {
+      "id": "recipe_fluid_unloader",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:fluid_unloader"
+    }
+  ]
+}

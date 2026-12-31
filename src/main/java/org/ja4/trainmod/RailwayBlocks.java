@@ -55,7 +55,17 @@ final class RailwayBlocks {
 
         @Override
         protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-            return EMBANKMENT;
+            var shape = EMBANKMENT;
+            var neighbor = new BlockPos.MutableBlockPos();
+            for (int z = -1; z <= 1; z++) {
+                for (int x = -1; x <= 1; x++) {
+                    if ((x != 0 || z != 0) && Culvert.clearsBallast(level, neighbor.setWithOffset(pos, x, 0, z))) {
+                        var tile = Block.box(16 * x, 0, 16 * z, 16 * (x + 1), 16, 16 * (z + 1));
+                        shape = Shapes.joinUnoptimized(shape, tile, net.minecraft.world.phys.shapes.BooleanOp.ONLY_FIRST);
+                    }
+                }
+            }
+            return shape == EMBANKMENT ? shape : shape.optimize();
         }
 
         @Override

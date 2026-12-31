@@ -1,0 +1,42 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:dispatch/tower",
+  "category": "trainmod:dispatch",
+  "name": "book.trainmod.railway_handbook.dispatch.tower.name",
+  "icon": "trainmod:ctc_board",
+  "x": 0,
+  "y": 0,
+  "sort_number": 0,
+  "pages": [
+    {
+      "id": "pair_equipment",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.tower.page1.title",
+      "text": "book.trainmod.railway_handbook.dispatch.tower.page1.text"
+    },
+    {
+      "id": "route_trains",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.tower.page2.title",
+      "text": "book.trainmod.railway_handbook.dispatch.tower.page2.text"
+    },
+    {
+      "id": "web_dispatch",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.tower.page3.title",
+      "text": "book.trainmod.railway_handbook.dispatch.tower.page3.text"
+    },
+    {
+      "id": "recipe_ctc_board",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:ctc_board",
+      "recipe_id_2": "trainmod:ctc_config_terminal"
+    },
+    {
+      "id": "recipe_interlocking_sign",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:interlocking_sign",
+      "recipe_id_2": "trainmod:track_location_sign"
+    }
+  ]
+}

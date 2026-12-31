@@ -1,0 +1,29 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:dispatch/detectors",
+  "category": "trainmod:dispatch",
+  "name": "book.trainmod.railway_handbook.dispatch.detectors.name",
+  "icon": "trainmod:defect_detector",
+  "x": 0,
+  "y": 0,
+  "sort_number": 4,
+  "pages": [
+    {
+      "id": "install_and_configure",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.detectors.page1.title",
+      "text": "book.trainmod.railway_handbook.dispatch.detectors.page1.text"
+    },
+    {
+      "id": "clear_an_alarm",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.detectors.page2.title",
+      "text": "book.trainmod.railway_handbook.dispatch.detectors.page2.text"
+    },
+    {
+      "id": "recipe_defect_detector",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:defect_detector"
+    }
+  ]
+}

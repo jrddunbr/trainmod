@@ -1,0 +1,36 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:dispatch/markers",
+  "category": "trainmod:dispatch",
+  "name": "book.trainmod.railway_handbook.dispatch.markers.name",
+  "icon": "trainmod:tape_measure",
+  "x": 0,
+  "y": 0,
+  "sort_number": 2,
+  "pages": [
+    {
+      "id": "measure_the_line",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.markers.page1.title",
+      "text": "book.trainmod.railway_handbook.dispatch.markers.page1.text"
+    },
+    {
+      "id": "name_and_protect_track",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.dispatch.markers.page2.title",
+      "text": "book.trainmod.railway_handbook.dispatch.markers.page2.text"
+    },
+    {
+      "id": "recipe_decapost",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:decapost",
+      "recipe_id_2": "trainmod:tape_measure"
+    },
+    {
+      "id": "recipe_blue_sign",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:blue_sign",
+      "recipe_id_2": "trainmod:whistle_board"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:trains/steam",
+  "category": "trainmod:trains",
+  "name": "book.trainmod.railway_handbook.trains.steam.name",
+  "icon": "trainmod:steam_locomotive",
+  "x": 0,
+  "y": 0,
+  "sort_number": 2,
+  "pages": [
+    {
+      "id": "steam_and_tenders",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.steam.page1.title",
+      "text": "book.trainmod.railway_handbook.trains.steam.page1.text"
+    },
+    {
+      "id": "service_the_tender",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.steam.page2.title",
+      "text": "book.trainmod.railway_handbook.trains.steam.page2.text"
+    },
+    {
+      "id": "recipe_steam_locomotive",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:steam_locomotive",
+      "recipe_id_2": "trainmod:tender"
+    },
+    {
+      "id": "recipe_model_60",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:model_60",
+      "recipe_id_2": "trainmod:model_60_tender"
+    },
+    {
+      "id": "recipe_water_tower",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:water_tower",
+      "recipe_id_2": "trainmod:coal_bunker"
+    }
+  ]
+}

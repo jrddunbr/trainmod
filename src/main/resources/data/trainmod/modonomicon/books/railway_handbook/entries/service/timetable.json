@@ -1,0 +1,36 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:service/timetable",
+  "category": "trainmod:service",
+  "name": "book.trainmod.railway_handbook.service.timetable.name",
+  "icon": "trainmod:timetable",
+  "x": 0,
+  "y": 0,
+  "sort_number": 2,
+  "pages": [
+    {
+      "id": "schedule_a_passenger_run",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.timetable.page1.title",
+      "text": "book.trainmod.railway_handbook.service.timetable.page1.text"
+    },
+    {
+      "id": "start_and_stop_service",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.timetable.page2.title",
+      "text": "book.trainmod.railway_handbook.service.timetable.page2.text"
+    },
+    {
+      "id": "mp26e_formation",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.service.timetable.page3.title",
+      "text": "book.trainmod.railway_handbook.service.timetable.page3.text"
+    },
+    {
+      "id": "recipe_timetable",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:timetable",
+      "recipe_id_2": "trainmod:trolley"
+    }
+  ]
+}

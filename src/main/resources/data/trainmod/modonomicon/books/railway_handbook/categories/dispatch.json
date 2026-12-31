@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.dispatch.name",
+  "description": "book.trainmod.railway_handbook.dispatch.description",
+  "icon": "trainmod:ctc_board",
+  "display_mode": "index",
+  "sort_number": 3
+}

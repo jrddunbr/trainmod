@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.track.name",
+  "description": "book.trainmod.railway_handbook.track.description",
+  "icon": "trainmod:straight_rail",
+  "display_mode": "index",
+  "sort_number": 0
+}

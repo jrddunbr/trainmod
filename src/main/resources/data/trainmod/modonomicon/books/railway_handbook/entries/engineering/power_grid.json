@@ -1,0 +1,54 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/power_grid",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.power_grid.name",
+  "icon": "trainmod:transformer_bank",
+  "x": 0,
+  "y": 0,
+  "sort_number": 4,
+  "pages": [
+    {
+      "id": "string_the_wire",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.power_grid.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.power_grid.page1.text"
+    },
+    {
+      "id": "feed_the_wire",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.power_grid.page2.title",
+      "text": "book.trainmod.railway_handbook.engineering.power_grid.page2.text"
+    },
+    {
+      "id": "maintain_the_line",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.power_grid.page3.title",
+      "text": "book.trainmod.railway_handbook.engineering.power_grid.page3.text"
+    },
+    {
+      "id": "recipe_catenary_single",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:catenary_single",
+      "recipe_id_2": "trainmod:catenary_double"
+    },
+    {
+      "id": "recipe_catenary_gantry",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:catenary_gantry",
+      "recipe_id_2": "trainmod:transformer_bank"
+    },
+    {
+      "id": "recipe_fuel_generator",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:fuel_generator",
+      "recipe_id_2": "trainmod:battery_pack"
+    },
+    {
+      "id": "recipe_transmission_extension",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:transmission_extension",
+      "recipe_id_2": "trainmod:catenary_car"
+    }
+  ]
+}

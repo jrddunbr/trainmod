@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.name",
+  "description": "book.trainmod.railway_handbook.description",
+  "display_mode": "index",
+  "model": "modonomicon:modonomicon_blue",
+  "show_recently_unlocked": false
+}

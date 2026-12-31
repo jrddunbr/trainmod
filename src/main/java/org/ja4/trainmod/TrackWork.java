@@ -1,6 +1,8 @@
 package org.ja4.trainmod;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -390,7 +392,12 @@ final class TrackWork {
         mode = mode.forLevel(level);
         boolean nether = mode == TrainVehicle.BallastMode.NETHER;
         if (!(state.getBlock() instanceof TrackBlock track) || TrackBlock.broken(state)
-            || CargoStation.Track.ballastFree(state) || track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
+            || CargoStation.Track.ballastFree(state)) return 0;
+        int crestWidth = mode == TrainVehicle.BallastMode.WIDE ? 1 : 0;
+        Set<BlockPos> clearance = mode == TrainVehicle.BallastMode.TRACK_ONLY ? Set.of()
+            : FlyoverWork.lowerClearance(level, above, BALLAST_DEPTH + crestWidth + 1);
+        FlyoverWork.reclaimSpill(level, driver, above, clearance, cargo);
+        if (track.kind == TrackGeometry.Kind.BRIDGE_STRAIGHT || bridgeFoundation(level.getBlockState(below))) return 0;
         var rails = RailNetwork.physicalRailsAt(level, above);
         if (rails.isEmpty()) return 0;
         int used = 0;
@@ -409,14 +416,30 @@ final class TrackWork {
         var headings = ballastHeadings(shape, cell);
         if (headings.stream().anyMatch(heading -> BridgeFlag.find(level, above,
             new BridgeAlignment(Vec3.directionFromRotation(0, heading * 22.5f))) != null)) return used;
+        if (mode == TrainVehicle.BallastMode.TRACK_ONLY) return used;
+        var flyovers = new LinkedHashSet<FlyoverWork.Site>();
+        for (int heading : headings) {
+            var along = new BridgeAlignment(Vec3.directionFromRotation(0, heading * 22.5f));
+            flyovers.addAll(FlyoverWork.near(level, above, along, crestWidth));
+        }
+        var passages = List.copyOf(flyovers);
+        for (var flyover : passages) FlyoverWork.build(level, driver, flyover, cargo);
         if (nether) {
-            if (netherRoadbed(level, driver, below, headings, cargo) && used == 0) {
+            if (netherRoadbed(level, driver, below, headings, cargo, passages, clearance) && used == 0) {
                 playBallastSound(level, driver, below);
             }
             return used;
         }
-        if (mode == TrainVehicle.BallastMode.TRACK_ONLY) return used;
-        if (uphill && level.dimension() == Level.OVERWORLD && above.getY() > 63) {
+        for (int heading : headings) {
+            var alignment = new BridgeAlignment(Vec3.directionFromRotation(0, heading * 22.5f));
+            var marker = BridgeFlag.culvertMarker(level, above, alignment);
+            if (marker == null || !passages.isEmpty() || !clearance.isEmpty()) continue;
+            int footing = Culvert.buildFlagged(level, driver, below, alignment, marker, crestWidth,
+                (portions - used) / BALLAST_PORTIONS, cargo);
+            if (footing < 0) return used;
+            used += footing * BALLAST_PORTIONS;
+        }
+        if (passages.isEmpty() && clearance.isEmpty() && uphill && level.dimension() == Level.OVERWORLD && above.getY() > 63) {
             for (int heading : headings) {
                 Vec3 direction = Vec3.directionFromRotation(0, heading * 22.5f);
                 UphillEmbankment.build(level, driver, above, (int) Math.round(direction.x),
@@ -424,17 +447,16 @@ final class TrackWork {
             }
         }
         int blocks = (portions - used) / BALLAST_PORTIONS;
-        if (blocks == 0 && !level.getBlockState(below).is(Trainmod.BALLAST.get())) return used;
-        int crestWidth = mode == TrainVehicle.BallastMode.WIDE ? 1 : 0;
+        if (blocks == 0 && !finishedRoadbed(level.getBlockState(below))) return used;
         int placed = 0;
         for (int heading : headings) {
-            placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo);
+            placed += ballastRoadbed(level, driver, below, heading, crestWidth, blocks - placed, cargo, passages, clearance);
         }
         return used + BALLAST_PORTIONS * placed;
     }
 
     private static boolean netherRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, Set<Integer> headings,
-                                         List<SimpleContainer> cargo) {
+                                         List<SimpleContainer> cargo, List<FlyoverWork.Site> passages, Set<BlockPos> clearance) {
         var core = level.getBlockState(center);
         boolean anchored = TrackBlock.supported(level, center) || TrackBlock.supported(level, center.above())
             && !temporaryRoadbed(level, center) && !core.is(Trainmod.BALLAST.get());
@@ -448,7 +470,8 @@ final class TrackWork {
         }
         boolean changed = false;
         for (BlockPos pos : row) {
-            if (!canWorkAt(level, actor, pos) || workerInWay(level, pos)) continue;
+            if (!canWorkAt(level, actor, pos) || workerInWay(level, pos) || clearance.contains(pos)
+                || FlyoverWork.protectedBy(passages, pos)) continue;
             var old = level.getBlockState(pos);
             if (old.is(Blocks.NETHERRACK) || bridgeFoundation(old)
                 || !pos.equals(center) && !ballastOpen(level.getBlockState(pos.above()))) continue;
@@ -509,8 +532,16 @@ final class TrackWork {
     private static boolean layBallast(ServerLevel level, ServerPlayer actor, BlockPos pos, BlockState ballast,
                                       List<SimpleContainer> cargo, boolean clearSurface, WorkCargo inventory) {
         if (BridgeFlag.protectsColumn(level, pos)) return false;
+        BlockPos floor = pos.below();
+        if (level.getBlockState(floor).is(Culvert.STREAM_BEDS)) {
+            var axis = Culvert.streamAxis(level, floor);
+            if (!ballast.is(Trainmod.BALLAST.get()) || axis == null
+                || !inventory.supply(cargo, Trainmod.CULVERT.get(), 1)) return false;
+            ballast = Trainmod.CULVERT.get().defaultBlockState().setValue(Culvert.AXIS, axis);
+            if (!level.isUnobstructed(ballast, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())) return false;
+        } else if (Culvert.clearsBallast(level, pos)) return false;
         if (!clearSurface && level.getBlockState(pos).isAir()) {
-            if (!apply(level, actor, Map.of(pos, ballast), level.getBlockState(pos.below()))) return false;
+            if (!apply(level, actor, Map.of(pos, ballast), level.getBlockState(floor))) return false;
             inventory.commit();
             return true;
         }
@@ -566,7 +597,8 @@ final class TrackWork {
     }
 
     static boolean ballastOpen(BlockState state) {
-        return state.isAir() || clearableVegetation(state) || openFluid(state) && state.getFluidState().is(FluidTags.WATER);
+        return !state.is(Culvert.STREAM_FALLS)
+            && (state.isAir() || clearableVegetation(state) || openFluid(state) && state.getFluidState().is(FluidTags.WATER));
     }
 
     static boolean openFluid(BlockState state) {
@@ -581,7 +613,7 @@ final class TrackWork {
     }
 
     static boolean ballastSoil(BlockState state) {
-        if (state.hasBlockEntity()) return false;
+        if (state.hasBlockEntity() || state.is(Culvert.STREAM_BEDS)) return false;
         return state.is(BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM)
             || state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.MUD)
             || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
@@ -598,7 +630,8 @@ final class TrackWork {
     }
 
     private static int ballastRoadbed(ServerLevel level, ServerPlayer actor, BlockPos center, int rotation,
-                                      int crestWidth, int limit, List<SimpleContainer> cargo) {
+                                      int crestWidth, int limit, List<SimpleContainer> cargo, List<FlyoverWork.Site> passages,
+                                      Set<BlockPos> clearance) {
         var material = Trainmod.BALLAST.get().defaultBlockState().setValue(TrackBlock.ROTATION, rotation);
         int placed = 0;
         var centerState = level.getBlockState(center);
@@ -608,44 +641,108 @@ final class TrackWork {
             if (depth < 0 && !centerState.is(Trainmod.BALLAST.get())) return 0;
             for (int layer = depth - 1; layer >= 1 && placed < limit; layer--) {
                 var pos = center.below(layer);
-                if (level.getBlockState(pos).is(Trainmod.BALLAST.get())) continue;
-                if (!replaceRoadbed(level, actor, pos, material, cargo)) return placed;
-                placed++;
+                if (finishedRoadbed(level.getBlockState(pos))) continue;
+                if (clearance.contains(pos) || FlyoverWork.protectedBy(passages, pos) || !replaceRoadbed(level, actor, pos, material, cargo)) return placed;
+                placed += ballastCost(level, pos);
             }
         }
-        if (placed < limit && replaceRoadbed(level, actor, center, material, cargo)) placed++;
-        if (!level.getBlockState(center).is(Trainmod.BALLAST.get()) || !level.mayInteract(actor, center)) {
+        if (placed < limit && !clearance.contains(center) && !FlyoverWork.protectedBy(passages, center)
+            && replaceRoadbed(level, actor, center, material, cargo)) placed += ballastCost(level, center);
+        if (!finishedRoadbed(level.getBlockState(center)) || !level.mayInteract(actor, center)) {
             return placed;
         }
         Vec3 heading = Vec3.directionFromRotation(0, rotation * 22.5f);
         int dx = (int) Math.round(-heading.z);
         int dz = (int) Math.round(heading.x);
         boolean diagonal = dx != 0 && dz != 0;
-        RetainingEmbankment.build(level, actor, center, dx, dz, crestWidth, cargo);
+        if (passages.isEmpty() && clearance.isEmpty()) RetainingEmbankment.build(level, actor, center, dx, dz, crestWidth, cargo);
         if (placed == limit) return placed;
+        var along = new BridgeAlignment(heading);
+        int reach = BALLAST_DEPTH + crestWidth + 1;
+        var boundary = new BallastBoundary(center, along, bridgeBoundary(level, center.above(), along.opposite(), reach),
+            bridgeBoundary(level, center.above(), along, reach), passages, clearance);
         Set<BlockPos> reached = new HashSet<>();
         reached.add(center);
         var pendingCrest = new ArrayList<BlockPos>(2);
-        placed += formCrest(level, actor, center, material, dx, dz, diagonal, crestWidth, reached,
+        placed += formCrest(level, actor, center, material, dx, dz, diagonal, crestWidth, boundary, reached,
             pendingCrest, limit - placed, cargo);
         if (placed == limit) return placed;
+        // The crest can spill down on any side, including along the track at its ends.
+        for (var crest : List.copyOf(reached)) {
+            for (var side : Direction.Plane.HORIZONTAL) {
+                var edge = crest.relative(side);
+                if (boundary.allows(edge) && ballastCanReach(level, actor, edge)) reached.add(edge);
+            }
+        }
         var layers = new ArrayList<List<BlockPos>>();
         for (int depth = 1; depth <= BALLAST_DEPTH; depth++) {
-            layers.add(traceBallastLayer(level, actor, center.below(depth), dx, dz, diagonal, depth, crestWidth, reached));
+            layers.add(traceBallastLayer(level, actor, center.below(depth), depth, crestWidth, boundary, reached));
         }
 
         // Settle from the lowest reachable layer up so each block has something to rest on.
-        for (var layer : layers.reversed()) {
-            for (BlockPos pos : layer) {
+        for (int depth = BALLAST_DEPTH; depth >= 1; depth--) {
+            var base = center.below(depth);
+            for (BlockPos pos : layers.get(depth - 1)) {
                 if (placed == limit) return placed;
-                if (placeShoulder(level, actor, pos, material, cargo)) placed++;
+                if (placeShoulder(level, actor, pos, material, cargo)) placed += ballastCost(level, pos);
+                extendCulvertMouth(level, actor, base, pos, depth + crestWidth, cargo);
             }
         }
         for (BlockPos shoulder : pendingCrest) {
             if (placed == limit) break;
-            if (placeShoulder(level, actor, shoulder, material, cargo)) placed++;
+            if (placeShoulder(level, actor, shoulder, material, cargo)) placed += ballastCost(level, shoulder);
+        }
+        extendCulvertMouth(level, actor, center, center, crestWidth, cargo);
+        if (crestWidth > 0) {
+            for (int side : new int[]{-1, 1}) {
+                for (int step = 1; step <= (diagonal ? 2 : 1); step++) {
+                    extendCulvertMouth(level, actor, center, slopeCell(center, dx, dz, step * side, diagonal), crestWidth, cargo);
+                }
+            }
         }
         return placed;
+    }
+
+    private record BallastBoundary(BlockPos center, BridgeAlignment along, int behind, int ahead,
+                                   List<FlyoverWork.Site> passages, Set<BlockPos> clearance) {
+        boolean allows(BlockPos pos) {
+            int offset = (pos.getX() - center.getX()) * along.dx() + (pos.getZ() - center.getZ()) * along.dz();
+            return offset > -behind && offset < ahead && !clearance.contains(pos) && !FlyoverWork.protectedBy(passages, pos);
+        }
+    }
+
+    private static int bridgeBoundary(ServerLevel level, BlockPos track, BridgeAlignment direction, int reach) {
+        for (int row = 1; row <= reach; row++) {
+            var pos = direction.row(track, row);
+            if (!level.isLoaded(pos)) break;
+            var state = level.getBlockState(pos);
+            if (!(state.getBlock() instanceof TrackBlock rail)) continue;
+            if (rail.kind != TrackGeometry.Kind.BRIDGE_STRAIGHT && !BridgeBlock.supportsRail(level.getBlockState(pos.below()))) continue;
+            if (direction.matches(rail.shape(state).routes().getFirst().tangent(0))) {
+                return row * (direction.diagonal() ? 2 : 1);
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static void extendCulvertMouth(ServerLevel level, ServerPlayer actor, BlockPos center, BlockPos pos, int radius,
+                                           List<SimpleContainer> cargo) {
+        var pipe = level.getBlockState(pos);
+        if (!pipe.is(Trainmod.CULVERT.get()) || !level.getBlockState(pos.below()).is(Culvert.STREAM_BEDS)) return;
+        for (var side : Direction.Plane.HORIZONTAL) {
+            var end = pos.relative(side);
+            if (side.getAxis() == pipe.getValue(Culvert.AXIS) && !withinSquare(center, end, radius)) {
+                Culvert.extendStreamMouth(level, actor, end, pipe, cargo);
+            }
+        }
+    }
+
+    private static boolean finishedRoadbed(BlockState state) {
+        return state.is(Trainmod.BALLAST.get()) || state.is(Trainmod.CULVERT.get());
+    }
+
+    private static int ballastCost(ServerLevel level, BlockPos pos) {
+        return level.getBlockState(pos).is(Trainmod.CULVERT.get()) ? 0 : 1;
     }
 
     private static int ballastFooting(ServerLevel level, BlockPos center) {
@@ -661,59 +758,63 @@ final class TrackWork {
     }
 
     private static int formCrest(ServerLevel level, ServerPlayer actor, BlockPos center, BlockState material, int dx, int dz,
-                                 boolean diagonal, int width, Set<BlockPos> reached, List<BlockPos> pending, int limit,
+                                 boolean diagonal, int width, BallastBoundary boundary, Set<BlockPos> reached, List<BlockPos> pending, int limit,
                                  List<SimpleContainer> cargo) {
         int stepsPerBlock = diagonal ? 2 : 1;
         int edge = width * stepsPerBlock;
         int placed = 0;
         for (int side : new int[]{-1, 1}) {
-            for (int step = 1; step <= edge + stepsPerBlock; step++) {
+            for (int step = 1; step <= edge; step++) {
                 BlockPos pos = slopeCell(center, dx, dz, step * side, diagonal);
-                if (step <= edge) {
-                    if (!canWorkAt(level, actor, pos) || RailNetwork.isRail(level.getBlockState(pos.above()))) break;
-                    BlockState state = level.getBlockState(pos);
-                    BlockState above = level.getBlockState(pos.above());
-                    boolean open = ballastOpen(state);
-                    BlockPos outward = slopeCell(center, dx, dz, (step + 1) * side, diagonal);
-                    if (!open && !state.is(Trainmod.BALLAST.get())
-                        && (!ballastFloor(state) || !ballastOpen(above)
-                            || !level.isLoaded(outward) || retainingWall(level, pos, outward))) break;
-                    if (!state.is(Trainmod.BALLAST.get())) {
-                        if (placed < limit && replaceRoadbed(level, actor, pos, material, cargo)) placed++;
-                        else if (open) pending.add(pos);
-                        else break;
-                    }
-                } else if (!ballastCanReach(level, actor, pos)) break;
+                if (!boundary.allows(pos) || !canWorkAt(level, actor, pos) || RailNetwork.isRail(level.getBlockState(pos.above()))) break;
+                BlockState state = level.getBlockState(pos);
+                BlockState above = level.getBlockState(pos.above());
+                boolean open = ballastOpen(state);
+                BlockPos outward = slopeCell(center, dx, dz, (step + 1) * side, diagonal);
+                if (!open && !finishedRoadbed(state)
+                    && (!ballastFloor(state) || !ballastOpen(above)
+                        || !level.isLoaded(outward) || retainingWall(level, pos, outward)
+                        || diagonal && (step & 1) != 0 && retainingWall(level, pos, pos.offset(dx * side, 0, 0)))) break;
+                if (!finishedRoadbed(state)) {
+                    if (placed < limit && replaceRoadbed(level, actor, pos, material, cargo)) placed += ballastCost(level, pos);
+                    else if (open) pending.add(pos);
+                    else break;
+                }
                 reached.add(pos);
             }
         }
         return placed;
     }
 
-    private static List<BlockPos> traceBallastLayer(ServerLevel level, ServerPlayer actor, BlockPos center, int dx, int dz,
-                                                     boolean diagonal, int depth, int crestWidth, Set<BlockPos> reached) {
+    private static List<BlockPos> traceBallastLayer(ServerLevel level, ServerPlayer actor, BlockPos center,
+                                                     int depth, int crestWidth, BallastBoundary boundary, Set<BlockPos> reached) {
+        int radius = depth + crestWidth;
+        // A one-block lip can feed the next lower layer without adding to this layer's footprint.
+        int reach = radius + (depth < BALLAST_DEPTH ? 1 : 0);
+        var pending = new ArrayDeque<BlockPos>();
         var layer = new ArrayList<BlockPos>();
-        if (reached.contains(center.above()) && ballastCanReach(level, actor, center)) {
-            reached.add(center);
-            layer.add(center);
-        }
-        int stepsPerBlock = diagonal ? 2 : 1;
-        int settleSteps = (depth + crestWidth) * stepsPerBlock;
-        // Gravel can spill over the edge before dropping, even when the ground below that edge is solid.
-        int reachSteps = settleSteps + (depth < BALLAST_DEPTH ? stepsPerBlock : 0);
-        // Material can come from above or spread outward through the neighboring cell on this layer.
-        for (int step = 1; step <= reachSteps; step++) {
-            for (int side : new int[]{-1, 1}) {
-                BlockPos pos = slopeCell(center, dx, dz, step * side, diagonal);
-                BlockPos inward = slopeCell(center, dx, dz, (step - 1) * side, diagonal);
-                if ((reached.contains(pos.above()) || reached.contains(inward))
-                    && ballastCanReach(level, actor, pos)) {
-                    reached.add(pos);
-                    if (step <= settleSteps) layer.add(pos);
-                }
+        for (int dz = -reach; dz <= reach; dz++) {
+            for (int dx = -reach; dx <= reach; dx++) {
+                var pos = center.offset(dx, 0, dz);
+                if (reached.contains(pos.above()) && boundary.allows(pos)
+                    && ballastCanReach(level, actor, pos) && reached.add(pos)) pending.addLast(pos);
             }
         }
+        while (!pending.isEmpty()) {
+            var pos = pending.removeFirst();
+            if (withinSquare(center, pos, radius)) layer.add(pos);
+            for (var side : Direction.Plane.HORIZONTAL) {
+                var next = pos.relative(side);
+                if (withinSquare(center, next, reach) && boundary.allows(next) && !reached.contains(next) && ballastCanReach(level, actor, next)
+                    && reached.add(next)) pending.addLast(next);
+            }
+        }
+        layer.sort(Comparator.comparingInt(pos -> pos.distManhattan(center)));
         return layer;
+    }
+
+    private static boolean withinSquare(BlockPos center, BlockPos pos, int radius) {
+        return Math.max(Math.abs(pos.getX() - center.getX()), Math.abs(pos.getZ() - center.getZ())) <= radius;
     }
 
     static BlockPos slopeCell(BlockPos center, int dx, int dz, int step, boolean diagonal) {
@@ -731,7 +832,7 @@ final class TrackWork {
     private static boolean ballastCanReach(ServerLevel level, ServerPlayer actor, BlockPos pos) {
         if (!canWorkAt(level, actor, pos)) return false;
         BlockState state = level.getBlockState(pos);
-        return ballastOpen(state) || state.is(Trainmod.BALLAST.get());
+        return ballastOpen(state) || finishedRoadbed(state);
     }
 
     private static boolean retainingWall(ServerLevel level, BlockPos shoulder, BlockPos outward) {

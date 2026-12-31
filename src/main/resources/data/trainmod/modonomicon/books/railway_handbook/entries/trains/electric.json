@@ -1,0 +1,35 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:trains/electric",
+  "category": "trainmod:trains",
+  "name": "book.trainmod.railway_handbook.trains.electric.name",
+  "icon": "trainmod:prr_p5a",
+  "x": 0,
+  "y": 0,
+  "sort_number": 3,
+  "pages": [
+    {
+      "id": "overhead_power",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.electric.page1.title",
+      "text": "book.trainmod.railway_handbook.trains.electric.page1.text"
+    },
+    {
+      "id": "battery_shunter",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.trains.electric.page2.title",
+      "text": "book.trainmod.railway_handbook.trains.electric.page2.text"
+    },
+    {
+      "id": "recipe_prr_p5a",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:prr_p5a",
+      "recipe_id_2": "trainmod:electric_shunter"
+    },
+    {
+      "id": "recipe_battery_shunter",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:battery_shunter"
+    }
+  ]
+}

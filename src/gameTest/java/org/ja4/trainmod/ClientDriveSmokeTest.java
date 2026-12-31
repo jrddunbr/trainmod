@@ -93,9 +93,14 @@ final class ClientDriveSmokeTest {
                     && TrackBlock.ballasted(client.level.getBlockState(yardPit(trackStart).north(4).above()))
                     && TrackBlock.ballasted(client.level.getBlockState(yardPit(trackStart).west(4).above()))
                     && client.level.getBlockState(bareBallast(trackStart).east(3)).is(Trainmod.BALLAST.get())
+                    && client.level.getBlockState(culvertSlope(trackStart).east()).is(Trainmod.CULVERT.get())
                     && client.level.getBlockState(risingCurve(trackStart).offset(4, 0, 9)).is(Trainmod.BALLAST.get())) {
                     if (!checkBallast(client)) {
                         finish(client, "ballast ends or three-block join");
+                        return;
+                    }
+                    if (!checkCulvertSlope(client)) {
+                        finish(client, "gravel covering culvert openings");
                         return;
                     }
                     if (!checkCurveJoint(client)) {
@@ -229,6 +234,11 @@ final class ClientDriveSmokeTest {
         BlockPos bare = bareBallast(start);
         level.setBlockAndUpdate(bare, Trainmod.BALLAST.get().defaultBlockState());
         level.setBlockAndUpdate(bare.east(3), Trainmod.BALLAST.get().defaultBlockState());
+        BlockPos culvertSlope = culvertSlope(start);
+        var pipe = Trainmod.CULVERT.get().defaultBlockState().setValue(Culvert.AXIS, Direction.Axis.X);
+        level.setBlockAndUpdate(culvertSlope, Trainmod.BALLAST.get().defaultBlockState());
+        level.setBlockAndUpdate(culvertSlope.east(), pipe);
+        level.setBlockAndUpdate(culvertSlope.west().south(), pipe);
         BlockPos switchEntry = raisedSwitch(start);
         for (BlockPos turnout : new BlockPos[]{switchEntry, switchEntry.east(3)}) {
             RailwayGameTests.piece(level, turnout, TrackGeometry.Kind.TURNOUT_45, 0, true);
@@ -317,6 +327,8 @@ final class ClientDriveSmokeTest {
 
     private static BlockPos bareBallast(BlockPos start) { return start.offset(-12, -1, 8); }
 
+    private static BlockPos culvertSlope(BlockPos start) { return start.offset(-22, -1, 5); }
+
     private static BlockPos raisedSwitch(BlockPos start) { return start.offset(-12, 0, 15); }
 
     private static BlockPos raisedTransition(BlockPos start) { return start.offset(-6, 0, -4); }
@@ -369,6 +381,14 @@ final class ClientDriveSmokeTest {
             && hasBallastTransition(client, raisedTransition(trackStart))
             && gravelQuads(client, raised).stream().allMatch(q -> q.materialInfo().shadeDirectionOverride() == net.minecraft.core.Direction.UP)
             && !blockParts(client, bareBallast(trackStart)).getFirst().getQuads(net.minecraft.core.Direction.UP).isEmpty();
+    }
+
+    private static boolean checkCulvertSlope(Minecraft client) {
+        var ballast = culvertSlope(trackStart);
+        return !hasBallastVertex(client, ballast, p -> p.x() > 1.001 && p.z() > 0.001 && p.z() < 0.999)
+            && !hasBallastVertex(client, ballast, p -> p.z() > 1.001 && p.x() > 0.001 && p.x() < 0.999)
+            && hasBallastVertex(client, ballast, p -> p.z() < -0.1 && p.x() > 0.001 && p.x() < 0.999)
+            && gravelQuads(client, ballast).stream().anyMatch(q -> q.direction() == Direction.EAST);
     }
 
     private static boolean hasBallastTransition(Minecraft client, BlockPos pos) {
@@ -447,17 +467,28 @@ final class ClientDriveSmokeTest {
         }
     }
 
-    private static boolean checkCreativeInventory(Minecraft client) {
+    static boolean checkCreativeInventory(Minecraft client) {
         CreativeModeTabs.tryRebuildTabContents(client.level.enabledFeatures(), true, client.level.registryAccess());
         var examples = Map.of("railway", "switch_stand", "rolling_stock", "locomotive", "signals", "searchlight_signal",
             "power", "battery_pack", "stations", "station_platform", "decorations", "wreath");
         Set<Identifier> found = new HashSet<>();
+        var bookItem = Identifier.parse("modonomicon:modonomicon");
+        boolean hasModonomicon = net.neoforged.fml.ModList.get().isLoaded("modonomicon");
+        var registries = client.level.registryAccess();
         for (var entry : examples.entrySet()) {
             var tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getKey()));
             if (tab == null || tab.getDisplayItems().stream().noneMatch(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())
                 .equals(Identifier.fromNamespaceAndPath(Trainmod.ID, entry.getValue())))) return false;
+            var books = tab.getDisplayItems().stream()
+                .filter(stack -> bookItem.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))).toList();
+            if (hasModonomicon && entry.getKey().equals("railway")) {
+                if (books.size() != 1) return false;
+                var json = ItemStack.CODEC.encodeStart(registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE),
+                    books.getFirst()).result();
+                if (json.isEmpty() || !json.get().toString().contains("\"modonomicon:book_id\":\"trainmod:railway_handbook\"")) return false;
+            } else if (!books.isEmpty()) return false;
             var items = tab.getDisplayItems().stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem()))
-                .collect(java.util.stream.Collectors.toSet());
+                .filter(id -> !bookItem.equals(id)).collect(java.util.stream.Collectors.toSet());
             for (var item : items) {
                 if (!found.add(item)) return false;
             }

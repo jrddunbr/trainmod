@@ -171,13 +171,14 @@ final class BallastSurface {
         var surface = new BallastSurface(pos, gravel);
         for (int dz = -2; dz <= 2; dz++) {
             for (int dx = -2; dx <= 2; dx++) {
+                var destination = pos.offset(dx, 0, dz);
+                if (Culvert.clearsBallast(level, destination)) continue;
                 if (dx != 0 || dz != 0) {
-                    var destination = pos.offset(dx, 0, dz);
                     if (level.getBlockState(destination).getBlock() instanceof Turntable
                         || CargoStation.Track.overRotaryPit(level, destination.above())) continue;
                 }
                 Vec3 center = origin.add(dx, 0, dz);
-                if (ownsTile(origin, sources, center)) surface.foundationTile(center, sources);
+                if (ownsTile(origin, sources, center)) surface.foundationTile(level, destination, center, sources);
             }
         }
         // Sample light in the space above the ballast, just as the track's bed does.
@@ -195,7 +196,7 @@ final class BallastSurface {
         return true;
     }
 
-    private void foundationTile(Vec3 center, List<Vec3> sources) {
+    private void foundationTile(BlockAndTintGetter level, BlockPos tile, Vec3 center, List<Vec3> sources) {
         double reach = BallastProfile.JOIN_WIDTH + Math.sqrt(0.5);
         double limit = reach + BallastProfile.JOIN_DISTANCE;
         var local = sources.stream().filter(source -> source.distanceToSqr(center) <= limit * limit).toList();
@@ -239,6 +240,28 @@ final class BallastSurface {
                 }
             }
         }
+        for (var side : Direction.Plane.HORIZONTAL) {
+            if (!Culvert.clearsBallast(level, tile.relative(side))) continue;
+            int last = GRID_STEPS;
+            for (int i = 0; i < last; i++) {
+                switch (side) {
+                    case NORTH -> cutFace(vertices[0][i], vertices[0][i + 1], side);
+                    case EAST -> cutFace(vertices[i][last], vertices[i + 1][last], side);
+                    case SOUTH -> cutFace(vertices[last][i + 1], vertices[last][i], side);
+                    case WEST -> cutFace(vertices[i + 1][0], vertices[i][0], side);
+                    default -> throw new IllegalArgumentException("Expected a horizontal edge");
+                }
+            }
+        }
+    }
+
+    private void cutFace(Vec3 first, Vec3 second, Direction side) {
+        double bottom = position.getY();
+        if (first.y <= bottom && second.y <= bottom) return;
+        var cut = BakedQuad.MaterialInfo.of(gravel, Transparency.NONE, -1, side, 0, false);
+        quads.add(new BakedQuad(local(first), local(second), local(second.with(Direction.Axis.Y, bottom)),
+            local(first.with(Direction.Axis.Y, bottom)), uv(0, (float) (1 - first.y + bottom)),
+            uv(1f / GRID_STEPS, (float) (1 - second.y + bottom)), uv(1f / GRID_STEPS, 1), uv(0, 1), side, cut));
     }
 
     private record Join(Vec3 start, Vec3 run, double lengthSqr) {

@@ -1,0 +1,47 @@
+{
+  "type": "modonomicon:content",
+  "id": "trainmod:engineering/bridges",
+  "category": "trainmod:engineering",
+  "name": "book.trainmod.railway_handbook.engineering.bridges.name",
+  "icon": "trainmod:bridge_car",
+  "x": 0,
+  "y": 0,
+  "sort_number": 2,
+  "pages": [
+    {
+      "id": "build_across_a_gap",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.bridges.page1.title",
+      "text": "book.trainmod.railway_handbook.engineering.bridges.page1.text"
+    },
+    {
+      "id": "mark_a_span",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.bridges.page2.title",
+      "text": "book.trainmod.railway_handbook.engineering.bridges.page2.text"
+    },
+    {
+      "id": "place_girder_decks_by_hand",
+      "type": "modonomicon:text",
+      "title": "book.trainmod.railway_handbook.engineering.bridges.page3.title",
+      "text": "book.trainmod.railway_handbook.engineering.bridges.page3.text"
+    },
+    {
+      "id": "recipe_bridge_car",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:bridge_car",
+      "recipe_id_2": "trainmod:bridge_flag"
+    },
+    {
+      "id": "recipe_flyover_flag",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:flyover_flag",
+      "recipe_id_2": "trainmod:steel_girder"
+    },
+    {
+      "id": "recipe_wide_steel_girder",
+      "type": "modonomicon:crafting_recipe",
+      "recipe_id_1": "trainmod:wide_steel_girder"
+    }
+  ]
+}

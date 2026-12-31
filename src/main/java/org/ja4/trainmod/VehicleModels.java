@@ -38,14 +38,16 @@ final class VehicleModels {
     static final Vec3 CRAFTING_TABLE_CORNER = new Vec3(-CRAFTING_TABLE_SIZE / 2, DECK_HEIGHT, -0.82);
     static final float GONDOLA_FLOOR_HALF_WIDTH = 13.75f;
     static final float GONDOLA_FLOOR_HALF_LENGTH = 17;
+    static final float BRIDGE_CHAIR_Z = -1.3f;
+    static final float BRIDGE_CHAIR_TOP = 12.3f;
     static final int LANTERN_GLOW = 0xffad40;
     enum Panel {
         FLAT_SILL, GONDOLA_WALL, BOXCAR_WALL, BOXCAR_DOOR, DECK, DIESEL_VENTS, TENDER_COAL, TENDER_SIDE,
-        TANK_SIDE, TANK_TOP;
+        TANK_SIDE, TANK_TOP, BRIDGE_BLUEPRINT, BRIDGE_DRAWERS;
 
-        boolean onTop() { return this == DECK || this == TENDER_COAL || this == TANK_TOP; }
+        boolean onTop() { return this == DECK || this == TENDER_COAL || this == TANK_TOP || this == BRIDGE_BLUEPRINT; }
 
-        boolean fullColor() { return this == TANK_SIDE || this == TANK_TOP; }
+        boolean fullColor() { return this == TANK_SIDE || this == TANK_TOP || this == BRIDGE_BLUEPRINT || this == BRIDGE_DRAWERS; }
     }
 
     record Box(int color, float x, float y, float z, float width, float height, float length, Panel panel) {
@@ -62,7 +64,7 @@ final class VehicleModels {
         int tint() { return panel() != null && panel().fullColor() ? 0xffffff : bounds.color(); }
 
         float panelU(float x, float z) {
-            if (direction == Direction.UP) return x - source.x;
+            if (direction == Direction.UP || direction == Direction.SOUTH) return x - source.x;
             return direction == Direction.EAST ? source.z + source.length - z : z - source.z;
         }
 
@@ -184,6 +186,7 @@ final class VehicleModels {
     private static boolean textured(Box box, Direction face) {
         if (box.panel == null) return false;
         if (box.panel.onTop()) return face == Direction.UP;
+        if (box.panel == Panel.BRIDGE_DRAWERS) return face == Direction.SOUTH;
         return face == Direction.WEST && box.x < 0 || face == Direction.EAST && box.x + box.width > 0;
     }
 
@@ -447,13 +450,32 @@ final class VehicleModels {
     }
 
     private void bridgeCar() {
-        flatDeck(0xbe852b);
-        box(0x43474a, -10, 8, -15, 20, 4, 30);
-        box(0xbe852b, -11, 12, -14, 22, 8, 9);
-        box(0x777b79, -5, 12, -3, 10, 3, 16);
-        box(0x43474a, -9, 12, -3, 4, 4, 16);
-        box(0x43474a, 5, 12, -3, 4, 4, 16);
-        box(0xbe852b, -10, 12, 13, 20, 5, 3);
+        int wood = 0x71503a;
+        int trim = 0x513a30;
+        flatDeck(0xb8812f);
+
+        for (float x : new float[]{-8.8f, 7.2f}) {
+            for (float z : new float[]{4.85f, 10.35f}) box(trim, x, DECK_TOP, z, 1.6f, 9.4f, 1.2f);
+            box(wood, x, 9.8f, 5.95f, 1.6f, 1.15f, 4.7f);
+        }
+        panel(Panel.BRIDGE_BLUEPRINT, wood, -9.6f, 16.2f, 4.3f, 19.2f, 1.4f, 7.9f);
+        box(trim, -9.6f, 16.05f, 4.3f, 19.2f, 0.9f, 0.7f);
+        box(trim, -9.6f, 17.1f, 11.55f, 19.2f, 0.9f, 0.65f);
+
+        float seatDepth = 4.5f;
+        float seatBack = BRIDGE_CHAIR_Z - seatDepth / 2;
+        for (float x : new float[]{-6, 4.2f}) {
+            box(trim, x, DECK_TOP, seatBack, 1.8f, 4.5f, 0.85f);
+            box(trim, x, DECK_TOP, seatBack + seatDepth - 0.85f, 1.8f, 4.5f, 0.85f);
+            box(trim, x, 11, seatBack, 1.8f, 7.5f, 0.85f);
+        }
+        box(wood, -6.5f, 11.2f, seatBack, 13, BRIDGE_CHAIR_TOP - 11.2f, seatDepth);
+        box(wood, -6.5f, 15.8f, seatBack - 0.25f, 13, 3.1f, 0.85f);
+
+        // The drawer face points toward the chair after turning the cabinet clockwise.
+        box(0x414347, -10.8f, DECK_TOP, -13.55f, 21.6f, 1.25f, 7.4f);
+        panel(Panel.BRIDGE_DRAWERS, 0x686c63, -11.2f, 8.25f, -13.775f, 22.4f, 8.4f, 7.7f);
+        box(0x838679, -11.6f, 16.65f, -14.075f, 23.2f, 0.65f, 8.3f);
     }
 
     private void ballastCrusher() {

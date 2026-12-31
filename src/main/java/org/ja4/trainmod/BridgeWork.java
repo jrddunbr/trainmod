@@ -38,6 +38,7 @@ final class BridgeWork {
     private static final int MASONRY_PASSAGE = 5;
     private static final int MASONRY_HEADROOM = 3;
     private static final int ABUTMENT_HALF_WIDTH = 2;
+    private static final int DIAGONAL_PARAPET_OFFSET = ABUTMENT_HALF_WIDTH + 1;
     private static final int MAX_ISLAND_RADIUS = islandRadius(ABUTMENT_HALF_WIDTH);
     private static final int TRACK_CLEARANCE = 3;
     private static final int APPROACH_LENGTH = TrackWork.BALLAST_DEPTH;
@@ -86,6 +87,11 @@ final class BridgeWork {
         var direction = new BridgeAlignment(tangent);
         if (!lead.rail().levelStraight() || !direction.matches(tangent)) return null;
         var cursor = travel > 0 ? lead : new RailNetwork.Position(lead.rail(), lead.distance(), -lead.forward());
+        var leadTrack = lead.trackCell();
+        if (leadTrack != null) {
+            var flag = FlyoverFlag.at(level, leadTrack, direction);
+            if (flag != null) return buildFlyover(level, engineer, car, leadTrack, direction, flag);
+        }
         if (lead.rail().cells().size() == 1 && hasWideBallast(level, lead.rail(), direction)) {
             return retrofit(level, engineer, car.workCargo(level), lead.rail(), direction);
         }
@@ -103,9 +109,27 @@ final class BridgeWork {
                 return false;
             });
             boolean atEnd = toEnd <= remaining && rail.open(forward);
-            if (atEnd) tracks.add(BlockPos.containing(rail.end(forward).add(tangent.scale(0.15))));
+            if (atEnd) {
+                var next = BlockPos.containing(rail.end(forward).add(tangent.scale(0.15)));
+                // A lower railway can obstruct the ordinary bridge survey before it reaches the end of the upper rails.
+                if (level.isLoaded(next) && openRailCell(level, next, level.getBlockState(next))
+                    && BridgeFlag.find(level, next, direction) == null) {
+                    var flag = FlyoverFlag.at(level, next, direction);
+                    var flyover = FlyoverWork.survey(level, next, direction, flag, 1);
+                    if (flyover != null) {
+                        var approach = new AABB(lead.point(), Vec3.atCenterOf(next)).inflate(0.35, 0.5, 0.35);
+                        if (!level.getEntitiesOfClass(BufferStop.Mounted.class, approach, buffer -> approach.contains(buffer.position())).isEmpty()) {
+                            return null;
+                        }
+                        return FlyoverWork.build(level, engineer, flyover, car.workCargo(level), true);
+                    }
+                }
+                tracks.add(next);
+            }
             for (BlockPos track : tracks) {
                 if (!level.isLoaded(track)) return null;
+                var flyover = FlyoverFlag.at(level, track, direction);
+                if (flyover != null) return buildFlyover(level, engineer, car, track, direction, flyover);
                 var trackState = level.getBlockState(track);
                 if (!railSpace(level, track, direction) && !trackState.is(BlockTags.LOGS)) return null;
                 if (direction.diagonal() && RailNetwork.isRail(trackState)) orientExistingDeck(level, engineer, track.below(), direction);
@@ -129,6 +153,12 @@ final class BridgeWork {
             remaining -= toEnd;
         }
         return null;
+    }
+
+    private static TrackWork.@Nullable Issue buildFlyover(ServerLevel level, ServerPlayer engineer, TrainVehicle car,
+                                                          BlockPos track, BridgeAlignment along, BlockState flag) {
+        var site = FlyoverWork.survey(level, track, along, flag, 1);
+        return site == null ? null : FlyoverWork.build(level, engineer, site, car.workCargo(level), true);
     }
 
     private static TrackWork.@Nullable Issue bridgeCrossing(ServerLevel level, ServerPlayer engineer, TrainVehicle car,
@@ -501,7 +531,25 @@ final class BridgeWork {
     private static boolean flagFinishNeeded(ServerLevel level, BlockPos start, BridgeAlignment direction, Direction across) {
         var end = direction.row(start, BridgeFlag.SPAN - 1);
         if (unretainedBank(level, start, direction.opposite(), across) || unretainedBank(level, end, direction, across)) return true;
+        if (direction.diagonal()) {
+            for (int row = -APPROACH_LENGTH; row < BridgeFlag.SPAN + APPROACH_LENGTH; row++) {
+                var deck = direction.row(start, row);
+                for (int side : new int[]{-1, 1}) {
+                    if (narrowParapet(level, deck, across, side)) return true;
+                    var outer = deck.relative(across, side * DIAGONAL_PARAPET_OFFSET).above();
+                    var next = direction.row(outer, 1);
+                    var join = outsideParapetCorner(outer, direction, side);
+                    if (masonry(level.getBlockState(outer)) && masonry(level.getBlockState(next))
+                        && level.isLoaded(join) && (fillSpace(level.getBlockState(join)) || gravelFill(level.getBlockState(join)))
+                        && !BridgeFlag.protectsColumn(level, join) && !RailNetwork.isRail(level.getBlockState(join.above()))) return true;
+                }
+            }
+        }
         var spills = new LinkedHashMap<BlockPos, BlockState>();
+        var protection = new PierProtection(level, start.getY());
+        planWingWalls(level, spills, start, direction.opposite(), across, protection);
+        planWingWalls(level, spills, end, direction, across, protection);
+        if (!spills.isEmpty()) return true;
         for (int row = 0; row < BridgeFlag.SPAN && spills.isEmpty(); row++) {
             var deck = direction.row(start, row);
             for (var side : new Direction[]{across, across.getOpposite()}) {
@@ -545,7 +593,7 @@ final class BridgeWork {
     }
 
     private static boolean fillSpace(BlockState state) {
-        return trackOpen(state) || TrackWork.openFluid(state);
+        return trackOpen(state) || TrackWork.openFluid(state) || state.is(Trainmod.BRIDGE_FLAG.get());
     }
 
     private static boolean deckSpace(BlockState state) {
@@ -721,17 +769,19 @@ final class BridgeWork {
             var issue = support(level, changes, pier, across, retaining ? ABUTMENT_HALF_WIDTH : 1, islands);
             if (issue != null) return issue;
         }
+        planWingWalls(level, changes, start, direction.opposite(), across, protection);
+        planWingWalls(level, changes, end, direction, across, protection);
+        var flaggedCut = new java.util.HashSet<BlockPos>();
         if (nearBank) {
-            var issue = retainApproach(level, changes, start, direction.opposite(), across, length, APPROACH_LENGTH, flagged, protection);
+            var issue = retainApproach(level, changes, start, direction.opposite(), across, length, APPROACH_LENGTH, flagged, protection, flaggedCut);
             if (issue != null) return issue;
         }
         if (farBank) {
             int approachRows = Math.max(0, APPROACH_LENGTH - (length - surveyedLength));
-            var issue = retainApproach(level, changes, end, direction, across, length, approachRows, flagged, protection);
+            var issue = retainApproach(level, changes, end, direction, across, length, approachRows, flagged, protection, flaggedCut);
             if (issue != null) return issue;
         }
         int newRail = 0, girderSections = 0, trussSections = 0, openSpan = 0;
-        var flaggedCut = new java.util.HashSet<BlockPos>();
         int rotation = direction.rotation();
         boolean masonryDeck = design == Design.MASONRY;
         int deckParts = masonryDeck ? 2 * ABUTMENT_HALF_WIDTH + 1 : WideGirder.parts(deckState);
@@ -751,7 +801,8 @@ final class BridgeWork {
                     if (Math.abs(side) == ABUTMENT_HALF_WIDTH && !deckSpace(level.getBlockState(cell))
                         && BridgeBlock.solidTop(level, cell)) continue;
                     changes.put(cell, deckState);
-                    if (Math.abs(side) == ABUTMENT_HALF_WIDTH && trackOpen(changes.getOrDefault(cell.above(), level.getBlockState(cell.above())))
+                    if (!direction.diagonal() && Math.abs(side) == ABUTMENT_HALF_WIDTH
+                        && trackOpen(changes.getOrDefault(cell.above(), level.getBlockState(cell.above())))
                         && !adjacentTrack(level, deck, across, side, direction)) {
                         changes.put(cell.above(), deckState);
                     }
@@ -760,6 +811,14 @@ final class BridgeWork {
                     var girder = deckState.setValue(WideGirder.PART, part);
                     changes.put(cell, girder);
                     newGirder |= level.getBlockState(cell) != girder;
+                }
+            }
+            if (direction.diagonal()) {
+                for (int side : new int[]{-1, 1}) {
+                    if (masonryDeck || narrowParapet(level, deck, across, side)
+                        || masonry(level.getBlockState(deck.relative(across, side * DIAGONAL_PARAPET_OFFSET).above()))) {
+                        planDiagonalParapet(level, changes, deck, direction, across, side, masonryDeck, protection, flaggedCut);
+                    }
                 }
             }
             if (newGirder) girderSections++;
@@ -784,7 +843,7 @@ final class BridgeWork {
                         var old = level.getBlockState(cell);
                         if (flagged && (cell.equals(flag.marker()) || cell.above().equals(flag.marker()))) continue;
                         if (protection.conflicts(cell)) continue;
-                        if (excavatable(old)) {
+                        if (excavatable(old) || old.is(Trainmod.BRIDGE_FLAG.get())) {
                             changes.putIfAbsent(cell, Blocks.AIR.defaultBlockState());
                             flaggedCut.add(cell);
                         } else if (flagged && !fillSpace(old)) {
@@ -804,15 +863,18 @@ final class BridgeWork {
                 }
             }
         }
+        if (direction.diagonal()) joinDiagonalParapets(level, changes, start, length, direction, across, protection);
         for (var island : islands) island.decorate(level, changes);
         BlockPos movedFlag = null;
         if (flagged && changes.containsKey(flag.marker())) {
             var marker = flag.marker();
             var raised = marker.above();
             var target = changes.getOrDefault(raised, level.getBlockState(raised));
-            if (marker.getY() != start.getY() || !trackOpen(target)) return obstructed(level, marker);
-            changes.put(raised, level.getBlockState(marker));
-            movedFlag = marker;
+            if (marker.getY() == start.getY() && trackOpen(target) && level.mayInteract(engineer, raised)
+                && !engineer.blockActionRestricted(level, raised, engineer.gameMode())) {
+                changes.put(raised, level.getBlockState(marker));
+                movedFlag = marker;
+            }
         }
         changes.entrySet().removeIf(entry -> level.isLoaded(entry.getKey()) && level.getBlockState(entry.getKey()) == entry.getValue());
         var splitRail = new LinkedHashMap<BlockPos, RailNetwork.Rail>();
@@ -867,19 +929,26 @@ final class BridgeWork {
                 if (!TrackWork.mayBreak(level, engineer, pos, old)) return issue("bore_protected", pos);
                 continue;
             }
+            if (old.is(Trainmod.BRIDGE_FLAG.get())) {
+                if (!TrackWork.mayBreak(level, engineer, pos, old)) return issue("bore_protected", pos);
+                if (!pos.equals(movedFlag)) {
+                    var flagItem = supplies.insert(cargo, new ItemStack(Trainmod.BRIDGE_FLAG.asItem()));
+                    if (!flagItem.isEmpty()) looseEarth.computeIfAbsent(pos.above(), ignored -> new ArrayList<>()).add(flagItem);
+                }
+                continue;
+            }
             if (fillSpace(old)) continue;
-            boolean ballast = old.is(Trainmod.BALLAST.get());
+            boolean ballast = gravelFill(old);
             int height = pos.getY() - start.getY();
             boolean earthwork = flaggedCut.contains(pos) || flagged && ballast && entry.getValue().isAir()
                 || height == 0 && TrackWork.ballastSoil(old)
                 || height > 0 && exposedRise(level, pos, old, TRACK_CLEARANCE - height + 1);
             boolean reusedRail = old.getBlock() instanceof TrackBlock && entry.getValue().getBlock() instanceof TrackBlock;
-            boolean relocatingFlag = pos.equals(movedFlag);
-            if ((!ballast && !earthwork && !reusedRail && !relocatingFlag && !BoreLining.bulkhead(old))
+            if ((!ballast && !earthwork && !reusedRail && !BoreLining.bulkhead(old))
                 || !TrackWork.mayBreak(level, engineer, pos, old)) {
                 return obstructed(level, pos);
             }
-            if (survival && !reusedRail && !relocatingFlag) {
+            if (survival && !reusedRail) {
                 for (var drop : Block.getDrops(old, level, pos, null, engineer, engineer.getMainHandItem())) {
                     var excess = supplies.insert(cargo, drop);
                     if (excess.isEmpty()) continue;
@@ -988,9 +1057,126 @@ final class BridgeWork {
 
     private static int islandRadius(int halfWidth) { return halfWidth == 0 ? 1 : 3 * halfWidth + 2; }
 
+    private static boolean gravelFill(BlockState state) {
+        return state.is(Trainmod.BALLAST.get()) || state.is(Blocks.GRAVEL);
+    }
+
+    private static void planWingWalls(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos mouth,
+                                      BridgeAlignment bankward, Direction across, PierProtection protection) {
+        var bank = bankward.row(mouth, 1);
+        var bricks = masonryBlock(level).defaultBlockState();
+        for (var side : new Direction[]{across, across.getOpposite()}) {
+            if (adjacentTrack(level, mouth, side, 1, bankward)) continue;
+            for (int offset = ABUTMENT_HALF_WIDTH + 1; ; offset++) {
+                var shoulder = bank.relative(side, offset);
+                var wall = mouth.relative(side, offset);
+                if (!level.isInWorldBounds(wall) || !level.isLoaded(wall) || !level.isLoaded(shoulder)
+                    || RailNetwork.isRail(level.getBlockState(wall.above()))
+                    || RailNetwork.isRail(level.getBlockState(shoulder.above()))) break;
+                var top = gravelTop(level, shoulder);
+                if (top == null) break;
+                // A loose block outside the abutment is spill unless it joins the gravel bank.
+                if (!gravelFill(level.getBlockState(top.below()))
+                    && !gravelFill(level.getBlockState(top.relative(side.getOpposite())))) break;
+                if (!planWingColumn(level, changes, wall.atY(top.getY()), bricks, protection)) break;
+            }
+        }
+    }
+
+    private static @Nullable BlockPos gravelTop(ServerLevel level, BlockPos shoulder) {
+        var probe = shoulder.mutable();
+        for (int depth = 0; depth < MAX_DEPTH && shoulder.getY() - depth >= level.getMinY(); depth++) {
+            probe.setY(shoulder.getY() - depth);
+            var state = level.getBlockState(probe);
+            if (gravelFill(state)) return probe.immutable();
+            if (!state.isAir() && !clearableCover(state)) break;
+        }
+        return null;
+    }
+
+    private static boolean planWingColumn(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos top,
+                                          BlockState bricks, PierProtection protection) {
+        var probe = top.mutable();
+        for (int depth = 0; depth < MAX_DEPTH && top.getY() - depth >= level.getMinY(); depth++) {
+            probe.setY(top.getY() - depth);
+            var state = changes.getOrDefault(probe, level.getBlockState(probe));
+            if (state.is(Culvert.STREAM_BEDS) || state.is(Culvert.STREAM_FALLS) || RailNetwork.isRail(state)) return false;
+            if (state != bricks && !gravelFill(state) && !fillSpace(state)) {
+                if (!BridgeBlock.solidTop(level, probe)) return false;
+                for (int y = probe.getY() + 1; y <= top.getY(); y++) {
+                    var pos = top.atY(y);
+                    if (level.getBlockState(pos) != bricks) changes.put(pos, bricks);
+                }
+                return true;
+            }
+            if (state != bricks && protection.conflicts(probe)) return false;
+        }
+        return false;
+    }
+
+    private static boolean narrowParapet(ServerLevel level, BlockPos deck, Direction across, int side) {
+        var inner = deck.relative(across, side * ABUTMENT_HALF_WIDTH);
+        return masonry(level.getBlockState(inner)) && masonry(level.getBlockState(inner.above()));
+    }
+
+    private static void planDiagonalParapet(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos deck,
+                                              BridgeAlignment along, Direction across, int side, boolean deckShoulder,
+                                              PierProtection protection, java.util.Set<BlockPos> reclaimed) {
+        var inner = deck.relative(across, side * ABUTMENT_HALF_WIDTH).above();
+        var outer = deck.relative(across, side * DIAGONAL_PARAPET_OFFSET);
+        var bricks = masonryBlock(level).defaultBlockState();
+        if (narrowParapet(level, deck, across, side)) {
+            changes.put(inner, Blocks.AIR.defaultBlockState());
+            reclaimed.add(inner);
+        }
+        if (!level.isLoaded(outer) || adjacentTrack(level, deck, across, side, along)
+            || BridgeFlag.protectsColumn(level, outer.above()) || protection.conflicts(outer)) return;
+        var top = changes.getOrDefault(outer.above(), level.getBlockState(outer.above()));
+        if (!trackOpen(top) && top != bricks) return;
+        if (deckShoulder) {
+            var old = level.getBlockState(outer);
+            if (fillSpace(old) || gravelFill(old)) changes.put(outer, bricks);
+            else if (!BridgeBlock.solidTop(level, outer)) return;
+        } else if (!planWingColumn(level, changes, outer, bricks, protection)) {
+            return;
+        }
+        changes.put(outer.above(), bricks);
+    }
+
+    private static BlockPos outsideParapetCorner(BlockPos from, BridgeAlignment along, int side) {
+        // Choose the common face neighbor on the ballast side of a diagonal pair.
+        return along.dx() == side ? from.offset(along.dx(), 0, 0) : from.offset(0, 0, along.dz());
+    }
+
+    private static void joinDiagonalParapets(ServerLevel level, Map<BlockPos, BlockState> changes, BlockPos start,
+                                                int length, BridgeAlignment along, Direction across, PierProtection protection) {
+        var bricks = masonryBlock(level).defaultBlockState();
+        for (int side : new int[]{-1, 1}) {
+            var first = start.relative(across, side * DIAGONAL_PARAPET_OFFSET);
+            for (int row = -APPROACH_LENGTH; row < length + APPROACH_LENGTH - 1; row++) {
+                var from = along.row(first, row).above();
+                var to = along.row(from, 1);
+                if (changes.get(from) != bricks || changes.get(to) != bricks) continue;
+                var join = outsideParapetCorner(from, along, side);
+                if (!level.isLoaded(join) || BridgeFlag.protectsColumn(level, join)) continue;
+                for (int depth = 0; depth <= MAX_DEPTH && level.isInsideBuildHeight(join.below(depth)); depth++) {
+                    var pos = join.below(depth);
+                    if (!masonry(changes.getOrDefault(from.below(depth), level.getBlockState(from.below(depth))))
+                        || !masonry(changes.getOrDefault(to.below(depth), level.getBlockState(to.below(depth))))) break;
+                    var old = changes.getOrDefault(pos, level.getBlockState(pos));
+                    if (masonry(old)) continue;
+                    if ((!fillSpace(old) && !gravelFill(old)) || protection.conflicts(pos)
+                        || RailNetwork.isRail(level.getBlockState(pos.above()))) break;
+                    changes.put(pos, bricks);
+                }
+            }
+        }
+    }
+
     private static TrackWork.@Nullable Issue retainApproach(ServerLevel level, Map<BlockPos, BlockState> changes,
                                                             BlockPos mouth, BridgeAlignment bankward, Direction across, int spanLength,
-                                                            int approachRows, boolean flagged, PierProtection protection) {
+                                                            int approachRows, boolean flagged, PierProtection protection,
+                                                            java.util.Set<BlockPos> reclaimed) {
         var bricks = masonryBlock(level).defaultBlockState();
         for (int side : new int[]{-ABUTMENT_HALF_WIDTH, ABUTMENT_HALF_WIDTH}) {
             var shoulder = mouth.relative(across, side);
@@ -1009,7 +1195,7 @@ final class BridgeWork {
                     || adjacentTrack(level, approach, across, side, bankward))) continue;
                 var top = approach.relative(across, side);
                 if (!level.isLoaded(top)) return issue("bridge_unloaded", top);
-                if (BridgeFlag.protectsColumn(level, top.above())) continue;
+                if (BridgeFlag.protectsColumn(level, top.above()) && !level.getBlockState(top).is(Trainmod.BRIDGE_FLAG.get())) continue;
                 if (side != 0 && RailNetwork.isRail(level.getBlockState(top.above()))) {
                     return obstructed(level, top.above());
                 }
@@ -1022,9 +1208,15 @@ final class BridgeWork {
                     if (issue != null) return issue;
                 }
                 changes.put(top, bricks);
-                if (Math.abs(side) == ABUTMENT_HALF_WIDTH && trackOpen(changes.getOrDefault(top.above(), level.getBlockState(top.above())))
+                if (!bankward.diagonal() && Math.abs(side) == ABUTMENT_HALF_WIDTH
+                    && trackOpen(changes.getOrDefault(top.above(), level.getBlockState(top.above())))
                     && !adjacentTrack(level, approach, across, side, bankward)) {
                     changes.put(top.above(), bricks);
+                }
+            }
+            if (bankward.diagonal()) {
+                for (int side : new int[]{-1, 1}) {
+                    planDiagonalParapet(level, changes, approach, bankward, across, side, false, protection, reclaimed);
                 }
             }
         }
@@ -1032,7 +1224,7 @@ final class BridgeWork {
         for (int reach = first; reach < row; reach++) {
             var section = bankward.row(mouth, reach);
             for (var side : new Direction[]{across, across.getOpposite()}) {
-                var issue = clearSpilledBallast(level, changes, section, side, reach <= 0);
+                var issue = clearSpilledBallast(level, changes, section, side, reach <= 0, reach == 1 ? mouth : null);
                 if (issue != null) return issue;
             }
         }
@@ -1041,6 +1233,12 @@ final class BridgeWork {
 
     private static TrackWork.@Nullable Issue clearSpilledBallast(ServerLevel level, Map<BlockPos, BlockState> changes,
                                                                 BlockPos section, Direction side, boolean bridgeSide) {
+        return clearSpilledBallast(level, changes, section, side, bridgeSide, null);
+    }
+
+    private static TrackWork.@Nullable Issue clearSpilledBallast(ServerLevel level, Map<BlockPos, BlockState> changes,
+                                                                BlockPos section, Direction side, boolean bridgeSide,
+                                                                @Nullable BlockPos wingFace) {
         if (!level.isLoaded(section.relative(side, 2 * BALLAST_REACH))) {
             return issue("bridge_unloaded", section.relative(side, 2 * BALLAST_REACH));
         }
@@ -1055,6 +1253,10 @@ final class BridgeWork {
         for (int offset = bridgeSide ? 0 : ABUTMENT_HALF_WIDTH + 1; offset <= limit; offset++) {
             for (int depth = 0; depth <= BALLAST_REACH; depth++) {
                 var pos = section.relative(side, offset).below(depth);
+                if (wingFace != null) {
+                    var wall = wingFace.relative(side, offset).below(depth);
+                    if (masonry(changes.getOrDefault(wall, level.getBlockState(wall)))) continue;
+                }
                 if (level.getBlockState(pos).is(Trainmod.BALLAST.get())
                     && !(level.getBlockState(pos.above()).getBlock() instanceof BridgeFlag)) {
                     changes.putIfAbsent(pos, Blocks.AIR.defaultBlockState());

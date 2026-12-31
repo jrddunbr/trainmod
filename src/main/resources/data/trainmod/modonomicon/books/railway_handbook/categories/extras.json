@@ -1,0 +1,7 @@
+{
+  "name": "book.trainmod.railway_handbook.extras.name",
+  "description": "book.trainmod.railway_handbook.extras.description",
+  "icon": "trainmod:roster",
+  "display_mode": "index",
+  "sort_number": 5
+}

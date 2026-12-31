@@ -112,7 +112,8 @@ final class RetainingEmbankment {
         wall.entrySet().removeIf(entry -> level.getBlockState(entry.getKey()) == entry.getValue());
         if (wall.isEmpty()) return false;
         if (wall.entrySet().stream().anyMatch(entry -> !entry.getValue().isAir()
-            && BridgeFlag.protectsColumn(level, entry.getKey()))) return false;
+            && (BridgeFlag.protectsColumn(level, entry.getKey())
+                || level.getBlockState(entry.getKey().below()).is(Culvert.STREAM_BEDS)))) return false;
         int stoneBricks = (int) wall.values().stream().filter(state -> state.is(Blocks.STONE_BRICKS)
             || state.is(Blocks.STONE_BRICK_STAIRS)).count();
         int cobble = (int) wall.values().stream().filter(state -> state.is(Blocks.COBBLESTONE)).count();

@@ -1134,28 +1134,28 @@ final class RailwayAdditionsGameTest {
             "Successful replacements recover the material from the old foundation");
         regulator.cargo.clearContent();
         BlockPos slope = start.offset(5, 0, 9);
-        BlockPos bridge = slope.south(4);
+        BlockPos bridge = slope.south(8);
         RailwayGameTests.straight(level, slope, 0);
         RailwayGameTests.piece(level, bridge, TrackGeometry.Kind.BRIDGE_STRAIGHT, 0, true);
         level.setBlockAndUpdate(bridge.below(), Trainmod.BALLAST.get().defaultBlockState());
-        for (BlockPos rail : List.of(slope, bridge)) {
-            for (int x = -5; x <= 5; x++) {
-                level.setBlockAndUpdate(rail.offset(x, -6, 0), Blocks.STONE.defaultBlockState());
-            }
+        for (BlockPos floor : BlockPos.betweenClosed(slope.offset(-5, -6, -5), slope.offset(5, -6, 5))) {
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
         }
-        regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 25));
+        regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 64));
+        regulator.cargo.setItem(1, new ItemStack(Items.GRAVEL, 64));
+        regulator.cargo.setItem(2, new ItemStack(Items.GRAVEL, 37));
         regulator.regulate(level, driver, bridge.below());
-        test.assertTrue(regulator.cargo.getItem(0).getCount() == 25 && level.getBlockState(bridge.below(2)).isAir(),
+        test.assertTrue(regulator.cargo.countItem(Items.GRAVEL) == 165 && level.getBlockState(bridge.below(2)).isAir(),
             "Bridge track skips cascading even if it sits on ballast");
         regulator.regulate(level, driver, slope.below());
         test.assertTrue(regulator.cargo.countItem(Items.GRAVEL) == 0 && regulator.cargo.countItem(Items.COBBLESTONE) == 1,
-            "The layer and 24 shoulder blocks each consume one gravel, and the regulator recovers the foundation");
+            "The crest and four square layers consume one gravel per block and recover the old foundation");
         regulator.cargo.clearContent();
         for (int depth = 1; depth <= 4; depth++) {
-            for (int x = -5; x <= 5; x++) {
-                var state = level.getBlockState(slope.offset(x, -1 - depth, 0));
-                test.assertTrue(state.is(Trainmod.BALLAST.get()) == (Math.abs(x) <= depth) && !state.is(Blocks.GRAVEL),
-                    "Gravel cargo produces railway ballast that widens by one block per side");
+            for (int x = -5; x <= 5; x++) for (int z = -5; z <= 5; z++) {
+                var state = level.getBlockState(slope.offset(x, -1 - depth, z));
+                test.assertTrue(state.is(Trainmod.BALLAST.get()) == (Math.max(Math.abs(x), Math.abs(z)) <= depth),
+                    "The narrow slope forms 3×3, 5×5, 7×7 and 9×9 square layers");
             }
         }
         test.assertTrue(level.getBlockState(slope.below(6)).is(Blocks.STONE), "The ballast cascade ends four layers below the track foundation");
@@ -1185,10 +1185,10 @@ final class RailwayAdditionsGameTest {
             && regulator.cargo.countItem(Items.WILDFLOWERS) == 1 && regulator.cargo.countItem(Items.LEAF_LITTER) == 1,
             "Wide clears and recovers ground cover from both shoulders while paying only for the three crest blocks");
         regulator.cargo.clearContent();
-        BlockPos wideSlope = wide.south(18);
+        BlockPos wideSlope = wide.south(25);
         RailwayGameTests.straight(level, wideSlope, 0);
-        for (int side = -6; side <= 6; side++) {
-            level.setBlockAndUpdate(wideSlope.below(6).east(side), Blocks.STONE.defaultBlockState());
+        for (BlockPos floor : BlockPos.betweenClosed(wideSlope.offset(-6, -6, -6), wideSlope.offset(6, -6, 6))) {
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
         }
         BlockPos litter = wideSlope.below(5).east(5);
         level.setBlockAndUpdate(litter, Blocks.LEAF_LITTER.defaultBlockState());
@@ -1197,7 +1197,8 @@ final class RailwayAdditionsGameTest {
         level.setBlock(grassBase, Blocks.TALL_GRASS.defaultBlockState(), Block.UPDATE_CLIENTS);
         level.setBlock(grassBase.above(), Blocks.TALL_GRASS.defaultBlockState()
             .setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
-        regulator.cargo.setItem(0, new ItemStack(Items.GRAVEL, 35));
+        for (int slot = 0; slot < 4; slot++) regulator.cargo.setItem(slot, new ItemStack(Items.GRAVEL, 64));
+        regulator.cargo.setItem(4, new ItemStack(Items.GRAVEL, 23));
         regulator.regulate(level, driver, wideSlope.below());
         test.assertTrue(regulator.cargo.countItem(Items.GRAVEL) == 0 && regulator.cargo.countItem(Items.COBBLESTONE) == 1
             && regulator.cargo.countItem(Items.LEAF_LITTER) == 1,
@@ -1205,9 +1206,13 @@ final class RailwayAdditionsGameTest {
         regulator.cargo.clearContent();
         for (int depth = 0; depth <= 4; depth++) {
             for (int side = -6; side <= 6; side++) {
-                var state = level.getBlockState(wideSlope.below(1 + depth).east(side));
-                test.assertTrue(state.is(Trainmod.BALLAST.get()) == (Math.abs(side) <= depth + 1),
-                    "The wide bed keeps a 45-degree slope from its three-block crest through all four lower layers");
+                for (int distance = -6; distance <= 6; distance++) {
+                    var state = level.getBlockState(wideSlope.offset(side, -1 - depth, distance));
+                    boolean covered = depth == 0 ? distance == 0 && Math.abs(side) <= 1
+                        : Math.max(Math.abs(side), Math.abs(distance)) <= depth + 1;
+                    test.assertTrue(state.is(Trainmod.BALLAST.get()) == covered,
+                        "Wide ballast at depth " + depth + ", side " + side + ", distance " + distance + " was " + state);
+                }
             }
         }
         test.assertTrue(level.getBlockState(wideSlope.below(6)).is(Blocks.STONE), "The wide bed ends at the same depth as narrow");
@@ -1323,8 +1328,10 @@ final class RailwayAdditionsGameTest {
         BlockPos worked = start.south(4);
         BlockPos crest = worked.below().east();
         BlockPos slope = worked.below(2).east(2);
-        level.setBlockAndUpdate(crest, Blocks.OAK_LOG.defaultBlockState());
-        level.setBlockAndUpdate(crest.below(), Blocks.STONE.defaultBlockState());
+        for (int offset = -5; offset <= 5; offset++) {
+            level.setBlockAndUpdate(crest.south(offset), Blocks.OAK_LOG.defaultBlockState());
+            level.setBlockAndUpdate(crest.south(offset).below(), Blocks.STONE.defaultBlockState());
+        }
         level.setBlockAndUpdate(slope.below(), Blocks.STONE.defaultBlockState());
 
         var player = test.makeMockServerPlayerInLevel();
@@ -1382,17 +1389,20 @@ final class RailwayAdditionsGameTest {
                     level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
                 }
                 for (int depth = 0; depth <= 4; depth++) {
-                    level.setBlockAndUpdate(crest.west().below(depth), Blocks.STONE.defaultBlockState());
+                    for (int z = -6; z <= 6; z++) {
+                        level.setBlockAndUpdate(crest.west().below(depth).south(z), Blocks.STONE.defaultBlockState());
+                    }
                 }
                 level.setBlockAndUpdate(crest.below(), Blocks.STONE.defaultBlockState());
                 BlockPos unsupported = crest.offset(4, -4, diagonal ? -4 : 0);
                 level.setBlockAndUpdate(unsupported.below(), Blocks.AIR.defaultBlockState());
 
                 for (boolean wide : new boolean[]{false, true}) {
-                    TrackWork.ballast(level, driver, crest, 64 * TrackWork.BALLAST_PORTIONS,
+                    TrackWork.ballast(level, driver, crest, 320 * TrackWork.BALLAST_PORTIONS,
                         wide ? TrainVehicle.BallastMode.WIDE : TrainVehicle.BallastMode.NARROW,
                         List.of(new SimpleContainer(27)));
-                    test.assertTrue(level.getBlockState(crest.west()).is(Blocks.STONE), "The regulator preserves the wall at the crest");
+                    test.assertTrue(level.getBlockState(crest.west()).is(Blocks.STONE),
+                        "The regulator preserves the wall at the crest, diagonal=" + diagonal + ", wide=" + wide);
                     for (int depth = 2; depth <= 4; depth++) {
                         BlockPos behindWall = crest.offset(-2, -depth, diagonal ? 2 : 0);
                         test.assertTrue(level.getBlockState(behindWall).isAir(),
@@ -2527,7 +2537,9 @@ final class RailwayAdditionsGameTest {
         couple(driver, engine, -1, bridgeCar, 1);
         test.assertTrue(engine.coupledId(1) == bridgeCar.getId(), "Couple the bridge car to the locomotive");
         driver.setPos(bridgeCar.position());
+        test.assertTrue(!bridgeCar.bridgeEngineerActive(), "The drafting chair is empty while the bridge car is paused");
         bridgeCar.interact(driver, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        test.assertTrue(bridgeCar.bridgeEngineerActive(), "Activating the bridge car synchronizes its engineer");
         driver.setPos(engine.position());
         driver.startRiding(engine);
         RailwayGameTests.raiseThrottle(engine, driver, TrainControls.SPEED_STEPS);
