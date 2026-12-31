@@ -1,6 +1,6 @@
 # jrddunbr's train mod
 
-jrddunbr's train mod runs on Minecraft Java Edition 26.4 with NeoForge 26.4.0.34-beta and Java 25. Install the `trainmod-<version>.jar` in the `mods` folder on the client and server. WorldEdit 7.4.7 Beta 1 is optional.
+jrddunbr's train mod runs on Minecraft Java Edition 26.4.1 with NeoForge 26.4.1.7-beta and Java 25. Install the `trainmod-<version>.jar` in the `mods` folder on the client and server. WorldEdit 7.4.7 Beta 1 is optional.
 
 With Modonomicon installed on the client and server, find the **Railway Handbook** in the **Railway • Track & Construction** Creative tab or craft it from a book and an iron ingot. Right-click it to open the operating guide and browse crafting and stonecutting recipes. Use a Modonomicon build that matches your Minecraft version.
 
@@ -327,7 +327,7 @@ To capture a CTC board from a saved world, run `./gradlew smokeTrainmod --offlin
 
 Use `./gradlew runClient` for a regular development client with PulseAudio and the offline username `jrddunbr`. Use `./gradlew runClient -PclientAuth` to sign in with DevLogin and load your Minecraft account skin.
 
-If you keep both release branches checked out, run the client from the corresponding `neoforge-26.3/` or `neoforge-26.4/` worktree. Each checkout uses its own `run/mods/`, `run/config/`, and `run/saves/`.
+If you keep multiple release branches checked out, run the client from the worktree for your Minecraft version, such as `neoforge-26.4.1/`. Each checkout uses its own `run/mods/`, `run/config/`, and `run/saves/`.
 
 ### Railcar add-ons
 
@@ -341,6 +341,7 @@ Use Git tags in the form `MAJOR.MINOR.FIX-mc<Minecraft version>`, with one tag p
 | --- | --- | --- |
 | 26.3 | `neoforge-26.3` | `0.9.1-mc26.3` |
 | 26.4 | `neoforge-26.4` | `0.9.1-mc26.4` |
+| 26.4.1 | `neoforge-26.4.1` | `0.9.9-mc26.4.1` |
 
 Push the matching branch before pushing its tag. These commands release the 26.3 branch.
 

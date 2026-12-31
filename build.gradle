@@ -21,7 +21,7 @@ def git = { String... arguments ->
         commandLine(['git', '--no-optional-locks'] + arguments.toList())
     }.standardOutput.asText.get().trim()
 }
-def minecraftVersion = '26.4'
+def minecraftVersion = '26.4.1'
 def versionTag = /[0-9]+\.[0-9]+\.[0-9]+-mc[0-9]+(?:\.[0-9]+)+/
 def legacyVersionTag = /v[0-9]+\.[0-9]+\.[0-9]+/
 def isTargetTag = { String tag -> tag ==~ versionTag && tag.endsWith("-mc${minecraftVersion}") }
@@ -73,7 +73,7 @@ group = 'org.ja4.trainmod'
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
-    version = '26.4.0.34-beta'
+    version = '26.4.1.7-beta'
     runs {
         client {
             client()
