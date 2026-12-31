@@ -69,18 +69,22 @@ public final class TrainAssets {
     }
 
     private void obj(String name, ObjMesh mesh, Map<String, String> textures, boolean inventory) throws IOException {
-        String path = "models/block/" + name;
-        writeText("assets/trainmod/" + path + ".obj", mesh.contents());
+        writeText("assets/trainmod/models/block/" + name + ".obj", mesh.contents());
+        objModel(name, name, textures, inventory, mesh.shadeQuads());
+    }
+
+    private void objModel(String name, String geometry, Map<String, String> textures, boolean inventory,
+                          boolean shadeQuads) throws IOException {
         var settings = new HashMap<String, Object>(Map.of("loader", "neoforge:obj",
-            "model", "trainmod:" + path + ".obj", "textures", textures,
+            "model", "trainmod:models/block/" + geometry + ".obj", "textures", textures,
             "ambientocclusion", false, "automatic_culling", false, "flip_v", true, "emissive_ambient", false,
-            "shade_quads", mesh.shadeQuads()));
+            "shade_quads", shadeQuads));
         if (inventory) {
             settings.put("parent", "minecraft:block/block");
             settings.put("display", Map.of("gui", Map.of("rotation", vector(27, 150, 0),
                 "translation", vector(0, -2.5, 0), "scale", vector(0.47, 0.47, 0.47))));
         }
-        write("assets/trainmod/" + path + ".json", settings);
+        write("assets/trainmod/models/block/" + name + ".json", settings);
     }
 
     private void trackLoot(String id, String item) throws IOException {
@@ -93,7 +97,7 @@ public final class TrainAssets {
     }
 
     private void roadCrossings() throws IOException {
-        String flat = "crossing_flat", ramp = "crossing_ramp", gate = "crossing_gate";
+        String flat = "crossing_flat", ramp = "crossing_ramp", woodRamp = "spruce_crossing_ramp", gate = "crossing_gate";
         var concrete = Map.of("concrete", STATION_CONCRETE, "particle", STATION_CONCRETE);
         model(flat, concrete, List.of(cube(0, 0, 0, 16, CrossingDeck.HEIGHT, 16, "concrete")));
         write("assets/trainmod/blockstates/" + flat + ".json", Map.of("variants", Map.of("",
@@ -109,11 +113,13 @@ public final class TrainAssets {
         CrossingDeck.diagonalRampFaces((a, b, c, d) -> diagonalWedge.face("concrete", a, b, c, d));
         writeText("assets/trainmod/models/block/" + diagonal + ".mtl", "newmtl concrete\nKd 1 1 1\nmap_Kd #concrete\n");
         obj(diagonal, diagonalWedge, concrete, false);
-        var ramps = stationFacing(ramp, "diagonal=false,");
-        ramps.putAll(stationFacing(diagonal, "diagonal=true,"));
-        ramps.replaceAll((state, base) -> Map.of("type", "trainmod:crossing_deck", "base", base));
-        write("assets/trainmod/blockstates/" + ramp + ".json", Map.of("variants", ramps));
+        crossingRampStates(ramp);
         generatedItem(ramp);
+        var spruce = Map.of("concrete", "minecraft:block/spruce_planks", "particle", "minecraft:block/spruce_planks");
+        objModel(woodRamp, ramp, spruce, true, wedge.shadeQuads());
+        objModel(woodRamp + "_diagonal", diagonal, spruce, false, diagonalWedge.shadeQuads());
+        crossingRampStates(woodRamp);
+        item(woodRamp, "block/" + woodRamp);
 
         model(gate, Map.of("metal", "trainmod:block/cast_iron", "particle", "trainmod:block/cast_iron"),
             List.of(cube(5, 0, 5, 11, 2, 11, "metal")));
@@ -124,11 +130,19 @@ public final class TrainAssets {
             ".krkkgkkrkrw....", "..k..g..k.ww....", ".....g...krw....", ".....ggkkk......",
             ".....g..........", ".....g..........", "....ggg.........", "...kkkkk........"),
             Map.of('w', 0xfff5f3e9, 'r', 0xffca3032, 'k', 0xff25282d, 'g', 0xff9aa3ab)));
-        for (String id : List.of(flat, ramp, gate)) loot(id, "trainmod:" + id);
+        for (String id : List.of(flat, ramp, woodRamp, gate)) loot(id, "trainmod:" + id);
         recipe(flat, 6, List.of("C", "C", "C"), Map.of("C", "gray_concrete"));
         recipe(ramp, 4, List.of("C ", "CC"), Map.of("C", "gray_concrete"));
+        recipe(woodRamp, 4, List.of("S ", "SS"), Map.of("S", "spruce_planks"));
         recipe(gate, 1, List.of("WRW", "INI", " I "), Map.of("W", "white_concrete", "R", "redstone",
             "I", "iron_ingot", "N", "note_block"));
+    }
+
+    private void crossingRampStates(String ramp) throws IOException {
+        var ramps = stationFacing(ramp, "diagonal=false,");
+        ramps.putAll(stationFacing(ramp + "_diagonal", "diagonal=true,"));
+        ramps.replaceAll((state, base) -> Map.of("type", "trainmod:crossing_deck", "base", base));
+        write("assets/trainmod/blockstates/" + ramp + ".json", Map.of("variants", ramps));
     }
 
     private void railwayBlocks() throws IOException {
@@ -1605,7 +1619,7 @@ public final class TrainAssets {
         write("data/minecraft/tags/block/mineable/axe.json",
             Map.of("values", List.of("trainmod:station_sign", "trainmod:interlocking_sign", "trainmod:track_location_sign",
                 "trainmod:station_bench", "trainmod:ticket_booth", "trainmod:dark_wood_station_platform",
-                "trainmod:dark_wood_station_platform_edge")));
+                "trainmod:dark_wood_station_platform_edge", "trainmod:spruce_crossing_ramp")));
     }
 
     private void platformEdge(String id, String finish) throws IOException {

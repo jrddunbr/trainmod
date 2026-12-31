@@ -132,6 +132,9 @@ public final class Trainmod {
         p -> new CrossingDeck(p, false), p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion().dynamicShape());
     static final DeferredBlock<CrossingDeck.Ramp> CROSSING_RAMP = BLOCKS.registerBlock("crossing_ramp", CrossingDeck.Ramp::new,
         p -> p.mapColor(MapColor.STONE).strength(1.8f).sound(SoundType.STONE).noOcclusion().dynamicShape());
+    static final DeferredBlock<CrossingDeck.Ramp> SPRUCE_CROSSING_RAMP = BLOCKS.registerBlock("spruce_crossing_ramp",
+        CrossingDeck.Ramp::new,
+        p -> p.mapColor(MapColor.PODZOL).strength(2.0f, 3.0f).sound(SoundType.WOOD).noOcclusion().dynamicShape().ignitedByLava());
     static final DeferredBlock<CrossingGate> CROSSING_GATE = BLOCKS.registerBlock("crossing_gate", CrossingGate::new,
         p -> p.strength(2.5f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.IMMOVEABLE));
     static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CrossingGate.Warning>> CROSSING_GATE_ENTITY =
@@ -442,6 +445,7 @@ public final class Trainmod {
         ITEMS.registerItem("wide_steel_girder", p -> new WideGirder.Kit(WIDE_STEEL_GIRDER.get(), p.useBlockDescriptionPrefix()));
         ITEMS.registerSimpleBlockItem(CROSSING_FLAT);
         ITEMS.registerSimpleBlockItem(CROSSING_RAMP);
+        ITEMS.registerSimpleBlockItem(SPRUCE_CROSSING_RAMP);
         ITEMS.registerSimpleBlockItem(CROSSING_GATE);
         ITEMS.registerSimpleBlockItem(BRIDGE_FLAG);
         ITEMS.registerSimpleBlockItem(FLYOVER_FLAG);
@@ -511,7 +515,7 @@ public final class Trainmod {
                 }
                 TrackGeometry.Kind.KITS.forEach(kind -> output.accept(TRACK_ITEMS.get(kind)));
                 for (var item : List.<ItemLike>of(STAND, BUFFER_ITEM, TURNTABLE_KIT, STEEL_GIRDER, WIDE_STEEL_GIRDER, BRIDGE_FLAG, FLYOVER_FLAG,
-                    CROSSING_FLAT, CROSSING_RAMP, CULVERT, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
+                    CROSSING_FLAT, CROSSING_RAMP, SPRUCE_CROSSING_RAMP, CULVERT, BALLAST, NETHER_BALLAST, BALLAST_BAG, ASCENDING_HELIX,
                     CLOCKWISE_ASCENDING_HELIX, DESCENDING_HELIX, COUNTERCLOCKWISE_DESCENDING_HELIX,
                     RAIL_EXTRUDER, RAIL, TIE_BUNDLE, TRACK_SCRAP)) output.accept(item);
                 EquipmentTypes.addVariants(TracksideEquipment.SWITCH_MOTOR, STAND.get().asItem(), parameters.holders(), output);
